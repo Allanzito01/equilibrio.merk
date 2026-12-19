@@ -95,6 +95,7 @@
 | `equilibrio_purge_audit` | 03:37 diário | apaga `audit_log` com mais de **6 meses** e contadores de login com mais de 1 dia (preserva bloqueio vigente) |
 | `equilibrio_purge_stale_pending` | 03:27 diário | exclui cadastro `pending` **não aprovado em 30 dias** (mesma cascata da exclusão de conta; audit `account_delete` só com o id). QA-05, migration 0008 |
 | `equilibrio_scrub_auth_data` | 03:47 diário | apaga o log técnico do GoTrue (`auth.audit_log_entries`) com mais de **7 dias** e zera IP/navegador em `auth.sessions`. QA-04, migration 0008 (ver §4.3) |
+| `equilibrio_purge_old_messages` | 03:57 diário | apaga mensagens ao administrador **6 meses após a última atividade** (envio ou resposta, o que for mais recente), anônimas e de usuários. Migration 0009 |
 
 - **Decisão:** admins não são desativados por inatividade. Desativar o único
   admin trancaria o painel; ele só voltaria pelo script. O admin é protegido por
@@ -389,7 +390,7 @@ teto anônimo.
 |---|---|---|---|
 | `public.audit_log` (nosso) | evento, ids pseudônimos, `ip_hash` (HMAC) | 6 meses (rotina diária) | é nosso |
 | `public.login_attempts`, `public.rate_limits` (nossos) | `ip_hash` e username digitado (contadores) | 15 min de bloqueio; apagados em até 1–2 dias | é nosso |
-| `public.admin_messages` (nosso) | apelido, texto, `ip_hash` | **sem prazo automático**: até a conta ser excluída; mensagem anônima fica até alguém apagar | é nosso. **Pendência para o líder/Redator:** definir retenção |
+| `public.admin_messages` (nosso) | apelido, texto, resposta, `ip_hash` | **6 meses após a última atividade** (envio ou resposta, o que for mais recente), anônimas e de usuários; rotina diária `equilibrio_purge_old_messages` (0009). Excluir a conta apaga na hora | é nosso |
 | `auth.users` (GoTrue) | e-mail sintético (contém o username), hash bcrypt da senha, datas de criação e último login. **Sem IP** | até a conta ser excluída | não |
 | `auth.sessions` (GoTrue) | `ip` e `user_agent` (navegador) da sessão | enquanto a sessão existir: some ao sair, ao desativar, ao trocar senha, ao excluir a conta ou por inatividade. A rotina zera os dois todo dia | parcial (ver abaixo) |
 | `auth.audit_log_entries` (GoTrue) | log técnico do login: tipo de evento, e-mail sintético, `ip_address` | o Supabase não apaga sozinho; a nossa rotina apaga com **mais de 7 dias** | sim, se o projeto permitir DELETE (conferir) |

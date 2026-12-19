@@ -12,7 +12,7 @@ import { SERVICE_KEY } from './support/fake-supabase.mjs';
 import { as, asUser, createDb, createUser, rows } from './support/db.mjs';
 import { clientIp, pseudonymousIp } from '../functions/_shared/http.js';
 import { hashIp } from '../functions/_shared/crypto.js';
-import { REGISTER_GLOBAL_LIMIT } from '../functions/_shared/handlers/register.js';
+import { CURRENT_TERMS_VERSION, REGISTER_GLOBAL_LIMIT } from '../functions/_shared/handlers/register.js';
 import { CONTACT_ANON_GLOBAL_LIMIT, CONTACT_GLOBAL_LIMIT } from '../functions/_shared/handlers/contact.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -22,7 +22,7 @@ const NEW_PW = 'Outra-Senha-Bem-Forte-31';
 
 /** @param {string} username */
 const regBody = (username) => ({
-  username, password: STRONG, confirmAge: true, confirmResponsibility: true, acceptTerms: true, termsVersion: '1.0', website: '',
+  username, password: STRONG, confirmAge: true, confirmResponsibility: true, acceptTerms: true, termsVersion: CURRENT_TERMS_VERSION, website: '',
 });
 let ipSeq = 0;
 const freshIp = () => `198.51.${Math.floor(++ipSeq / 250)}.${ipSeq % 250}`;

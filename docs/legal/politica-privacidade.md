@@ -110,7 +110,7 @@ Também podemos fornecer dados quando houver **ordem judicial** ou exigência le
 | Link compartilhado | Expira ao finalizar a compra ou em 7 dias. |
 | Registros de segurança | **6 meses**, depois são apagados automaticamente. |
 | Registros técnicos do serviço de login (IP e navegador) | Enquanto a sessão estiver aberta; IP e navegador da sessão apagados diariamente; no registro interno do serviço, até **7 dias**. |
-| Mensagens ao administrador | Enquanto forem necessárias para o atendimento ou até a exclusão da conta. |
+| Mensagens ao administrador | **6 meses após a última atividade** (envio ou resposta, o que for mais recente), depois são apagadas automaticamente. Excluir a conta apaga as mensagens na hora. |
 | Cópias de segurança (backup) | Dados apagados podem permanecer em cópias de segurança protegidas por até **[PRAZO DOS BACKUPS]**, até serem substituídas automaticamente. |
 
 **Excluir a conta apaga tudo:** a conta, as listas, os mercados, os links e as mensagens. A exceção são os **registros de segurança**, que podem ser mantidos até completar 6 meses, apenas para cumprir a lei e proteger o sistema, sem o conteúdo das listas.
@@ -187,5 +187,6 @@ NOTA PARA O DONO (não visível ao usuário):
 - Itens 2.2, 2.3, 2.6 e o armazenamento offline (item 9) descrevem funções das Partes 2 a 5. Conferir este texto quando cada parte for entregue.
 - Item 6 (exclusão): a implementação da exclusão de conta precisa realmente apagar listas, mercados, links e mensagens, mantendo apenas o audit_log até 6 meses. Se mudar, ajustar aqui.
 - v1.1 (correções QA-01, QA-04, QA-05, QA-09 de docs/reviews/p0-p1.md): prazo (preenchido pelo líder: 7 dias, rotina job_scrub_auth_data, docs/security.md §4.3) = em que o Supabase/rotina própria mantém auth.audit_log_entries (IP em claro); deve vir de docs/security.md (card do Banco). Exclusão/recusa pelo admin e exclusão automática de pendentes em 30 dias dependem do card de correções do Banco (QA-05).
+- v1.1, ajuste de 19/12/2026 (sem nova versão do documento): item 6, "Mensagens ao administrador: 6 meses após a última atividade" (rotina job_purge_old_messages, migration 0009). Antes dizia "enquanto forem necessárias para o atendimento".
 - Se o serviço passar a ser cobrado: refazer Termos e Política (cobrança, CDC, dados de pagamento, nova base legal, revisão por advogado).
 -->

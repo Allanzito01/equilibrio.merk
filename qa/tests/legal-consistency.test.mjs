@@ -72,6 +72,14 @@ describe('LEGAL-2 · números e prazos prometidos = números do código', () => 
     assert.match(sql, /delete from public\.audit_log where created_at < now\(\) - interval '6 months'/);
   });
 
+  it('mensagens ao administrador apagadas 6 meses após a última atividade (envio ou resposta)', () => {
+    assert.match(politica, /Mensagens ao administrador \| 6 meses após a última atividade/);
+    assert.doesNotMatch(politica, /Enquanto forem necessárias para o atendimento/);
+    const retention = read('supabase/migrations/0009_message_retention.sql');
+    assert.match(retention, /delete from public\.admin_messages m\s+where greatest\(m\.created_at, coalesce\(m\.replied_at, m\.created_at\)\) <= now\(\) - interval '6 months'/);
+    assert.match(retention, /cron\.schedule\('equilibrio_purge_old_messages'/);
+  });
+
   it('contas sem uso por 3 meses desativadas, sem apagar dados', () => {
     assert.match(termos, /Contas sem uso por 3 meses são desativadas automaticamente\. Seus dados não são apagados/);
     assert.match(sql, /coalesce\(p\.last_seen_at, p\.created_at\) < now\(\) - interval '3 months'/);
