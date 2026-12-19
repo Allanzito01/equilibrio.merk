@@ -13,6 +13,8 @@ import assert from 'node:assert/strict';
 import { asUser, rows } from '../../supabase/tests/support/db.mjs';
 import { setupEdge, STRONG, ADMIN_PW, ANON_KEY } from '../../supabase/tests/support/edge.mjs';
 import { fakeJwt } from '../../supabase/tests/support/fake-supabase.mjs';
+import { CONTACT_GLOBAL_LIMIT } from '../../supabase/functions/_shared/handlers/contact.js';
+import { finding } from './support/finding.mjs';
 
 /** @typedef {Awaited<ReturnType<typeof setupEdge>>} Edge */
 
@@ -481,5 +483,38 @@ test(
     const user = await e.seedUser('eva', { mustChange: true });
     const [{ active }] = await asUser(e.db, user, (d) => rows(d, 'select public.is_active_user() as active'));
     assert.equal(active, false);
+  },
+);
+
+// ---------------------------------------------------------------------------
+// ACHADOS NOVOS DA RE-VERIFICAÇÃO — ver docs/reviews/p0-p1.md §Re-verificação.
+// ---------------------------------------------------------------------------
+// QA-14 (baixo, regressão do QA-03): o teto global de contato (200/dia) soma as
+// mensagens ANÔNIMAS. Com 6 conexões (5/h cada = o teto anônimo de 30/h), em
+// ~7 horas um atacante esgota o teto do dia e quem está LOGADO não consegue mais
+// falar com o administrador até o dia seguinte.
+finding(
+  'QA-14',
+  'ADV-10 · mensagens anônimas (de poucas conexões) não podem esgotar o canal de contato de quem está logado',
+  async () => {
+    const e = await setupEdge();
+    const attackerIps = ['198.18.0.1', '198.18.0.2', '198.18.0.3', '198.18.0.4', '198.18.0.5', '198.18.0.6'];
+    let sent = 0;
+    while (sent < CONTACT_GLOBAL_LIMIT.max) {
+      for (const ip of attackerIps) {
+        for (let i = 0; i < 5; i += 1) {
+          const r = await e.call('contact', { message: `spam ${sent}` }, { ip });
+          if (r.json.ok) sent += 1;
+        }
+      }
+      // "Passa 1 hora" para os limites por IP e o teto anônimo (a janela de 24 h do teto global fica).
+      await e.db.query(
+        `update public.rate_limits set window_start = window_start - interval '61 minutes' where bucket <> 'contact_global'`,
+      );
+    }
+    await e.seedUser('ana');
+    const tok = await e.tokenFor('ana');
+    const r = await e.call('contact', { message: 'preciso de ajuda' }, { token: tok, ip: '203.0.113.50' });
+    assert.equal(r.json.ok, true, `logado barrado depois de ${sent} anônimas: ${JSON.stringify(r.json)}`);
   },
 );
