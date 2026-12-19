@@ -4,6 +4,14 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 0.4.1 — 19/12/2026
+
+- Modo de teste (só no computador de desenvolvimento, nunca no sistema de
+  verdade): os registros de mentira do histórico de segurança aparecem com o
+  selo "Exemplo" e não disparam o alerta da conta admin; as telas de entrar e
+  de criar conta ganharam o botão "Zerar dados de teste", que volta as contas
+  de teste ao original.
+
 ## V 0.4.0 — 19/12/2026
 
 - **Parte 1 concluída** (entrada e controle): cadastro com aprovação, login
