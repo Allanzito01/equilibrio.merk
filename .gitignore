@@ -1,0 +1,20 @@
+# segredos
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+supabase/.temp/
+supabase/.branches/
+# dependências e builds
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+# orkestrai runtime
+.orkestrai/portal/
+.orkestrai/*.log
+# sistema
+.DS_Store
+Thumbs.db
