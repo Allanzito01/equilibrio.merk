@@ -1,0 +1,14 @@
+{
+  "name": "equilibrio-merk-qa",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Testes adversariais e de conformidade (QA/segurança) do equilibrio.merk — sem dependências próprias; reutiliza o PGlite de supabase/",
+  "engines": {
+    "node": ">=18.16"
+  },
+  "scripts": {
+    "test": "node --test tests/",
+    "lint": "node tests/support/lint.mjs"
+  }
+}

@@ -13,7 +13,8 @@ if (!script) {
   process.exit(2);
 }
 
-const packages = ['app', 'supabase'];
+// qa/: testes adversariais (usa o PGlite instalado em supabase/ — rode supabase antes).
+const packages = ['app', 'supabase', 'qa'];
 let ran = 0;
 let failed = [];
 for (const pkg of packages) {

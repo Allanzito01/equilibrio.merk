@@ -305,3 +305,11 @@ cobertura de todos os 11 códigos do contrato, bloqueio/desbloqueio por tempo,
 enumeração (corpo e tempo) e escalonamento de privilégio (não admin, token
 forjado, claims falsas). O mutation check manual de 19/12/2026 testou 11
 mutações, e todas derrubaram testes.
+
+## 3. Revisão QA e testes adversariais (Partes 0 e 1)
+
+Revisão independente (OWASP ASVS N1 + Top 10) em
+[`docs/reviews/p0-p1.md`](reviews/p0-p1.md): achados QA-01 a QA-12, com severidade,
+arquivo:linha e correção sugerida. Os testes adversariais ficam em `qa/` (rodam no
+`npm test` da raiz) e em `app/src/qa-adversarial.test.tsx`. Achados ainda abertos
+aparecem como `# TODO QA-xx ABERTO` na saída, sem quebrar a suíte.
