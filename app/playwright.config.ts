@@ -5,11 +5,13 @@ import { defineConfig, devices } from '@playwright/test';
  *  - PROD (4391): build de produção, como vai ao ar — smoke e capturas da tela-exemplo.
  *  - E2E  (4392): build no modo "e2e" com VITE_API_MOCK=true — fluxos completos, axe e
  *    capturas da Parte 1 sem servidor real. O modo "production" nunca inclui o mock.
- * Os dois aplicam os cabeçalhos de public/_headers (CSP inclusive). Portas próprias
+ * Os dois aplicam o _headers GERADO no build (CSP inclusive). O build de produção exige
+ * VITE_SUPABASE_URL: aqui vai um endereço local que não responde (127.0.0.1:9), sem tráfego externo. Portas próprias
  * (a 4173 padrão do Vite pode estar ocupada por outro app da máquina) e nunca reaproveitadas.
  */
 const PROD_PORT = Number(process.env.E2E_PORT ?? 4391);
 const MOCK_PORT = Number(process.env.E2E_MOCK_PORT ?? 4392);
+export const E2E_SUPABASE_URL = 'http://127.0.0.1:9';
 
 const phone = { ...devices['Pixel 7'], browserName: 'chromium' as const };
 const capture = {
@@ -44,13 +46,14 @@ export default defineConfig({
       url: `http://localhost:${PROD_PORT}`,
       reuseExistingServer: false,
       timeout: 180_000,
+      env: { VITE_SUPABASE_URL: E2E_SUPABASE_URL, VITE_SUPABASE_ANON_KEY: 'chave-publica-falsa-e2e', VITE_CAPTCHA_SITE_KEY: '' },
     },
     {
       command: `npm run build:e2e && npm run preview -- --outDir dist-e2e --port ${MOCK_PORT} --strictPort`,
       url: `http://localhost:${MOCK_PORT}`,
       reuseExistingServer: false,
       timeout: 180_000,
-      env: { VITE_API_MOCK: 'true' },
+      env: { VITE_API_MOCK: 'true', VITE_CAPTCHA_SITE_KEY: '' },
     },
   ],
 });

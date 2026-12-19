@@ -120,6 +120,8 @@ export const api = {
     listUsers: () => callFunction<AdminUser[]>('admin', { action: 'list_users' }),
     activate: (userId: string) => callFunction<null>('admin', { action: 'activate', userId }),
     deactivate: (userId: string) => callFunction<null>('admin', { action: 'deactivate', userId }),
+    /** Exclui de vez uma conta que não é de admin (recusar cadastro ou excluir conta). */
+    deleteUser: (userId: string) => callFunction<null>('admin', { action: 'delete_user', userId }),
     tempPassword: (userId: string) =>
       callFunction<{ tempPassword: string }>('admin', { action: 'temp_password', userId }),
     audit: (params: { limit?: number; before?: string } = {}) =>

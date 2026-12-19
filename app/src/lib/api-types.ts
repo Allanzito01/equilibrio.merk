@@ -37,6 +37,8 @@ export interface RegisterInput {
   termsVersion: string;
   /** Honeypot: sempre vazio para pessoas reais. */
   website: '';
+  /** Token do Turnstile (só quando o captcha estiver ligado — QA-01). */
+  captchaToken?: string;
 }
 
 export interface RegisterOutput {
@@ -46,6 +48,8 @@ export interface RegisterOutput {
 export interface LoginInput {
   username: string;
   password: string;
+  /** Token do Turnstile (só quando o captcha estiver ligado — QA-01). */
+  captchaToken?: string;
 }
 
 export interface SessionTokens {

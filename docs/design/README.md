@@ -72,6 +72,7 @@ Geradas com dados simulados (`npm --prefix app run screenshots`):
 | `10-admin-usuarios.png` / `11-admin-senha-provisoria.png` | Painel: usuários; senha provisória mostrada uma vez, com "Copiar" |
 | `12-admin-seguranca.png` / `13-admin-seguranca-escuro.png` | Histórico de segurança com falha na conta admin em destaque (claro/escuro) |
 | `14-admin-mensagens.png` | Mensagens recebidas, com resposta |
+| `15-admin-excluir-conta.png` / `16-admin-recusar-cadastro.png` | Excluir conta / recusar cadastro (QA-05): botão vermelho discreto e confirmação que avisa que apaga tudo e não dá para desfazer |
 
 Padrões novos: abas (WAI-ARIA, setas/Home/End; rótulo sobre o contador para caberem em 360px),
 selos de status (texto + cor, nunca só cor), confirmação em linha para ações perigosas, bloco de

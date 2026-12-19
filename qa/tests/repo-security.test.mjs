@@ -2,7 +2,7 @@
 // Varreduras estáticas do repositório: cabeçalhos/CSP do site, HTML sem script
 // inline, front sem HTML cru, nenhuma chave secreta versionada e configuração
 // do Auth endurecida. Relatório: docs/reviews/p0-p1.md.
-import { describe, it } from 'node:test';
+import { describe, it, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join, dirname, relative, extname } from 'node:path';
@@ -89,9 +89,9 @@ describe('REPO-1 · cabeçalhos de segurança do site (app/public/_headers)', ()
   });
 });
 
-// QA-07 (baixo): "*.supabase.co" deixa um XSS futuro mandar dados para o projeto
-// Supabase de um atacante. Fixar o host exato do projeto antes de publicar.
-finding('QA-07', 'REPO-1 · connect-src aponta para o host EXATO do projeto Supabase (sem curinga)', () => {
+// QA-07 (baixo) — CORRIGIDO: o modelo app/public/_headers só tem 'self'; o build acrescenta o host
+// EXATO de VITE_SUPABASE_URL em dist/_headers (app/build/headers.ts) e falha sem ele.
+test('[QA-07] REPO-1 · connect-src aponta para o host EXATO do projeto Supabase (sem curinga)', () => {
   for (const v of csp['connect-src'] ?? []) assert.ok(!v.includes('*'), `curinga em connect-src: ${v}`);
 });
 

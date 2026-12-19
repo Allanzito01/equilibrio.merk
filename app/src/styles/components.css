@@ -51,6 +51,11 @@
   background: var(--surface-2);
 }
 
+/* Ação destrutiva secundária (ex.: excluir conta no painel): discreta, mas em vermelho. */
+.btn--ghost-danger {
+  color: var(--danger-text);
+}
+
 .btn--danger {
   background: var(--danger-text);
   color: var(--surface);

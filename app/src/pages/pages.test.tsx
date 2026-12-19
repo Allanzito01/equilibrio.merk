@@ -132,6 +132,46 @@ describe('Painel do administrador', () => {
     expect(screen.getByText('Contas de administrador só são gerenciadas pelo script.')).toBeInTheDocument();
   });
 
+  it('QA-05 · recusar cadastro pendente pede confirmação e chama delete_user', async () => {
+    mockAdmin();
+    const del = vi.spyOn(api.admin, 'deleteUser').mockResolvedValue({ ok: true, data: null });
+    renderApp(PATHS.admin, { profile: ADMIN });
+    await userEvent.click(await screen.findByRole('button', { name: 'Recusar cadastro de bia' }));
+    const box = screen.getByRole('group', { name: 'Confirmação' });
+    expect(box).toHaveTextContent('apagados de vez');
+    expect(box).toHaveTextContent('Não dá para desfazer.');
+    expect(del).not.toHaveBeenCalled();
+    await userEvent.click(within(box).getByRole('button', { name: 'Cancelar' }));
+    expect(del).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Recusar cadastro de bia' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sim, recusar e apagar' }));
+    expect(del).toHaveBeenCalledWith('u3');
+    expect(await screen.findByText('O cadastro de "bia" foi recusado e apagado.')).toBeInTheDocument();
+  });
+
+  it('QA-05 · excluir conta (ativa ou desativada) com confirmação; admin não tem o botão', async () => {
+    mockAdmin();
+    const del = vi.spyOn(api.admin, 'deleteUser').mockResolvedValue({ ok: true, data: null });
+    renderApp(PATHS.admin, { profile: ADMIN });
+    expect(await screen.findByRole('button', { name: 'Excluir conta de caio' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /de admin$/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Excluir conta de bia' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Excluir conta de zeca' }));
+    expect(screen.getByRole('group', { name: 'Confirmação' })).toHaveTextContent('Excluir a conta "zeca"?');
+    await userEvent.click(screen.getByRole('button', { name: 'Sim, excluir para sempre' }));
+    expect(del).toHaveBeenCalledWith('u1');
+    expect(await screen.findByText('A conta "zeca" foi excluída e os dados dela foram apagados.')).toBeInTheDocument();
+  });
+
+  it('QA-05 · erro do servidor ao excluir aparece em texto simples', async () => {
+    mockAdmin();
+    vi.spyOn(api.admin, 'deleteUser').mockResolvedValue({ ok: false, error: { code: 'forbidden', message: 'Contas de administrador só são gerenciadas pelo script.' } });
+    renderApp(PATHS.admin, { profile: ADMIN });
+    await userEvent.click(await screen.findByRole('button', { name: 'Excluir conta de zeca' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sim, excluir para sempre' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Contas de administrador só são gerenciadas pelo script.');
+  });
+
   it('histórico de segurança destaca falhas na conta admin', async () => {
     mockAdmin();
     renderApp(PATHS.admin, { profile: ADMIN });

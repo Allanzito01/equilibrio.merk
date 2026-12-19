@@ -114,6 +114,27 @@ test('painel: desativar exige confirmação e destaca falhas na conta admin', as
   await expect(page.getByRole('alert')).toContainText('desativada');
 });
 
+test('QA-05 · admin recusa cadastro pendente e exclui conta; quem foi excluído não entra mais', async ({ page }) => {
+  await loginOk(page, 'admin', ADMIN_PASS);
+  await page.goto('/admin');
+  await page.getByRole('button', { name: 'Recusar cadastro de pendente' }).click();
+  await expect(page.getByRole('group', { name: 'Confirmação' })).toContainText('Não dá para desfazer.');
+  await page.getByRole('button', { name: 'Sim, recusar e apagar' }).click();
+  await expect(page.getByRole('status')).toContainText('O cadastro de "pendente" foi recusado e apagado.');
+  await expect(page.getByRole('list', { name: 'Usuários' }).getByText('pendente', { exact: true })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Excluir conta de ana' }).click();
+  await page.getByRole('button', { name: 'Sim, excluir para sempre' }).click();
+  await expect(page.getByRole('status')).toContainText('A conta "ana" foi excluída');
+  await expect(page.getByRole('button', { name: /de admin$/ })).toHaveCount(0);
+
+  await page.getByRole('tab', { name: /Segurança/ }).click();
+  await expect(page.getByRole('list', { name: 'Histórico de segurança' }).getByRole('listitem').first()).toContainText('conta excluída', { ignoreCase: true });
+  await logout(page);
+  await login(page, 'ana', PASS);
+  await expect(page.getByRole('alert')).toHaveText(/Usuário ou senha incorretos\./);
+});
+
 test('fale com o administrador sem login → admin responde → pessoa vê a resposta', async ({ page }) => {
   await page.goto('/entrar');
   await page.getByRole('link', { name: 'Fale com o administrador' }).click();

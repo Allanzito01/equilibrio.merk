@@ -179,6 +179,15 @@ function handle(name: FunctionName, body: unknown, db: MockDb): unknown {
           addAudit(db, 'deactivate', me, t);
           return null;
         }
+        case 'delete_user': {
+          // mesma cascata da exclusão pelo próprio usuário; fica só o evento no histórico
+          const t = target();
+          addAudit(db, 'account_delete', me, t);
+          db.users = db.users.filter((u) => u.id !== t.id);
+          db.messages = db.messages.filter((m) => m.senderId !== t.id);
+          db.failures = Object.fromEntries(Object.entries(db.failures).filter(([name]) => name !== t.username));
+          return null;
+        }
         case 'temp_password': {
           const t = target();
           const tempPassword = `Prov-${Math.random().toString(36).slice(2, 8)}-${Math.random().toString(36).slice(2, 8)}`;

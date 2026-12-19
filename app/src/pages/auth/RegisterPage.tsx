@@ -1,6 +1,7 @@
 import { useId, useState, type FormEvent } from 'react';
 import { Alert } from '../../components/Alert';
 import { Button } from '../../components/Button';
+import { Captcha } from '../../components/Captcha';
 import { Checkbox } from '../../components/Checkbox';
 import { Field } from '../../components/Field';
 import { Header } from '../../components/Header';
@@ -9,6 +10,7 @@ import { PageLayout } from '../../components/PageLayout';
 import { PasswordChecks } from '../../components/PasswordChecks';
 import { PATHS } from '../../lib/access';
 import { api } from '../../lib/api';
+import { CAPTCHA_MISSING, useCaptcha } from '../../lib/captcha';
 import { friendlyError } from '../../lib/errors';
 import { getDeclaration, getNotice, TERMS_VERSION } from '../../lib/legal';
 import { useRouter } from '../../lib/navigation';
@@ -30,6 +32,7 @@ export function RegisterPage() {
   const [website, setWebsite] = useState(''); // honeypot
   const [errors, setErrors] = useState<Errors>({});
   const [busy, setBusy] = useState(false);
+  const captcha = useCaptcha();
 
   const ageNotice = getNotice('aviso-cadastro-idade') ?? '**Atenção: somente para maiores de 18 anos.**';
   const checks = passwordChecks(password, username);
@@ -49,6 +52,7 @@ export function RegisterPage() {
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
     const found = validate();
+    if (Object.keys(found).length === 0 && captcha.enabled && !captcha.token) found.form = CAPTCHA_MISSING;
     setErrors(found);
     if (Object.keys(found).length) return;
     setBusy(true);
@@ -60,12 +64,14 @@ export function RegisterPage() {
       acceptTerms: true,
       termsVersion: TERMS_VERSION,
       website: website as '',
+      ...(captcha.enabled && captcha.token ? { captchaToken: captcha.token } : {}),
     });
     setBusy(false);
     if (result.ok) {
       navigate(PATHS.pending);
       return;
     }
+    if (captcha.enabled) captcha.reset(); // o token só vale uma vez
     const message = friendlyError(result.error);
     if (result.error.code === 'username_taken') setErrors({ username: message });
     else if (result.error.code === 'weak_password') setErrors({ password: message });
@@ -155,6 +161,7 @@ export function RegisterPage() {
           </label>
         </div>
 
+        <Captcha onToken={captcha.setToken} resetKey={captcha.resetKey} />
         {errors.form && (
           <Alert variant="error" title="Não foi possível concluir">
             <p>{errors.form}</p>

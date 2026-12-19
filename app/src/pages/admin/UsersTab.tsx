@@ -11,7 +11,28 @@ import { useApiCall } from '../../lib/use-api';
 import { useApiQuery } from '../../lib/use-api-query';
 import { sortUsers, statusBadge } from './labels';
 
-type Pending = { userId: string; action: 'deactivate' | 'temp_password' } | null;
+type ConfirmAction = 'deactivate' | 'temp_password' | 'delete';
+type Pending = { userId: string; action: ConfirmAction } | null;
+
+/** Textos da confirmação de cada ação perigosa. */
+function confirmCopy(user: AdminUser, action: ConfirmAction): { text: string; yes: string } {
+  if (action === 'deactivate') {
+    return { text: `Desativar "${user.username}"? A pessoa sai na hora de todos os aparelhos.`, yes: 'Sim, desativar' };
+  }
+  if (action === 'temp_password') {
+    return {
+      text: `Gerar uma senha provisória para "${user.username}"? A senha atual deixa de valer e a pessoa sai de todos os aparelhos.`,
+      yes: 'Sim, gerar senha',
+    };
+  }
+  const pending = user.status === 'pending';
+  return {
+    text: pending
+      ? `Recusar o cadastro de "${user.username}"? A conta e tudo dela serão apagados de vez. Não dá para desfazer.`
+      : `Excluir a conta "${user.username}"? A conta e tudo dela serão apagados de vez, e a pessoa sai de todos os aparelhos. Não dá para desfazer.`,
+    yes: pending ? 'Sim, recusar e apagar' : 'Sim, excluir para sempre',
+  };
+}
 
 export function UsersTab({ onCount }: { onCount: (pending: number) => void }) {
   const call = useApiCall();
@@ -29,7 +50,7 @@ export function UsersTab({ onCount }: { onCount: (pending: number) => void }) {
     if (data) onCount(data.filter((u) => u.status === 'pending').length);
   }, [data, onCount]);
 
-  const run = async (user: AdminUser, action: 'activate' | 'deactivate' | 'temp_password') => {
+  const run = async (user: AdminUser, action: 'activate' | ConfirmAction) => {
     setBusyId(user.id);
     setNotice(null);
     setActionError(null);
@@ -39,7 +60,9 @@ export function UsersTab({ onCount }: { onCount: (pending: number) => void }) {
         ? await call(() => api.admin.activate(user.id))
         : action === 'deactivate'
           ? await call(() => api.admin.deactivate(user.id))
-          : await call(() => api.admin.tempPassword(user.id));
+          : action === 'delete'
+            ? await call(() => api.admin.deleteUser(user.id))
+            : await call(() => api.admin.tempPassword(user.id));
     setBusyId(null);
     if (!result.ok) {
       setActionError(friendlyError(result.error));
@@ -48,7 +71,15 @@ export function UsersTab({ onCount }: { onCount: (pending: number) => void }) {
     if (action === 'temp_password' && result.data && typeof result.data === 'object' && 'tempPassword' in result.data) {
       setTemp({ username: user.username, password: String(result.data.tempPassword) });
     } else {
-      setNotice(action === 'activate' ? `A conta "${user.username}" foi ativada.` : `A conta "${user.username}" foi desativada e saiu de todos os aparelhos.`);
+      setNotice(
+        action === 'activate'
+          ? `A conta "${user.username}" foi ativada.`
+          : action === 'delete'
+            ? user.status === 'pending'
+              ? `O cadastro de "${user.username}" foi recusado e apagado.`
+              : `A conta "${user.username}" foi excluída e os dados dela foram apagados.`
+            : `A conta "${user.username}" foi desativada e saiu de todos os aparelhos.`,
+      );
     }
     reload();
   };
@@ -127,21 +158,27 @@ export function UsersTab({ onCount }: { onCount: (pending: number) => void }) {
                   >
                     Gerar senha provisória
                   </Button>
+                  <Button
+                    variant="ghost"
+                    className="btn--ghost-danger"
+                    block
+                    disabled={busy}
+                    onClick={() => setConfirming({ userId: user.id, action: 'delete' })}
+                    aria-label={`${user.status === 'pending' ? 'Recusar cadastro de' : 'Excluir conta de'} ${user.username}`}
+                  >
+                    {user.status === 'pending' ? 'Recusar cadastro' : 'Excluir conta'}
+                  </Button>
                   {confirming?.userId === user.id && (
                     <div className="confirm" role="group" aria-label="Confirmação">
-                      <p>
-                        {confirming.action === 'deactivate'
-                          ? `Desativar "${user.username}"? A pessoa sai na hora de todos os aparelhos.`
-                          : `Gerar uma senha provisória para "${user.username}"? A senha atual deixa de valer e a pessoa sai de todos os aparelhos.`}
-                      </p>
+                      <p>{confirmCopy(user, confirming.action).text}</p>
                       <div className="stack-sm">
                         <Button
-                          variant={confirming.action === 'deactivate' ? 'danger' : 'primary'}
+                          variant={confirming.action === 'temp_password' ? 'primary' : 'danger'}
                           block
                           loading={busy}
                           onClick={() => run(user, confirming.action)}
                         >
-                          {confirming.action === 'deactivate' ? 'Sim, desativar' : 'Sim, gerar senha'}
+                          {confirmCopy(user, confirming.action).yes}
                         </Button>
                         <Button variant="ghost" block onClick={() => setConfirming(null)}>
                           Cancelar

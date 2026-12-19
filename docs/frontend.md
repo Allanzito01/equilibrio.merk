@@ -75,7 +75,7 @@ Rotas em `src/routes.ts`. Cloudflare Pages: `public/_redirects` manda tudo para 
 | `/entrar`, `/registrar` | Entrar, Registre-se | só visitante (logado vai ao início) |
 | `/aguardando`, `/fale-conosco`, `/termos`, `/politica`, `/exemplo` | — | público |
 | `/`, `/conta`, `/trocar-senha` | Início, Minha conta, Trocar senha | logado |
-| `/admin` | Painel do administrador | só papel `admin` |
+| `/admin` | Painel do administrador (ativar, desativar, senha provisória, recusar cadastro / excluir conta) | só papel `admin` |
 
 Guardas (`src/lib/access.ts`, testadas em `access.test.ts`): sem login → `/entrar`;
 `mustChangePassword` → `/trocar-senha` antes de qualquer tela interna; conta com status diferente
@@ -108,11 +108,15 @@ Contrato final: `docs/api.md`. Códigos de erro → textos simples em `src/lib/e
 
 ## Segurança no front
 
-- `public/_headers`: CSP estrita (`script-src 'self'`, `style-src 'self'`, sem inline/eval,
-  `connect-src` só o próprio site e `*.supabase.co` — **trocar pela URL exata do projeto quando
-  existir**), HSTS, nosniff, `Referrer-Policy: no-referrer`, `frame-ancestors 'none'`,
-  Permissions-Policy (microfone só `self`), COOP/CORP.
-- O `vite preview` aplica os mesmos cabeçalhos, então o E2E prova que o app funciona sob a CSP real.
+- `public/_headers` é o **modelo** dos cabeçalhos: CSP estrita (`script-src 'self'`, `style-src 'self'`,
+  sem inline/eval, `connect-src 'self'`), HSTS, nosniff, `Referrer-Policy: no-referrer`,
+  `frame-ancestors 'none'`, Permissions-Policy (microfone só `self`), COOP/CORP.
+- **CSP com o host exato (QA-07):** o build (`build/security-headers-plugin.ts`) gera `dist/_headers`
+  acrescentando em `connect-src` só `https://<projeto>.supabase.co` e `wss://<projeto>.supabase.co`,
+  lidos de `VITE_SUPABASE_URL`. Nunca há curinga. **O build de produção falha** sem
+  `VITE_SUPABASE_URL` válida (https) ou sem `VITE_SUPABASE_ANON_KEY`: configure o `app/.env` (ou as
+  variáveis do Cloudflare Pages) antes de `npm run build`. O build `e2e` (simulado) não exige.
+- O `vite preview` aplica o `_headers` **gerado**, então o E2E prova a CSP real (o smoke confere o host).
 - Service worker não guarda respostas da API em cache (só os arquivos do app).
 - ESLint bloqueia `dangerouslySetInnerHTML`, `eval`, `target="_blank"` sem `rel`.
 - Termos/Política/avisos: `docs/legal/*.md` entram no build como texto e são desenhados por um
@@ -122,3 +126,11 @@ Contrato final: `docs/api.md`. Códigos de erro → textos simples em `src/lib/e
   `termos-uso.md` (um teste garante).
 - Honeypot (`website`) no cadastro e no contato: fora da tela, `aria-hidden` e `tabindex=-1`.
 - Senha provisória: mostrada uma vez e some ao confirmar; nunca vai para `localStorage`.
+- **Captcha Cloudflare Turnstile (QA-01) — preparado e DESLIGADO.** Só liga com
+  `VITE_CAPTCHA_SITE_KEY` (chave pública). Sem ela: nada aparece em Entrar/Criar conta, nenhum script
+  de terceiros é carregado e a CSP não libera a Cloudflare. Com ela: o script oficial é carregado como
+  arquivo (`challenges.cloudflare.com/turnstile/v0/api.js`), a CSP do build libera esse host só em
+  `script-src` e `frame-src`, o envio exige a verificação e o token vai como `captchaToken` em
+  `login`/`register` (renovado a cada tentativa, pois vale uma vez). Para ligar (decisão do dono):
+  chave pública no build, segredo no Supabase (Auth > Captcha) e `CAPTCHA_ENABLED=true` nas Edge
+  Functions. Ao ligar, conferir a tela no celular e o console (CSP) com a chave real.

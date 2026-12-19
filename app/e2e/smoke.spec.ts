@@ -9,6 +9,10 @@ test('início sem login leva à entrada, sob a CSP de produção e sem erros no 
   const response = await page.goto('/');
   expect(response?.headers()['content-security-policy']).toContain("script-src 'self'");
   expect(response?.headers()['strict-transport-security']).toContain('max-age=');
+  // QA-07: o host EXATO do projeto (vindo do build), sem curinga; captcha desligado
+  const connect = /connect-src ([^;]+)/.exec(response?.headers()['content-security-policy'] ?? '')?.[1] ?? '';
+  expect(connect.split(' ')).toEqual(["'self'", 'http://127.0.0.1:9', 'ws://127.0.0.1:9']);
+  expect(response?.headers()['content-security-policy']).not.toContain('cloudflare');
   await expect(page).toHaveURL(/\/entrar$/);
   await expect(page.getByRole('heading', { name: 'equilibrio.merk', level: 1 })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Entrar' })).toBeVisible();

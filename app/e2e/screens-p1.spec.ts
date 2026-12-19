@@ -73,6 +73,14 @@ test('admin: usuários, senha provisória, segurança e mensagens (claro e escur
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   await shot(page, '13-admin-seguranca-escuro');
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  await page.getByRole('tab', { name: /Usuários/ }).click();
+  await page.getByRole('button', { name: 'Excluir conta de ana' }).click();
+  await page.getByRole('group', { name: 'Confirmação' }).scrollIntoViewIfNeeded();
+  await shot(page, '15-admin-excluir-conta');
+  await page.getByRole('button', { name: 'Cancelar' }).click();
+  await page.getByRole('button', { name: 'Recusar cadastro de pendente' }).click();
+  await shot(page, '16-admin-recusar-cadastro');
+  await page.getByRole('button', { name: 'Cancelar' }).click();
   await page.getByRole('tab', { name: /Mensagens/ }).click();
   await page.getByLabel('Sua resposta', { exact: true }).first().waitFor();
   await shot(page, '14-admin-mensagens');

@@ -1,8 +1,9 @@
-# Cabeçalhos de segurança (Cloudflare Pages). Também aplicados pelo `vite preview`,
-# para que os testes E2E rodem sob a mesma política da produção.
-# connect-src: trocar *.supabase.co pela URL exata do projeto quando ele for criado.
+# MODELO dos cabeçalhos de segurança (Cloudflare Pages). O build gera dist/_headers a partir
+# daqui (build/security-headers-plugin.ts): acrescenta em connect-src o host EXATO do projeto
+# Supabase (VITE_SUPABASE_URL) e, só se VITE_CAPTCHA_SITE_KEY existir, o Cloudflare Turnstile
+# (script-src/frame-src). Sem curingas. O `vite preview` aplica o arquivo gerado (E2E).
 /*
-  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co wss://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; upgrade-insecure-requests
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; upgrade-insecure-requests
   Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY

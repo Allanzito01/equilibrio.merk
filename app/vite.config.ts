@@ -1,11 +1,8 @@
-import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
-import { readGlobalHeaders } from './build/headers';
+import { securityHeaders } from './build/security-headers-plugin';
 import { readAppVersion } from './build/version';
-
-const headersFile = fileURLToPath(new URL('./public/_headers', import.meta.url));
 
 export default defineConfig({
   define: {
@@ -13,6 +10,8 @@ export default defineConfig({
   },
   plugins: [
     react(),
+    // _headers final (CSP com o host exato do Supabase); também aplicado pelo vite preview
+    securityHeaders(),
     VitePWA({
       // Registro por arquivo externo (registerSW.js): compatível com CSP sem script inline.
       injectRegister: 'script',
@@ -54,7 +53,6 @@ export default defineConfig({
   preview: {
     port: 4391,
     strictPort: true,
-    headers: readGlobalHeaders(headersFile),
   },
   server: {
     port: 5173,

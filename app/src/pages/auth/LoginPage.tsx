@@ -2,10 +2,12 @@ import { useState, type FormEvent } from 'react';
 import { Alert } from '../../components/Alert';
 import { BrandBlock } from '../../components/BrandBlock';
 import { Button } from '../../components/Button';
+import { Captcha } from '../../components/Captcha';
 import { Field } from '../../components/Field';
 import { PageLayout } from '../../components/PageLayout';
 import { PATHS } from '../../lib/access';
 import { useAuth } from '../../lib/auth-context';
+import { CAPTCHA_MISSING, useCaptcha } from '../../lib/captcha';
 import { friendlyError } from '../../lib/errors';
 import { useRouter } from '../../lib/navigation';
 import { Link } from '../../lib/router';
@@ -18,6 +20,7 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const captcha = useCaptcha();
   const notice = state.status === 'signed_out' ? state.notice : undefined;
 
   const onSubmit = async (event: FormEvent) => {
@@ -27,10 +30,19 @@ export function LoginPage() {
       setError('Preencha o usuário e a senha.');
       return;
     }
+    if (captcha.enabled && !captcha.token) {
+      setError(CAPTCHA_MISSING);
+      return;
+    }
     setBusy(true);
-    const result = await signIn({ username: normalizeUsername(username), password });
+    const result = await signIn({
+      username: normalizeUsername(username),
+      password,
+      ...(captcha.enabled && captcha.token ? { captchaToken: captcha.token } : {}),
+    });
     setBusy(false);
     if (result.ok) return; // a guarda de rota leva para o lugar certo
+    if (captcha.enabled) captcha.reset(); // o token só vale uma vez
     if (result.error.code === 'pending_approval') {
       navigate(PATHS.pending);
       return;
@@ -70,6 +82,7 @@ export function LoginPage() {
             onChange={(e) => setPassword(e.target.value)}
             required
           />
+          <Captcha onToken={captcha.setToken} resetKey={captcha.resetKey} />
           {error && (
             <Alert variant="error" title="Não foi possível entrar">
               <p>{error}</p>
