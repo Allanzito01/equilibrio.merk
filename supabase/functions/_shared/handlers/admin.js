@@ -70,6 +70,15 @@ export async function admin(body, ctx) {
       return { tempPassword }; // exibida UMA vez; não fica guardada em lugar nenhum
     }
 
+    case 'delete_user': {
+      // QA-05: "Recusar cadastro" (pendente) e "Excluir conta" (demais). Nunca admin.
+      const p = await target(b.userId);
+      // Mesmo registro e mesma cascata do account.delete (Política, item 6).
+      await audit(ctx, 'account_delete', { actor: caller.id, target: p.id });
+      await backend.adminDeleteUser(p.id);
+      return null;
+    }
+
     case 'audit': {
       let limit = AUDIT_DEFAULT_LIMIT;
       if (b.limit !== undefined) {

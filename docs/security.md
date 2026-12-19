@@ -32,11 +32,12 @@
 
 ### 1.3 Funções auxiliares
 
-- `is_active_user()` — `true` só se o JWT pertence a um profile `status='active'`.
+- `is_active_user()` — `true` só se o JWT pertence a um profile `status='active'`
+  **e sem senha provisória** (`must_change_password = false`, desde a 0008/QA-02).
   **Toda política de dados de app (Parte 2+) deve usá-la.** Desativar uma conta
   corta o acesso **na hora**, mesmo com access token ainda válido.
-- `is_admin()` — admin com `status='active'`. **Nunca** usar para liberar conteúdo
-  de listas: o admin não vê listas (Parte 2 terá RLS que o exclui).
+- `is_admin()` — admin com `status='active'` e sem senha provisória. **Nunca** usar
+  para liberar conteúdo de listas: o admin não vê listas (Parte 2 terá RLS que o exclui).
 - Ambas são `SECURITY DEFINER` com `search_path` vazio (evita recursão de RLS e
   sequestro de `search_path`); EXECUTE só para `authenticated` e `service_role`.
 - `admin_revoke_sessions(user_id)` — apaga `auth.sessions` (e, em cascata, os
@@ -92,6 +93,8 @@
 |---|---|---|
 | `equilibrio_disable_inactive` | 03:17 diário | `active` + `role='user'` sem acesso há **3 meses** (`coalesce(last_seen_at, created_at)`) → `disabled` / `inactivity`; derruba sessões; grava `inactivity_disable`. **Não apaga dados.** |
 | `equilibrio_purge_audit` | 03:37 diário | apaga `audit_log` com mais de **6 meses** e contadores de login com mais de 1 dia (preserva bloqueio vigente) |
+| `equilibrio_purge_stale_pending` | 03:27 diário | exclui cadastro `pending` **não aprovado em 30 dias** (mesma cascata da exclusão de conta; audit `account_delete` só com o id). QA-05, migration 0008 |
+| `equilibrio_scrub_auth_data` | 03:47 diário | apaga o log técnico do GoTrue (`auth.audit_log_entries`) com mais de **7 dias** e zera IP/navegador em `auth.sessions`. QA-04, migration 0008 (ver §4.3) |
 
 - **Decisão:** admins não são desativados por inatividade. Desativar o único
   admin trancaria o painel; ele só voltaria pelo script. O admin é protegido por
@@ -189,7 +192,7 @@ servidor **recusa** requisições de navegador vindas de outra origem. Respostas
 ### 2.3 Cadastro (register)
 
 Honeypot (`website`) responde sucesso sem criar nada; 5 cadastros/hora por IP;
-teto de **20 pendentes**; username com a regra do banco; as três caixas e a
+teto **global** de 30 cadastros/hora (QA-03); teto de **20 pendentes**; username com a regra do banco; as três caixas e a
 versão vigente dos Termos são obrigatórias (teste garante que a versão no código
 é a de `docs/legal/*.md`). Usuário criado pela admin API com e-mail sintético
 confirmado → trigger cria o profile **pending**. Se gravar o aceite falhar, o
@@ -215,7 +218,8 @@ das senhas com 10+ caracteres, porque as menores já são recusadas pelo tamanho
   esconde a diferença de tempo do bcrypt do GoTrue. Há teste para os dois casos.
 - **Bloqueio:** 5 falhas/username em 15 min ou 20/IP → `locked` por 15 min
   (vale também para nomes inexistentes, então o bloqueio não revela se a conta
-  existe). Falhas durante o bloqueio não o estendem.
+  existe). Falhas durante o bloqueio não o estendem. **Conta de admin:** 5 falhas
+  por username **+ IP** e teto de 50 no username somando todos os IPs (QA-06, §4.5).
 - `pending_approval` / `account_disabled` **só depois da senha certa**.
 - Login ok: zera o contador do username, grava `last_seen_at` e `login_ok`.
 
@@ -276,8 +280,9 @@ fixa). O remetente vem do token, nunca do corpo.
 
 `ip_hash = HMAC-SHA-256(IP_HASH_SALT, ip)` em hex. O contrato fala em "SHA-256 com
 sal", e o HMAC é a forma correta disso (sem extensão de tamanho). O IP vem do
-primeiro valor de `X-Forwarded-For`, posto pelo gateway do Supabase. O IP em
-texto aberto nunca é gravado.
+`cf-connecting-ip` ou do **último** salto do `X-Forwarded-For` (QA-03, §4.2). O
+IP em texto aberto nunca é gravado nas nossas tabelas nem repassado ao GoTrue
+(QA-04, §4.3).
 
 ### 2.10 Riscos conhecidos e pendências
 
@@ -285,13 +290,13 @@ texto aberto nunca é gravado.
   direto em `/auth/v1/token`, sem passar pela Edge Function, e com isso escapar do
   bloqueio de 5/15 min. Proteções que já existem: limite por IP do próprio GoTrue
   (`sign_in_sign_ups`), senhas fortes e o hook (conta não ativa não recebe token).
-  **Recomendação (card futuro):** CAPTCHA no login (Cloudflare Turnstile,
-  suportado pelo Supabase Auth). Isso exige mudar o contrato para o front enviar o
-  token do CAPTCHA.
+  **Atualização (QA-01):** `sign_in_sign_ups` baixou para 10 a cada 5 min e o
+  CAPTCHA está **preparado e desligado** até decisão do dono (§4.7).
 - **Limite por IP do GoTrue x Edge Function:** as chamadas ao GoTrue saem do IP
-  da Edge Function, e a função repassa `X-Forwarded-For` com o IP do cliente.
-  **Verificar no projeto hospedado** se o limite do GoTrue não está somando todos
-  os usuários num único IP; se estiver, ajustar o limite no painel.
+  da Edge Function, e a função repassa no `X-Forwarded-For` um **IP pseudônimo**
+  derivado do hash do IP do cliente (§4.3). **Verificar no projeto hospedado** se
+  o limite do GoTrue usa esse valor; se estiver somando todos os usuários num
+  único IP, ajustar o limite no painel.
 - Conferir no projeto real, ao publicar: hook ligado; secrets definidos; e um
   teste ponta a ponta (cadastro → aprovação → login → desativar).
 
@@ -313,3 +318,176 @@ Revisão independente (OWASP ASVS N1 + Top 10) em
 arquivo:linha e correção sugerida. Os testes adversariais ficam em `qa/` (rodam no
 `npm test` da raiz) e em `app/src/qa-adversarial.test.tsx`. Achados ainda abertos
 aparecem como `# TODO QA-xx ABERTO` na saída, sem quebrar a suíte.
+
+## 4. Correções da revisão QA (card "Correções QA · Banco")
+
+Migration `0008_qa_fixes.sql` + Edge Functions. Testes em
+`supabase/tests/edge-qa-fixes.test.mjs` e, em `qa/`, os antigos `finding('QA-02')`
+e `finding('QA-03')` viraram `test()`. Mutation check de 19/12/2026: 19 mutações
+das correções, todas derrubaram testes.
+
+### 4.1 QA-02 · Senha provisória não abre dados (ALTA)
+
+`is_active_user()` e `is_admin()` passaram a exigir `must_change_password = false`.
+Com a senha provisória (que o admin viu na tela), a pessoa ainda recebe sessão,
+porque precisa dela para trocar a senha. Mas o RLS trata a conta como **não
+ativa**: nenhum profile, lista (Parte 2), mensagem ou audit fica visível pelo
+PostgREST até a troca. A troca (`account.change_password`) usa service_role e
+continua funcionando. O painel do admin já recusava admin com senha provisória.
+
+### 4.2 QA-03 · IP confiável e tetos globais
+
+**Que IP usamos** (`_shared/http.js`, `clientIp`):
+
+1. `cf-connecting-ip`, quando vem e tem forma de IP. A Cloudflare, que fica na
+   frente do Supabase, **sobrescreve** esse cabeçalho; um valor forjado pelo
+   cliente é recusado na borda.
+2. Senão, o salto `TRUSTED_PROXY_HOPS` (padrão **1**) contando da **direita** do
+   `X-Forwarded-For`. Motivo: o gateway do Supabase **acrescenta** o IP real no fim
+   e **não apaga** o que o cliente mandou. O 1º valor é escolhido pelo atacante.
+   Relatos públicos (discussões do Supabase no GitHub) mostram um `X-Forwarded-For`
+   forjado chegando à função com o IP real concatenado depois.
+3. Senão, `unknown`. Todos os "sem IP" dividem os mesmos limites. Lixo (texto,
+   500 caracteres) nunca vira "IP".
+
+O Supabase **não documenta oficialmente** esses cabeçalhos para Edge Functions.
+Por isso: **conferir ao publicar** com uma função de eco temporária, mandando
+`X-Forwarded-For: 1.2.3.4` e `cf-connecting-ip: 1.2.3.4`. O esperado é que o
+`cf-connecting-ip` chegue com o IP real e que o `X-Forwarded-For` termine nele. Se
+houver mais de um proxy acrescentando, ajustar `TRUSTED_PROXY_HOPS`.
+
+**Tetos globais** (valem mesmo que alguém forje um IP por requisição; contador
+fixo por janela na tabela `rate_limits`, chave `all`):
+
+| Bucket | Limite | Onde |
+|---|---|---|
+| `register_global` | 30 cadastros/hora (todas as conexões) | `register` |
+| `contact_anon_global` | 30 mensagens **anônimas**/hora | `contact` |
+| `contact_global` | 200 mensagens/dia (todas) | `contact` |
+
+Efeito colateral aceito: um ataque pode esgotar o teto da hora e atrasar
+cadastros/mensagens legítimos (`rate_limited`, "tente de novo mais tarde"). Mas não
+cria contas nem inunda a caixa do admin. Pessoas logadas não são barradas pelo
+teto anônimo.
+
+### 4.3 QA-04 · Onde o IP e outros dados ficam guardados (para a Política)
+
+**O que mudou no código:**
+
+- A função **não repassa mais o IP real** ao GoTrue. No `X-Forwarded-For` do
+  password grant vai um **IP pseudônimo**: um IPv6 da faixa privada `fd00::/8`
+  derivado do `ip_hash`. O mesmo IP real gera sempre o mesmo pseudônimo, então o
+  limite por IP do GoTrue continua "por pessoa" e o login não quebrou. Não dá para
+  voltar do pseudônimo ao IP sem o sal secreto.
+- A rotina diária `job_scrub_auth_data` apaga `auth.audit_log_entries` com mais de
+  7 dias e zera `ip`/`user_agent` de `auth.sessions`. Se o projeto não der
+  permissão, ela só avisa (`sem_permissao`) e não quebra o cron.
+
+**O que fica guardado, onde e por quanto tempo:**
+
+| Onde | O quê | Por quanto tempo | Dá para mudar? |
+|---|---|---|---|
+| `public.audit_log` (nosso) | evento, ids pseudônimos, `ip_hash` (HMAC) | 6 meses (rotina diária) | é nosso |
+| `public.login_attempts`, `public.rate_limits` (nossos) | `ip_hash` e username digitado (contadores) | 15 min de bloqueio; apagados em até 1–2 dias | é nosso |
+| `public.admin_messages` (nosso) | apelido, texto, `ip_hash` | **sem prazo automático**: até a conta ser excluída; mensagem anônima fica até alguém apagar | é nosso. **Pendência para o líder/Redator:** definir retenção |
+| `auth.users` (GoTrue) | e-mail sintético (contém o username), hash bcrypt da senha, datas de criação e último login. **Sem IP** | até a conta ser excluída | não |
+| `auth.sessions` (GoTrue) | `ip` e `user_agent` (navegador) da sessão | enquanto a sessão existir: some ao sair, ao desativar, ao trocar senha, ao excluir a conta ou por inatividade. A rotina zera os dois todo dia | parcial (ver abaixo) |
+| `auth.audit_log_entries` (GoTrue) | log técnico do login: tipo de evento, e-mail sintético, `ip_address` | o Supabase não apaga sozinho; a nossa rotina apaga com **mais de 7 dias** | sim, se o projeto permitir DELETE (conferir) |
+| Logs da plataforma Supabase (API, Edge Functions, Auth no painel "Logs") | IP real, data/hora, caminho, navegador | retenção do plano (no gratuito, cerca de 1 dia, segundo a página de planos; conferir) | **não**: não dá para apagar nem desligar |
+
+**O que NÃO dá para evitar (texto preciso para a Política):**
+
+- **Renovação de sessão:** o navegador renova o token direto no GoTrue
+  (`/auth/v1/token?grant_type=refresh_token`, a cada ~1 h de uso). Nessa chamada o
+  GoTrue grava em `auth.sessions` o **IP real e o navegador** da última renovação.
+  A rotina zera todo dia, mas a próxima renovação regrava. Na prática, **enquanto a
+  sessão estiver em uso, o IP da última renovação fica guardado**. Ele some de vez
+  quando a sessão acaba. Para eliminar, a renovação teria de passar por uma Edge
+  Function (**mudança de contrato**, decisão do líder).
+- O log técnico do GoTrue também registra o IP real das renovações. Ele fica até
+  **7 dias** (com a rotina) ou sem prazo (se o projeto não deixar apagar).
+- Os logs da plataforma Supabase guardam o IP real pelo prazo do plano.
+
+Sugestão de texto para o Redator: "O endereço IP é guardado embaralhado nas
+nossas tabelas. O serviço de login (Supabase) registra o IP e o navegador da
+sessão ativa, apagados ao sair, ao desativar ou ao excluir a conta, e mantém um
+log técnico apagado em até 7 dias. Os registros de acesso do provedor duram o
+prazo do plano dele."
+
+**Conferir no projeto hospedado:**
+
+- `select ip, user_agent from auth.sessions limit 5;` logo após um login pelo app:
+  deve mostrar o pseudônimo `fd..`.
+- `select public.job_scrub_auth_data();` como `postgres`: deve devolver números,
+  não `sem_permissao`.
+- Se o painel tiver opção de **não gravar** o log de auditoria do Auth no banco,
+  ligá-la.
+
+### 4.4 QA-05 · Excluir conta pelo painel e retenção de pendentes
+
+- `admin { action: "delete_user", userId }`: só alvo **não admin** (qualquer
+  status). Grava `account_delete` com `actor` = admin e apaga via admin API: a
+  mesma cascata do `account.delete` (profile, mensagens, sessões; na Parte 2,
+  listas, mercados e links). O token da pessoa excluída morre junto. Admin com
+  senha provisória não consegue excluir.
+- Rotina `equilibrio_purge_stale_pending` (03:27 UTC): cadastro `pending` **não
+  aprovado em 30 dias** é excluído. O audit fica só com o `target_id`, sem
+  username e sem IP, e sai em 6 meses como os demais.
+
+### 4.5 QA-06 · Bloqueio usado contra a conta do admin; efeito CGNAT
+
+- **Usuário comum:** continua 5 falhas no username, de qualquer IP → 15 min.
+- **Admin:** 5 falhas do **mesmo IP** bloqueiam só o par username+IP. Quem só
+  sabe o nome do admin tranca a si mesmo, não o admin, que entra de outro IP. O
+  sucesso limpa o par.
+- **Teto do admin:** 50 falhas no username do admin em 15 min, somando todos os
+  IPs, bloqueiam o username inteiro. Isso limita a força bruta distribuída. Para
+  trancar o admin, o atacante precisa de 10+ IPs.
+- **Troca aceita:** contra o admin, um atacante com muitos IPs ganha até 50
+  chutes/15 min em vez de 5. A defesa principal é a senha do admin (≥ 14
+  caracteres, fora da lista de comuns). O painel destaca `login_fail`/`lockout`
+  na conta admin.
+- **Efeito colateral aceito (enumeração):** quem erra 5 vezes um username e
+  depois tenta de outro IP descobre se aquele username é de **admin**, porque
+  conta comum continua bloqueada e admin não. Para isso o atacante já precisa
+  saber o nome e gastar 5 tentativas que ficam no audit (`lockout`). Aceitamos o
+  vazamento: proteger o admin contra ser trancado vale mais do que esconder qual
+  conta é admin.
+- **CGNAT:** operadoras de celular põem muitos clientes atrás do **mesmo IP
+  público**. O limite de 20 falhas por IP pode então bloquear por 15 min pessoas
+  que não erraram nada, inclusive o admin, se estiver na mesma operadora e região
+  que o atacante. Os tetos globais da §4.2 também são divididos por todos.
+  Aceitamos o efeito: é temporário, e a mensagem `locked` só pede para esperar.
+
+### 4.6 QA-10 · `ALLOWED_ORIGINS` de produção sem localhost
+
+- `supabase/functions/.env.example` (produção) traz só `https://SEU-APP.pages.dev`.
+- `supabase/functions/dev.env.example` traz `http://localhost:5173`, só para
+  desenvolvimento local. O nome não começa com `.env` de propósito: não cai no
+  `.gitignore` e não é confundido com um `.env` real pela varredura de segredos.
+
+### 4.7 QA-01 · CAPTCHA preparado e DESLIGADO
+
+- `config.toml`: `sign_in_sign_ups = 10` a cada 5 min (era 30). **No projeto
+  hospedado o valor é ajustado no painel** (Authentication → Rate Limits).
+- `CAPTCHA_ENABLED` (padrão `false`): com `true`, `login` e `register` exigem
+  `captchaToken`.
+  - `login`: o token vai ao GoTrue em `gotrue_meta_security.captcha_token`, e o
+    próprio Supabase Auth confere. Isso fecha o QA-01: chamar o GoTrue direto sem
+    CAPTCHA passa a ser recusado. Token recusado volta como `invalid_input` e
+    **não conta** como senha errada.
+  - `register`: a criação usa a admin API, que **não** confere CAPTCHA. Por isso a
+    função confere direto no Turnstile com `CAPTCHA_SECRET`, sem mandar o IP do
+    usuário. Ligado sem `CAPTCHA_SECRET`, o cadastro falha fechado (`internal`).
+  - Confirmar a senha de quem já está logado (troca de senha, exclusão da conta)
+    chama o GoTrue com a credencial de serviço. O GoTrue dispensa o CAPTCHA para
+    chamadas de admin (`verifyCaptcha` em `internal/api/middleware.go`), e esse
+    caminho já exige sessão válida e o nosso bloqueio.
+- **Para ligar** (decisão do dono):
+  1. criar o site no Cloudflare Turnstile (gratuito);
+  2. ligar o CAPTCHA no painel do Supabase (Authentication → Bot and Abuse
+     Protection) com a mesma chave secreta;
+  3. definir os secrets `CAPTCHA_ENABLED=true` e `CAPTCHA_SECRET`;
+  4. o front mostrar o widget e mandar `captchaToken`.
+
+  Antes do passo 4, não ligue os passos 2 e 3: o login pararia.

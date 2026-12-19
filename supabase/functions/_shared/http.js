@@ -4,15 +4,18 @@
 import { ApiError, ERRORS } from './errors.js';
 import { createBackend } from './backend.js';
 import { hashIp } from './crypto.js';
+import { createCaptcha } from './captcha.js';
 
 export const MAX_BODY_BYTES = 16 * 1024;
 const MIN_SALT_LENGTH = 32;
 
 /**
  * @typedef {import('./backend.js').Backend} Backend
+ * @typedef {import('./captcha.js').Captcha} Captcha
  * @typedef {{
- *   backend: Backend, ip: string, ipHash: string, token: string|null,
+ *   backend: Backend, ipHash: string, gotrueIp: string, token: string|null,
  *   now: () => number, sleep: (ms: number) => Promise<void>, jitterMs: () => number,
+ *   captcha: Captcha,
  * }} Ctx
  * @typedef {(body: unknown, ctx: Ctx) => Promise<unknown>} Handler
  */
@@ -33,12 +36,45 @@ function parseOrigins(env) {
     .filter(Boolean);
 }
 
-/** IP do cliente (o gateway do Supabase põe o IP real no início do X-Forwarded-For). @param {Request} req */
-export function clientIp(req) {
-  const xff = req.headers.get('x-forwarded-for');
-  const first = xff?.split(',')[0]?.trim();
-  const ip = first || req.headers.get('cf-connecting-ip') || req.headers.get('x-real-ip') || 'unknown';
-  return ip.slice(0, 64);
+const IP_RE = /^[0-9a-fA-F:.]{2,45}$/;
+
+/**
+ * IP do cliente em que dá para confiar (QA-03).
+ *
+ * O 1º valor do X-Forwarded-For é ESCOLHIDO PELO CLIENTE: o gateway do Supabase
+ * (Cloudflare na frente) não o apaga, só ACRESCENTA o IP real à direita. Então:
+ *  1. `cf-connecting-ip`: a Cloudflare sobrescreve sempre; um valor forjado pelo
+ *     cliente é recusado na borda. É a fonte preferida.
+ *  2. Sem ele: o valor na posição `TRUSTED_PROXY_HOPS` contando da DIREITA do
+ *     X-Forwarded-For (padrão 1 = o último, que o gateway acrescentou).
+ *  3. Sem nada disso: 'unknown' (todos os "sem IP" dividem os mesmos limites).
+ * Conferir no projeto hospedado ao publicar (docs/security.md §3.1).
+ * @param {Request} req
+ * @param {number} [trustedHops]
+ */
+export function clientIp(req, trustedHops = 1) {
+  const cf = req.headers.get('cf-connecting-ip')?.trim();
+  if (cf && IP_RE.test(cf)) return cf;
+  const hops = (req.headers.get('x-forwarded-for') ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const n = Math.max(1, Math.floor(trustedHops));
+  const candidate = hops.length >= n ? hops[hops.length - n] : undefined;
+  if (candidate && IP_RE.test(candidate)) return candidate;
+  return 'unknown';
+}
+
+/**
+ * IP PSEUDÔNIMO para o GoTrue (QA-04): um IPv6 de rede privada (fd00::/8)
+ * derivado do hash do IP. O GoTrue continua limitando tentativas "por pessoa"
+ * (o mesmo IP real gera sempre o mesmo pseudônimo), mas o IP real não vai parar
+ * em auth.sessions / auth.audit_log_entries pelas chamadas da Edge Function.
+ * @param {string} ipHash 64 hex
+ */
+export function pseudonymousIp(ipHash) {
+  const hex = `fd${ipHash.slice(0, 30)}`;
+  return (hex.match(/.{4}/g) ?? []).join(':');
 }
 
 /** @param {Request} req */
@@ -78,6 +114,8 @@ export function createServer(handler, o) {
   const now = o.now ?? (() => Date.now());
   const sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   const jitterMs = o.jitterMs ?? (() => globalThis.crypto.getRandomValues(new Uint8Array(1))[0] % 100);
+  const trustedHops = Number.parseInt(env.TRUSTED_PROXY_HOPS ?? '1', 10) || 1;
+  const captcha = createCaptcha(env, o.fetch ?? fetch);
 
   return async (req) => {
     const origin = req.headers.get('origin');
@@ -122,8 +160,12 @@ export function createServer(handler, o) {
     }
 
     try {
-      const ip = clientIp(req);
-      const ctx = { backend, ip, ipHash: await hashIp(ip, salt), token: bearer(req), now, sleep, jitterMs };
+      // O IP real só existe aqui: vira hash (nossas tabelas) e pseudônimo (GoTrue).
+      const ipHash = await hashIp(clientIp(req, trustedHops), salt);
+      /** @type {Ctx} */
+      const ctx = {
+        backend, ipHash, gotrueIp: pseudonymousIp(ipHash), token: bearer(req), now, sleep, jitterMs, captcha,
+      };
       const data = await handler(body, ctx);
       return send(200, { ok: true, data: data ?? null });
     } catch (err) {

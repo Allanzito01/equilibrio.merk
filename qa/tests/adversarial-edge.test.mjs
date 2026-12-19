@@ -8,12 +8,11 @@
 // `npm test` (ver support/finding.mjs). Corrigido, troque por um teste normal.
 //
 // Node 18: `describe` não aceita função async; a preparação fica em `before`.
-import { before, describe, it } from 'node:test';
+import { before, describe, it, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { asUser, rows } from '../../supabase/tests/support/db.mjs';
 import { setupEdge, STRONG, ADMIN_PW, ANON_KEY } from '../../supabase/tests/support/edge.mjs';
 import { fakeJwt } from '../../supabase/tests/support/fake-supabase.mjs';
-import { finding } from './support/finding.mjs';
 
 /** @typedef {Awaited<ReturnType<typeof setupEdge>>} Edge */
 
@@ -455,13 +454,12 @@ describe('ADV-8 · camada HTTP (CSRF/CORS)', () => {
 });
 
 // ---------------------------------------------------------------------------
-// ACHADOS ABERTOS — ver support/finding.mjs e docs/reviews/p0-p1.md.
+// ACHADOS CORRIGIDOS — viraram testes normais (protegem contra regressão).
 // ---------------------------------------------------------------------------
-// QA-03 (médio): clientIp() confia no 1º valor do X-Forwarded-For; se o gateway
-// só ACRESCENTA o IP real no fim, o atacante escolhe o próprio "IP".
-finding(
-  'QA-03',
-  'ADV-4 · limite por IP não pode ser driblado trocando o 1º valor do X-Forwarded-For enviado pelo cliente',
+// QA-03 (médio, CORRIGIDO): clientIp() usa o cf-connecting-ip ou o último salto
+// do X-Forwarded-For (o que o gateway acrescenta), nunca o 1º (do cliente).
+test(
+  '[QA-03] ADV-4 · limite por IP não pode ser driblado trocando o 1º valor do X-Forwarded-For enviado pelo cliente',
   async () => {
     const g = await setupEdge();
     const realIp = '203.0.113.200';
@@ -474,11 +472,10 @@ finding(
   },
 );
 
-// QA-02 (alto, antes da Parte 2): o admin gera a senha provisória, entra como o
-// usuário e leria as listas — contraria a Política, item 5.
-finding(
-  'QA-02',
-  'ADV-9 · enquanto a senha provisória (que o admin conhece) não for trocada, is_active_user() é false',
+// QA-02 (alto, CORRIGIDO na 0008): com a senha provisória (que o admin conhece)
+// a conta não é "ativa" para o RLS até o próprio usuário trocar a senha.
+test(
+  '[QA-02] ADV-9 · enquanto a senha provisória (que o admin conhece) não for trocada, is_active_user() é false',
   async () => {
     const e = await setupEdge();
     const user = await e.seedUser('eva', { mustChange: true });

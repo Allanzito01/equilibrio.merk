@@ -69,7 +69,7 @@ email_sent = 1
 sms_sent = 0
 anonymous_users = 0
 token_refresh = 150
-sign_in_sign_ups = 30
+sign_in_sign_ups = 10
 token_verifications = 30
 
 [auth.sessions]

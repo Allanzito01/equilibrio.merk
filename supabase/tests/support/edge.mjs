@@ -25,7 +25,7 @@ export const STRONG = 'Cavalo-Bateria-Grampo-42';
 export const ADMIN_PW = 'Senha-Do-Admin-Bem-Longa-9';
 
 /**
- * @param {{ hook?: boolean }} [opts]
+ * @param {{ hook?: boolean, env?: Record<string, string> }} [opts] env: sobrepõe variáveis (ex.: CAPTCHA_ENABLED)
  */
 export async function setupEdge(opts = {}) {
   const db = await createDb();
@@ -38,7 +38,7 @@ export async function setupEdge(opts = {}) {
   const servers = {};
   for (const [name, h] of Object.entries(HANDLERS)) {
     servers[name] = createServer(h, {
-      env: ENV,
+      env: { ...ENV, ...(opts.env ?? {}) },
       fetch: fake.fetch,
       sleep: async (ms) => {
         sleeps.push(ms);
@@ -51,11 +51,12 @@ export async function setupEdge(opts = {}) {
   /**
    * @param {keyof typeof HANDLERS} fn
    * @param {unknown} body
-   * @param {{ token?: string|null, ip?: string, origin?: string|null, method?: string, contentType?: string, raw?: string }} [o]
+   * @param {{ token?: string|null, ip?: string, origin?: string|null, method?: string, contentType?: string, raw?: string, headers?: Record<string, string> }} [o]
+   *   ip: o X-Forwarded-For como chega à função (o gateway ACRESCENTA o IP real no fim).
    */
   async function call(fn, body, o = {}) {
     /** @type {Record<string, string>} */
-    const headers = { 'content-type': o.contentType ?? 'application/json', 'x-forwarded-for': `${o.ip ?? '203.0.113.7'}, 10.0.0.1` };
+    const headers = { 'content-type': o.contentType ?? 'application/json', 'x-forwarded-for': o.ip ?? '203.0.113.7', ...(o.headers ?? {}) };
     if (o.origin !== null) headers.origin = o.origin ?? ORIGIN;
     const token = o.token === undefined ? ANON_KEY : o.token;
     if (token) headers.authorization = `Bearer ${token}`;

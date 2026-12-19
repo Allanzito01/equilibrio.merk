@@ -38,6 +38,14 @@ export function createFakeSupabase(db, opts = {}) {
     failProfilePatch: false,
     /** @type {string[]} */
     calls: [],
+    /** simula o CAPTCHA ligado no Supabase Auth (QA-01) */
+    captchaRequired: false,
+    /** password grants recebidos: cabeçalho X-Forwarded-For, bearer e corpo */
+    /** @type {{ xff: string|undefined, bearer: string, body: any }[]} */
+    grants: [],
+    /** chamadas ao siteverify do Turnstile (corpo form-urlencoded) */
+    /** @type {URLSearchParams[]} */
+    turnstile: [],
   };
 
   /** @param {number} status @param {unknown} body */
@@ -97,21 +105,39 @@ export function createFakeSupabase(db, opts = {}) {
     const url = new URL(String(input));
     const method = init.method ?? 'GET';
     const h = /** @type {Record<string, string>} */ (init.headers ?? {});
-    const body = init.body ? JSON.parse(String(init.body)) : undefined;
     const p = url.pathname;
     state.calls.push(`${method} ${p}`);
+    // Turnstile (CAPTCHA): token "ok-*" é válido; qualquer outro, não.
+    if (url.host === 'challenges.cloudflare.com') {
+      const form = new URLSearchParams(String(init.body ?? ''));
+      state.turnstile.push(form);
+      return reply(200, { success: (form.get('response') ?? '').startsWith('ok-') });
+    }
+    const body = init.body ? JSON.parse(String(init.body)) : undefined;
 
     try {
       // ------------------------------ GoTrue ------------------------------
       if (p === '/auth/v1/token' && method === 'POST') {
         if (url.searchParams.get('grant_type') !== 'password') return reply(400, { msg: 'unsupported' });
+        const bearer = (h.Authorization ?? '').replace(/^Bearer /, '');
+        state.grants.push({ xff: h['X-Forwarded-For'], bearer, body });
         if (state.gotrueRateLimited) return reply(429, { code: 429, error_code: 'over_request_rate_limit', msg: 'Request rate limit reached' });
+        // Como o GoTrue real: chamada com credencial de admin dispensa o CAPTCHA.
+        if (state.captchaRequired && bearer !== SERVICE_KEY) {
+          const t = body?.gotrue_meta_security?.captcha_token;
+          if (typeof t !== 'string' || !t.startsWith('ok-')) {
+            return reply(400, { code: 400, error_code: 'captcha_failed', msg: 'captcha protection: request disallowed (no captcha_token found)' });
+          }
+        }
         const [u] = (await db.query('select id, encrypted_password from auth.users where email = $1', [body.email])).rows;
         const user = /** @type {any} */ (u);
         if (!user || user.encrypted_password !== `fakehash:${body.password}`) {
           return reply(400, { code: 400, error_code: 'invalid_credentials', msg: 'Invalid login credentials' });
         }
-        const [s] = (await db.query('insert into auth.sessions (user_id) values ($1) returning id', [user.id])).rows;
+        // Como o GoTrue real: grava na sessão o IP que recebeu no X-Forwarded-For.
+        const [s] = (await db.query('insert into auth.sessions (user_id, ip, user_agent) values ($1, $2::inet, $3) returning id', [
+          user.id, h['X-Forwarded-For'] ?? null, 'edge-function',
+        ])).rows;
         const sessionId = /** @type {any} */ (s).id;
         if (state.hook) {
           const event = { user_id: user.id, claims: { sub: user.id, role: 'authenticated', session_id: sessionId }, authentication_method: 'password' };

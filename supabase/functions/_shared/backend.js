@@ -60,18 +60,26 @@ export function createBackend(o) {
     // ---------------- GoTrue ----------------
     /**
      * Password grant. reason: invalid (senha/usuário errados), inactive (hook
-     * custom_access_token recusou: senha CERTA, conta não ativa), rate_limited, error.
-     * @param {string} email @param {string} password @param {string} [clientIp]
-     * @returns {Promise<{ ok: true, session: Session } | { ok: false, reason: 'invalid'|'inactive'|'rate_limited'|'error' }>}
+     * custom_access_token recusou: senha CERTA, conta não ativa), captcha (o
+     * GoTrue recusou o CAPTCHA), rate_limited, error.
+     * @param {string} email @param {string} password
+     * @param {{ forwardedIp?: string, captchaToken?: string|null, adminBearer?: boolean }} [opt]
+     *   forwardedIp: o IP PSEUDÔNIMO (nunca o real — QA-04).
+     *   adminBearer: autentica com a service_role. Com CAPTCHA ligado, o GoTrue
+     *   dispensa o CAPTCHA de chamadas de admin; usado só para CONFIRMAR a senha
+     *   de quem já está logado (a sessão + o nosso bloqueio protegem esse caminho).
+     * @returns {Promise<{ ok: true, session: Session } | { ok: false, reason: 'invalid'|'inactive'|'captcha'|'rate_limited'|'error' }>}
      */
-    async passwordGrant(email, password, clientIp) {
+    async passwordGrant(email, password, opt = {}) {
       const r = await raw('/auth/v1/token?grant_type=password', {
         method: 'POST',
-        body: { email, password },
+        body: opt.captchaToken
+          ? { email, password, gotrue_meta_security: { captcha_token: opt.captchaToken } }
+          : { email, password },
         headers: {
           apikey: publicKey,
-          Authorization: `Bearer ${publicKey}`,
-          ...(clientIp ? { 'X-Forwarded-For': clientIp } : {}),
+          Authorization: `Bearer ${opt.adminBearer ? o.serviceKey : publicKey}`,
+          ...(opt.forwardedIp ? { 'X-Forwarded-For': opt.forwardedIp } : {}),
         },
       });
       if (r.ok && r.json?.access_token && r.json?.user?.id) {
@@ -86,6 +94,9 @@ export function createBackend(o) {
         };
       }
       if (r.text.includes('account_not_active')) return { ok: false, reason: 'inactive' };
+      if (r.json?.error_code === 'captcha_failed' || /captcha/i.test(String(r.json?.msg ?? ''))) {
+        return { ok: false, reason: 'captcha' };
+      }
       if (r.status === 429) return { ok: false, reason: 'rate_limited' };
       if (r.status === 400) return { ok: false, reason: 'invalid' };
       return { ok: false, reason: 'error' };

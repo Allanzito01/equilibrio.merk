@@ -21,6 +21,7 @@ describe('migrations', () => {
       '0005_jobs.sql',
       '0006_cron_schedule.sql',
       '0007_edge_support.sql',
+      '0008_qa_fixes.sql',
     ]);
   });
 

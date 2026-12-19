@@ -7,6 +7,8 @@ import { audit, rateLimit } from '../auth.js';
 /** Versão vigente dos Termos/Política (docs/legal/*.md). Teste garante que bate com os arquivos. */
 export const CURRENT_TERMS_VERSION = '1.0';
 export const REGISTER_IP_LIMIT = { max: 5, windowSeconds: 3600 };
+/** Teto GLOBAL (QA-03): vale mesmo que o atacante forje um IP por requisição. */
+export const REGISTER_GLOBAL_LIMIT = { max: 30, windowSeconds: 3600 };
 export const PENDING_CAP = 20;
 
 /** @type {import('../http.js').Handler} */
@@ -23,9 +25,14 @@ export async function register(body, ctx) {
     throw new ApiError('invalid_input', 'Os Termos foram atualizados. Recarregue a página e aceite a versão atual.');
   }
   const password = requireStrongPassword(b.password, { username });
+  // QA-01 (desligado por padrão): a admin API ignora CAPTCHA, então a função confere.
+  await ctx.captcha.verify(ctx.captcha.tokenFrom(b));
 
   if (!(await rateLimit(ctx, 'register_ip', ctx.ipHash, REGISTER_IP_LIMIT.max, REGISTER_IP_LIMIT.windowSeconds))) {
     throw new ApiError('rate_limited', 'Muitos cadastros feitos desta conexão. Tente de novo mais tarde.');
+  }
+  if (!(await rateLimit(ctx, 'register_global', 'all', REGISTER_GLOBAL_LIMIT.max, REGISTER_GLOBAL_LIMIT.windowSeconds))) {
+    throw new ApiError('rate_limited', 'Muitos cadastros agora. Tente de novo mais tarde.');
   }
   const pending = Number(await ctx.backend.rpc('count_pending_profiles', {}));
   if (!(pending < PENDING_CAP)) {

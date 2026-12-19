@@ -57,7 +57,12 @@ const secretPatterns = [
   /sb_publishable_[A-Za-z0-9_-]{10,}/,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
 ];
-for (const f of [...files, join(root, '.env.example'), join(root, 'supabase', 'functions', '.env.example')]) {
+for (const f of [
+  ...files,
+  join(root, '.env.example'),
+  join(root, 'supabase', 'functions', '.env.example'),
+  join(root, 'supabase', 'functions', 'dev.env.example'),
+]) {
   let text;
   try {
     text = readFileSync(f, 'utf8');

@@ -136,12 +136,12 @@ describe('camada HTTP', () => {
     assert.ok(!text.includes('segredo') && !text.includes('10.0.0.5'));
   });
 
-  it('IP do cliente: primeiro do X-Forwarded-For, truncado', () => {
+  it('IP do cliente: salto confiável (detalhes em edge-qa-fixes, QA-03)', () => {
     const req = (/** @type {Record<string,string>} */ h) => new Request('https://x', { headers: h });
-    assert.equal(clientIp(req({ 'x-forwarded-for': '203.0.113.9, 10.0.0.1' })), '203.0.113.9');
+    assert.equal(clientIp(req({ 'x-forwarded-for': '10.0.0.1, 203.0.113.9' })), '203.0.113.9');
     assert.equal(clientIp(req({ 'cf-connecting-ip': '2001:db8::1' })), '2001:db8::1');
     assert.equal(clientIp(req({})), 'unknown');
-    assert.equal(clientIp(req({ 'x-forwarded-for': 'a'.repeat(500) })).length, 64);
+    assert.equal(clientIp(req({ 'x-forwarded-for': 'a'.repeat(500) })), 'unknown');
   });
 });
 

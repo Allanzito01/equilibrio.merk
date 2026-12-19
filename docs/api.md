@@ -49,8 +49,13 @@
 - Senha: ≥ 10 caracteres, ≤ 72 bytes, fora da lista de senhas comuns, ≥ 4
   caracteres diferentes, não ser sequência, não conter o username → `weak_password`.
 - `website` (honeypot) preenchido → responde sucesso **sem criar nada**.
-- Limites: 5 cadastros/hora por IP; com 20 contas pendentes, novos cadastros
-  aguardam → `rate_limited`. Nome em uso → `username_taken`.
+- Limites: 5 cadastros/hora por IP e 30/hora no total (todas as conexões); com
+  20 contas pendentes, novos cadastros aguardam → `rate_limited`. Nome em uso →
+  `username_taken`.
+- Cadastro pendente **não aprovado em 30 dias** é excluído pela rotina diária.
+- `captchaToken?` (string): **[NOVO, DESLIGADO]** só é lido com o secret
+  `CAPTCHA_ENABLED=true`; aí é obrigatório e ausente/recusado → `invalid_input`
+  ("Confirme que você não é um robô…"). Desligado (padrão), é ignorado.
 
 ## login
 
@@ -66,7 +71,13 @@
   mesmo corpo e tempo mínimo de resposta (~700–800 ms).
 - `pending_approval` / `account_disabled` só aparecem **com a senha certa**.
 - 5 falhas no mesmo username em 15 min, ou 20 falhas do mesmo IP → `locked` por 15 min.
+  Conta de **admin**: 5 falhas por username **+ IP** (outro IP continua entrando) e
+  50 no username somando todos os IPs.
 - Entrada malformada → `invalid_input`.
+- `captchaToken?` (string): **[NOVO, DESLIGADO]** com `CAPTCHA_ENABLED=true` é
+  obrigatório e vai ao GoTrue em `gotrue_meta_security.captcha_token`; ausente ou
+  recusado → `invalid_input` (não conta como senha errada). Desligado (padrão), é
+  ignorado. Corpo: `{ "username", "password", "captchaToken"? }`.
 
 ## account (exige sessão de conta ativa)
 
@@ -108,11 +119,15 @@
 | `{ "action": "audit", "limit"?, "before"? }` | `[{ id, event, actorId, targetId, createdAt, actorUsername, targetUsername, targetIsAdmin, ipTag }]` |
 | `{ "action": "messages" }` | `[{ id, nickname, message, status, reply, repliedAt, createdAt, senderUsername }]` |
 | `{ "action": "reply_message", "messageId", "reply" }` | `null` |
+| `{ "action": "delete_user", "userId" }` | `null` — **exclui definitivamente** (mesma cascata do `account.delete`); audit `account_delete` com actor = admin |
 
 - Não admin, sem sessão ou token forjado → `forbidden` (antes de ler o corpo).
   Admin com senha provisória → `must_change_password`.
-- Contas de **admin** (inclusive a própria) não podem ser ativadas/desativadas
-  nem receber senha provisória pelo painel → `forbidden` (só pelo script).
+- Contas de **admin** (inclusive a própria) não podem ser ativadas/desativadas,
+  receber senha provisória nem ser excluídas pelo painel → `forbidden` (só pelo script).
+- `delete_user`: qualquer status (pending, active, disabled). Tela: "Recusar
+  cadastro" (pendentes) e "Excluir conta" (demais), ambos com confirmação.
+  `userId` inexistente → `invalid_input`.
 - `audit`: mais recentes primeiro; `limit` 1–200 (padrão 50); `before` = `id`
   (string numérica) do último item recebido, para a próxima página.
   `targetIsAdmin: true` permite destacar falhas na conta admin. `ipTag` = 8
@@ -129,5 +144,6 @@
 - `message` 1–2000, `nickname` opcional 1–40; caracteres de controle/inversão
   de texto são removidos. Logado e ativo → a mensagem fica ligada à conta (o id
   vem do token, nunca do corpo).
-- Limites: 5 mensagens/hora por IP; 10/dia por conta → `rate_limited`.
+- Limites: 5 mensagens/hora por IP; 10/dia por conta; 30 mensagens **anônimas**/hora
+  no total; 200 mensagens/dia no total → `rate_limited`.
 - Honeypot `website` preenchido → sucesso sem gravar.

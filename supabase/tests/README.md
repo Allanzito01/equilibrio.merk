@@ -109,3 +109,10 @@ expõe; o Deno sim).
 - `edge-register.test.mjs`, `edge-admin.test.mjs` (escalonamento de privilégio,
   revogação imediata), `edge-account.test.mjs` (exclusão conforme a Política),
   `edge-contact.test.mjs`, `edge-sql.test.mjs` (migration 0007 e hook).
+- `edge-qa-fixes.test.mjs`: correções da revisão QA (migration 0008): senha
+  provisória fora do RLS (QA-02), IP confiável e tetos globais (QA-03), IP
+  pseudônimo ao GoTrue e limpeza dos dados do GoTrue (QA-04), `admin.delete_user`
+  e retenção de 30 dias para pendentes (QA-05), bloqueio do admin por
+  username+IP (QA-06), CAPTCHA preparado e desligado (QA-01) e exemplos de
+  `.env` (QA-10). O fake também simula o CAPTCHA do GoTrue, o Turnstile e a
+  gravação de IP em `auth.sessions`.
