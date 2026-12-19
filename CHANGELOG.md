@@ -4,6 +4,15 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 0.2.0 — 19/12/2026
+
+- Parte do servidor do cadastro e do login: cadastro que nasce aguardando
+  aprovação, login com bloqueio após 5 senhas erradas, mesma resposta para
+  usuário inexistente e senha errada, ações do painel do administrador
+  (ativar, desativar derrubando as sessões na hora, senha provisória, histórico
+  de segurança, mensagens), minha conta (trocar senha, baixar meus dados,
+  excluir conta) e "Fale com o administrador". 34 grupos de testes automáticos.
+
 ## V 0.1.0 — 19/12/2026
 
 Primeira versão em construção (ainda não publicada).
