@@ -1,0 +1,16 @@
+{
+  "name": "equilibrio-merk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "equilibrio.merk — raiz: orquestra os pacotes app/ e supabase/",
+  "engines": {
+    "node": ">=18.16"
+  },
+  "scripts": {
+    "test": "node scripts/run-packages.mjs test",
+    "lint": "node scripts/run-packages.mjs lint",
+    "audit": "node scripts/run-packages.mjs audit",
+    "build": "npm --prefix app run build",
+    "create-admin": "node scripts/create-admin.mjs"
+  }
+}

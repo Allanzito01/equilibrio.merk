@@ -1,0 +1,87 @@
+import { expect, test, type ConsoleMessage } from '@playwright/test';
+
+// Roda contra o build de produção (vite preview) com os cabeçalhos de public/_headers.
+
+function collectProblems(page: import('@playwright/test').Page) {
+  const problems: string[] = [];
+  page.on('console', (msg: ConsoleMessage) => {
+    if (msg.type() === 'error' || /Content Security Policy/i.test(msg.text())) problems.push(msg.text());
+  });
+  page.on('pageerror', (err) => problems.push(err.message));
+  return problems;
+}
+
+test('início carrega sob a CSP de produção, sem erros no console', async ({ page }) => {
+  const problems = collectProblems(page);
+  const response = await page.goto('/');
+  expect(response?.headers()['content-security-policy']).toContain("script-src 'self'");
+  expect(response?.headers()['strict-transport-security']).toContain('max-age=');
+  await expect(page.getByRole('heading', { name: 'equilibrio.merk', level: 1 })).toBeVisible();
+  await expect(page.getByRole('contentinfo')).toContainText(/V \d+\.\d+\.\d+/);
+  expect(problems).toEqual([]);
+});
+
+test('/exemplo mostra login, lista e total; navegação interna funciona', async ({ page }) => {
+  const problems = collectProblems(page);
+  await page.goto('/');
+  await page.getByRole('link', { name: 'Ver exemplo do visual' }).click();
+  await expect(page).toHaveURL(/\/exemplo$/);
+  await expect(page.getByRole('button', { name: 'Registre-se' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Limpeza' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Total da compra' })).toContainText('82% do limite');
+
+  // a barra de progresso recebe a largura via CSSOM (permitido pela CSP sem 'unsafe-inline')
+  await expect(page.locator('.total-footer__bar')).toHaveCSS('width', /.+px/);
+  const barWidth = await page.locator('.total-footer__bar').evaluate((el) => el.getBoundingClientRect().width);
+  const trackWidth = await page.locator('.total-footer__meter').evaluate((el) => el.getBoundingClientRect().width);
+  expect(barWidth / trackWidth).toBeGreaterThan(0.8);
+  expect(barWidth / trackWidth).toBeLessThan(0.84);
+  expect(problems).toEqual([]);
+});
+
+test('alvos de toque têm pelo menos 48px e a fonte base é ≥ 17px', async ({ page }) => {
+  await page.goto('/exemplo');
+  const fontSize = await page.evaluate(() => parseFloat(getComputedStyle(document.body).fontSize));
+  expect(fontSize).toBeGreaterThanOrEqual(17);
+  for (const name of ['Entrar', 'Registre-se', 'Mostrar senha']) {
+    const box = await page.getByRole('button', { name }).boundingBox();
+    expect(box?.height ?? 0, name).toBeGreaterThanOrEqual(48);
+  }
+  const checkRow = await page.locator('.item .checkbox').first().boundingBox();
+  expect(checkRow?.height ?? 0).toBeGreaterThanOrEqual(48);
+});
+
+test('o total fica logo acima do crédito e o fim da lista não fica escondido', async ({ page }) => {
+  await page.goto('/exemplo/lista');
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  const total = await page.getByRole('region', { name: 'Total da compra' }).boundingBox();
+  const credit = await page.getByRole('contentinfo').boundingBox();
+  const lastItem = await page.locator('.item').last().boundingBox();
+  expect(total && credit && lastItem).toBeTruthy();
+  if (!total || !credit || !lastItem) return;
+  expect(Math.abs(total.y + total.height - credit.y)).toBeLessThanOrEqual(1);
+  expect(lastItem.y + lastItem.height).toBeLessThanOrEqual(total.y);
+  const viewport = page.viewportSize();
+  expect(Math.round(credit.y + credit.height)).toBe(viewport?.height);
+});
+
+test('PWA: manifest pt-BR e service worker registrado', async ({ page, request }) => {
+  const manifest = await (await request.get('/manifest.webmanifest')).json();
+  expect(manifest).toMatchObject({ name: 'equilibrio.merk', lang: 'pt-BR', display: 'standalone', theme_color: '#1f8a4c' });
+  expect(manifest.icons.map((i: { sizes: string }) => i.sizes)).toEqual(expect.arrayContaining(['192x192', '512x512']));
+  for (const icon of manifest.icons as { src: string }[]) {
+    expect((await request.get(icon.src)).status(), icon.src).toBe(200);
+  }
+
+  await page.goto('/');
+  const registered = await page.evaluate(async () => {
+    const reg = await navigator.serviceWorker.ready;
+    return Boolean(reg.active);
+  });
+  expect(registered).toBe(true);
+});
+
+test('rota desconhecida cai na página 404 do app (fallback SPA)', async ({ page }) => {
+  await page.goto('/qualquer/coisa');
+  await expect(page.getByRole('heading', { name: 'Página não encontrada' })).toBeVisible();
+});

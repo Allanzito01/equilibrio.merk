@@ -1,0 +1,54 @@
+{
+  "name": "equilibrio-merk-app",
+  "private": true,
+  "type": "module",
+  "description": "PWA equilibrio.merk — lista de compras com controle de gastos",
+  "engines": {
+    "node": ">=18.16"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -b",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test --project=smoke",
+    "screenshots": "playwright test --project=screenshots",
+    "e2e:install": "playwright install chromium",
+    "icons": "node scripts/generate-icons.mjs",
+    "lint": "eslint . --max-warnings=0",
+    "audit": "npm audit --audit-level=high"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.120.1",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.5",
+    "@playwright/test": "1.66.1",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/jest-dom": "6.9.1",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.15",
+    "@types/node": "22.20.8",
+    "@types/react": "18.3.33",
+    "@types/react-dom": "18.3.7",
+    "@vitejs/plugin-react": "5.2.0",
+    "eslint": "9.39.5",
+    "eslint-plugin-jsx-a11y": "6.10.2",
+    "eslint-plugin-react": "7.37.5",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "eslint-plugin-react-refresh": "0.5.8",
+    "globals": "17.15.0",
+    "jsdom": "31.3.0",
+    "node": "22.24.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.76.0",
+    "vite": "7.3.8",
+    "vite-plugin-pwa": "1.3.0",
+    "vitest": "5.1.2",
+    "workbox-window": "7.4.1"
+  }
+}
