@@ -7,7 +7,7 @@ import type { AuditEntry } from '../../lib/api-types';
 import { friendlyError } from '../../lib/errors';
 import { formatDateTime } from '../../lib/format';
 import { useApiCall } from '../../lib/use-api';
-import { EVENT_LABEL, isAdminAlert } from './labels';
+import { EVENT_LABEL, isAdminAlert, isSampleEntry } from './labels';
 
 export const AUDIT_PAGE = 50;
 
@@ -80,11 +80,14 @@ export function SecurityTab({ onCount }: { onCount: (alerts: number) => void }) 
         <ul className="plain-list card audit-list" aria-label="Histórico de segurança">
           {entries.map((e) => {
             const alert = isAdminAlert(e);
+            const sample = isSampleEntry(e);
+            const cls = ['audit-item', alert && 'audit-item--alert', sample && 'audit-item--sample'].filter(Boolean).join(' ');
             return (
-              <li key={e.id} className={alert ? 'audit-item audit-item--alert' : 'audit-item'}>
+              <li key={e.id} className={cls}>
                 <div className="row row--between">
                   <p className="audit-item__event">{EVENT_LABEL[e.event] ?? e.event}</p>
                   {alert && <Badge variant="danger">Conta admin</Badge>}
+                  {sample && <Badge variant="neutral">Exemplo</Badge>}
                 </div>
                 <p className="meta">
                   {formatDateTime(e.createdAt)}

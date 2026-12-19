@@ -22,6 +22,8 @@ test('início sem login leva à entrada, sob a CSP de produção e sem erros no 
 
 test('build de produção nunca usa o modo simulado', async ({ page }) => {
   await page.goto('/entrar');
+  await expect(page.getByRole('button', { name: 'Entrar' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Zerar dados de teste' })).toHaveCount(0);
   await page.getByLabel('Usuário').fill('ana');
   await page.getByLabel('Senha', { exact: true }).fill('senha-de-teste-123');
   await page.getByRole('button', { name: 'Entrar' }).click();

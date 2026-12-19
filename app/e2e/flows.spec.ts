@@ -99,6 +99,9 @@ test('senha provisória do admin → troca obrigatória → app liberado', async
 });
 
 test('painel: desativar exige confirmação e destaca falhas na conta admin', async ({ page }) => {
+  // Uma falha de verdade (os registros semeados são de exemplo e não contam como alerta).
+  await login(page, 'admin', 'senha-errada-de-proposito');
+  await expect(page.getByRole('alert')).toBeVisible();
   await loginOk(page, 'admin', ADMIN_PASS);
   await page.goto('/admin');
   await page.getByRole('button', { name: 'Desativar ana' }).click();
@@ -108,6 +111,7 @@ test('painel: desativar exige confirmação e destaca falhas na conta admin', as
   await page.getByRole('tab', { name: /Segurança/ }).click();
   await expect(page.getByText('Atenção: tentativas na conta de administrador')).toBeVisible();
   await expect(page.locator('.audit-item--alert').first()).toContainText('Conta admin');
+  await expect(page.locator('.audit-item--sample').first()).toContainText('Exemplo');
 
   await logout(page);
   await login(page, 'ana', PASS);

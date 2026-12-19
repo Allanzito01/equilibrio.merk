@@ -6,10 +6,11 @@ import { Checkbox } from '../../components/Checkbox';
 import { Field } from '../../components/Field';
 import { Header } from '../../components/Header';
 import { Markdown, MarkdownInline } from '../../components/Markdown';
+import { MockModeNotice } from '../../components/MockModeNotice';
 import { PageLayout } from '../../components/PageLayout';
 import { PasswordChecks } from '../../components/PasswordChecks';
 import { PATHS } from '../../lib/access';
-import { api } from '../../lib/api';
+import { api, isMockEnabled } from '../../lib/api';
 import { CAPTCHA_MISSING, useCaptcha } from '../../lib/captcha';
 import { friendlyError } from '../../lib/errors';
 import { getDeclaration, getNotice, TERMS_VERSION } from '../../lib/legal';
@@ -175,6 +176,7 @@ export function RegisterPage() {
           Já tem conta? <Link to={PATHS.login}>Entrar</Link>
         </p>
       </form>
+      {isMockEnabled() && <MockModeNotice />}
     </PageLayout>
   );
 }

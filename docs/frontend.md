@@ -94,7 +94,18 @@ válida → sai ("Sua sessão terminou"). Sem uso por 30 dias no aparelho → sa
 `VITE_API_MOCK=true` fora do modo `production`: a API e a sessão rodam no navegador
 (`localStorage`, chave `equilibrio-merk-mock-db`). Contas de teste — **só existem no seu navegador**:
 `ana` (ativa), `pendente`, `desativado`, `trocar` (senha provisória), senha `senha-de-teste-123`;
-`admin`, senha `senha-admin-de-teste-123`. Para zerar: apague essa chave no DevTools.
+`admin`, senha `senha-admin-de-teste-123`.
+
+- **Registros de exemplo:** o histórico de segurança já vem com 3 registros semeados (inclusive uma
+  "senha errada" na conta admin). No banco simulado eles têm `sample: true` e aparecem com o selo
+  **Exemplo**; não contam como alerta da conta admin. O campo existe só no modo simulado
+  (`MockAuditEntry` em `mock-store.ts`): não faz parte do contrato (`docs/api.md`) e `isSampleEntry`
+  é sempre falso fora do modo simulado. Eventos gerados durante o teste são normais (sem selo).
+- **Zerar dados de teste:** Entrar e Criar conta mostram o aviso discreto "Modo de teste" com o botão
+  **Zerar dados de teste**, que chama `resetMockDb()` (apaga o banco e a sessão simulados) e recarrega
+  a página; resolve, por exemplo, a senha do admin "errada" por dados antigos no navegador. As telas só
+  renderizam `MockModeNotice` com `isMockEnabled()`, que é constante falsa no modo `production`:
+  o aviso nem entra no pacote de produção (o texto "Zerar dados de teste" não aparece em `dist/`).
 
 ## API (Edge Functions)
 

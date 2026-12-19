@@ -4,8 +4,10 @@ import { BrandBlock } from '../../components/BrandBlock';
 import { Button } from '../../components/Button';
 import { Captcha } from '../../components/Captcha';
 import { Field } from '../../components/Field';
+import { MockModeNotice } from '../../components/MockModeNotice';
 import { PageLayout } from '../../components/PageLayout';
 import { PATHS } from '../../lib/access';
+import { isMockEnabled } from '../../lib/api';
 import { useAuth } from '../../lib/auth-context';
 import { CAPTCHA_MISSING, useCaptcha } from '../../lib/captcha';
 import { friendlyError } from '../../lib/errors';
@@ -101,6 +103,7 @@ export function LoginPage() {
         <p className="login__help center">
           <Link to={PATHS.contact}>Fale com o administrador</Link>
         </p>
+        {isMockEnabled() && <MockModeNotice />}
         <p className="login__legal center muted">
           <Link to={PATHS.privacy}>Política de privacidade</Link> · <Link to={PATHS.terms}>Termos de uso</Link>
         </p>

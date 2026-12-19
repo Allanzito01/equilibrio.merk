@@ -1,5 +1,6 @@
 import type { AdminUser, AuditEntry, AuditEvent } from '../../lib/api-types';
 import type { BadgeVariant } from '../../components/Badge';
+import { isMockEnabled } from '../../lib/api';
 
 export const EVENT_LABEL: Record<AuditEvent, string> = {
   login_ok: 'Entrada com sucesso',
@@ -15,9 +16,17 @@ export const EVENT_LABEL: Record<AuditEvent, string> = {
   inactivity_disable: 'Conta desativada por falta de uso',
 };
 
-/** Falhas de entrada na conta de administrador merecem destaque. */
+/**
+ * Registro de EXEMPLO semeado pelo modo simulado (`sample: true` em mock-store). Só vale com o modo
+ * simulado ligado: o contrato real da API não tem esse campo e, em produção, isto é sempre falso.
+ */
+export function isSampleEntry(e: AuditEntry): boolean {
+  return isMockEnabled() && (e as AuditEntry & { sample?: unknown }).sample === true;
+}
+
+/** Falhas de entrada na conta de administrador merecem destaque (registros de exemplo não contam). */
 export function isAdminAlert(e: AuditEntry): boolean {
-  return e.targetIsAdmin && (e.event === 'login_fail' || e.event === 'lockout');
+  return e.targetIsAdmin && (e.event === 'login_fail' || e.event === 'lockout') && !isSampleEntry(e);
 }
 
 export function statusBadge(user: AdminUser): { variant: BadgeVariant; label: string } {
