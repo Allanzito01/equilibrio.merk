@@ -19,3 +19,6 @@ test-results/
 .DS_Store
 Thumbs.db
 .orkestrai/floors/
+# app (PWA)
+app/dev-dist/
+app/node_modules/.tmp/
