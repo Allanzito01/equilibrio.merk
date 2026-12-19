@@ -1,0 +1,176 @@
+// @ts-check
+// Estrutura: migrations aplicam, RLS ligado em tudo, padrão negar nos grants,
+// trigger de profile pending.
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { createDb, createUser, rows, DOMAIN, migrationFiles } from './support/db.mjs';
+
+/** @type {import('@electric-sql/pglite').PGlite} */
+let db;
+await (async () => {
+  db = await createDb();
+})();
+
+describe('migrations', () => {
+  it('seguem o padrão NNNN_nome.sql e aplicam do zero', () => {
+    assert.deepEqual(migrationFiles(), [
+      '0001_profiles_and_helpers.sql',
+      '0002_audit_log.sql',
+      '0003_login_attempts.sql',
+      '0004_admin_messages.sql',
+      '0005_jobs.sql',
+      '0006_cron_schedule.sql',
+    ]);
+  });
+
+  it('cria as 4 tabelas da Parte 0/1', async () => {
+    const t = await rows(db, `select tablename from pg_tables where schemaname = 'public' order by 1`);
+    assert.deepEqual(t.map((r) => r.tablename), ['admin_messages', 'audit_log', 'login_attempts', 'profiles']);
+  });
+});
+
+describe('padrão negar', () => {
+  it('RLS está ligado em TODAS as tabelas do schema public', async () => {
+    const off = await rows(
+      db,
+      `select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
+        where n.nspname = 'public' and c.relkind in ('r', 'p') and not c.relrowsecurity`,
+    );
+    assert.deepEqual(off, []);
+  });
+
+  it('anon não tem NENHUM privilégio em tabelas do public', async () => {
+    const g = await rows(
+      db,
+      `select table_name, privilege_type from information_schema.role_table_grants
+        where grantee = 'anon' and table_schema = 'public'`,
+    );
+    assert.deepEqual(g, []);
+  });
+
+  it('authenticated só tem SELECT (nunca escrita) em tabelas do public', async () => {
+    const g = await rows(
+      db,
+      `select table_name, privilege_type from information_schema.role_table_grants
+        where grantee = 'authenticated' and table_schema = 'public' order by 1, 2`,
+    );
+    assert.deepEqual(g, [
+      { table_name: 'admin_messages', privilege_type: 'SELECT' },
+      { table_name: 'audit_log', privilege_type: 'SELECT' },
+      { table_name: 'profiles', privilege_type: 'SELECT' },
+    ]);
+  });
+
+  it('login_attempts não é visível nem para authenticated', async () => {
+    const g = await rows(
+      db,
+      `select has_table_privilege('authenticated', 'public.login_attempts', 'select') as sel`,
+    );
+    assert.equal(g[0].sel, false);
+  });
+
+  it('anon não executa nenhuma função do public; authenticated só is_active_user/is_admin', async () => {
+    const f = await rows(
+      db,
+      `select p.proname,
+              has_function_privilege('anon', p.oid, 'execute') as anon,
+              has_function_privilege('authenticated', p.oid, 'execute') as authd
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'public' order by 1`,
+    );
+    assert.ok(f.length >= 10);
+    assert.deepEqual(f.filter((r) => r.anon).map((r) => r.proname), []);
+    assert.deepEqual(f.filter((r) => r.authd).map((r) => r.proname), ['is_active_user', 'is_admin']);
+  });
+
+  it('tabelas criadas depois também nascem sem grant para anon/authenticated', async () => {
+    await db.exec('create table public.parte2_probe (id int)');
+    const g = await rows(
+      db,
+      `select grantee from information_schema.role_table_grants
+        where table_name = 'parte2_probe' and grantee in ('anon', 'authenticated')`,
+    );
+    await db.exec('drop table public.parte2_probe');
+    assert.deepEqual(g, []);
+  });
+
+  it('funções SECURITY DEFINER fixam search_path vazio', async () => {
+    const f = await rows(
+      db,
+      `select p.proname, p.proconfig from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'public' and p.prosecdef`,
+    );
+    assert.ok(f.length >= 4);
+    for (const r of f) assert.deepEqual(r.proconfig, ['search_path=""'], r.proname);
+  });
+});
+
+describe('trigger de novo usuário', () => {
+  it('cria profile pending/user com username vindo do e-mail sintético', async () => {
+    const id = await createUser(db, 'maria.silva');
+    const [p] = await rows(db, 'select * from public.profiles where id = $1', [id]);
+    assert.equal(p.username, 'maria.silva');
+    assert.equal(p.role, 'user');
+    assert.equal(p.status, 'pending');
+    assert.equal(p.must_change_password, false);
+    assert.equal(p.disabled_reason, null);
+  });
+
+  it('ignora metadados do cliente (não dá para se cadastrar como admin/active)', async () => {
+    const res = await rows(
+      db,
+      `insert into auth.users (email, raw_user_meta_data, raw_app_meta_data)
+       values ($1, '{"role":"admin","status":"active","username":"root"}', '{"role":"admin"}') returning id`,
+      ['espertinho' + DOMAIN],
+    );
+    const [p] = await rows(db, 'select username, role, status from public.profiles where id = $1', [res[0].id]);
+    assert.deepEqual(p, { username: 'espertinho', role: 'user', status: 'pending' });
+  });
+
+  it('recusa e-mail fora do domínio sintético', async () => {
+    await assert.rejects(
+      db.query(`insert into auth.users (email) values ('alguem@gmail.com')`),
+      /fora do domínio sintético/,
+    );
+    await assert.rejects(db.query(`insert into auth.users (email) values (null)`), /fora do domínio sintético/);
+    await assert.rejects(db.query(`insert into auth.users (email) values ($1)`, [DOMAIN]), /fora do domínio/);
+  });
+
+  for (const bad of ['ab', '.abc', 'abc.', 'a..b', 'com espaco', 'acentuação', 'x'.repeat(31), 'a+b']) {
+    it(`recusa username inválido: ${JSON.stringify(bad)}`, async () => {
+      await assert.rejects(
+        db.query('insert into auth.users (email) values ($1)', [bad + DOMAIN]),
+        /profiles_username_format|fora do domínio/,
+      );
+    });
+  }
+
+  it('aceita username nos limites (3 e 30 chars, . _ -)', async () => {
+    await createUser(db, 'abc');
+    await createUser(db, 'a_b-c.d9');
+    await createUser(db, 'y'.repeat(30));
+  });
+
+  it('username é único sem diferenciar maiúsculas (e-mail é normalizado)', async () => {
+    await createUser(db, 'joana');
+    await assert.rejects(db.query('insert into auth.users (email) values ($1)', ['JOANA' + DOMAIN]));
+  });
+
+  it('status disabled exige motivo e os demais não aceitam motivo', async () => {
+    const id = await createUser(db, 'consist');
+    await assert.rejects(
+      db.query(`update public.profiles set status = 'disabled' where id = $1`, [id]),
+      /profiles_disabled_consistency/,
+    );
+    await assert.rejects(
+      db.query(`update public.profiles set disabled_reason = 'admin' where id = $1`, [id]),
+      /profiles_disabled_consistency/,
+    );
+  });
+
+  it('excluir o usuário apaga o profile (cascata)', async () => {
+    const id = await createUser(db, 'vai.sair');
+    await db.query('delete from auth.users where id = $1', [id]);
+    assert.deepEqual(await rows(db, 'select 1 from public.profiles where id = $1', [id]), []);
+  });
+});

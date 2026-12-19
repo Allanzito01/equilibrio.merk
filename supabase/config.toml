@@ -1,0 +1,106 @@
+# Configuração do Supabase (CLI) — equilibrio.merk
+# Vale para o ambiente local (`supabase start`, quando houver Docker) e serve de
+# referência para o projeto hospedado (`supabase config push` ou painel).
+#
+# PROJETO HOSPEDADO (conta do dono, a criar):
+#   - Região: South America (São Paulo) — sa-east-1. Escolhida na criação; não muda depois.
+#   - Plano gratuito: 500 MB de banco, 50k usuários ativos/mês, projeto pausa após
+#     1 semana sem uso (reativar no painel). pg_cron disponível no plano gratuito.
+#   - Conferir no painel (Authentication > Sign In / Providers) após criar:
+#       * "Allow new users to sign up" ............ DESLIGADO (cadastro só via Edge Function register)
+#       * Provider "Email" ......................... LIGADO   (sem ele o login por senha falha)
+#       * "Confirm email" .......................... DESLIGADO (e-mail é sintético, nunca recebe nada)
+#       * "Secure email change"/"Email OTP" ........ irrelevantes (nunca enviamos e-mail)
+#   - NUNCA ligar "extended email validation" (GOTRUE_MAILER_EMAIL_VALIDATION_EXTENDED):
+#     ela recusa o TLD .invalid quando um e-mail é enviado. Ver docs/security.md.
+
+project_id = "equilibrio-merk"
+
+[api]
+enabled = true
+port = 54321
+# Só o schema public é exposto pelo PostgREST; RLS padrão negar em todas as tabelas.
+schemas = ["public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 500
+
+[db]
+port = 54322
+shadow_port = 54320
+major_version = 17
+
+[db.seed]
+enabled = false
+
+[realtime]
+enabled = false
+
+[storage]
+enabled = false
+
+[studio]
+enabled = true
+port = 54323
+
+[inbucket]
+enabled = false
+
+[auth]
+enabled = true
+site_url = "http://localhost:5173"
+additional_redirect_urls = []
+# Access token curto; a sessão "longa" (30 dias) vive no refresh token.
+jwt_expiry = 3600
+enable_refresh_token_rotation = true
+refresh_token_reuse_interval = 10
+# CADASTRO PÚBLICO DO GOTRUE DESLIGADO: usuários só nascem pela admin API
+# (Edge Function register / scripts/create-admin), que ignora esta trava.
+enable_signup = false
+enable_anonymous_sign_ins = false
+enable_manual_linking = false
+# Mínimo do próprio GoTrue (o register exige ≥10 + lista de senhas comuns; admin ≥14 no script).
+minimum_password_length = 10
+password_requirements = ""
+
+[auth.rate_limit]
+# Limites do GoTrue por IP (5 min). O bloqueio por conta (5 falhas → 15 min)
+# fica no banco (login_attempts), aplicado pela Edge Function login.
+email_sent = 1
+sms_sent = 0
+anonymous_users = 0
+token_refresh = 150
+sign_in_sign_ups = 30
+token_verifications = 30
+
+[auth.sessions]
+# Sessão expira após 30 dias sem uso. ATENÇÃO: no projeto hospedado isto exige
+# plano Pro; no gratuito o front aplica os 30 dias (ver docs/security.md).
+timebox = "0"
+inactivity_timeout = "720h"
+
+[auth.email]
+# ATENÇÃO: no CLI, "auth.email.enable_signup" LIGA O PROVIDER de e-mail
+# (GOTRUE_EXTERNAL_EMAIL_ENABLED). Desligar quebraria o login por senha.
+# O cadastro público continua bloqueado por [auth] enable_signup = false.
+enable_signup = true
+# Confirmação de e-mail DESLIGADA (e-mail sintético <username>@users.equilibrio-merk.invalid).
+enable_confirmations = false
+double_confirm_changes = false
+secure_password_change = false
+max_frequency = "1m0s"
+otp_length = 6
+otp_expiry = 3600
+
+[auth.sms]
+enable_signup = false
+enable_confirmations = false
+
+[auth.mfa]
+max_enrolled_factors = 10
+
+[auth.mfa.totp]
+enroll_enabled = false
+verify_enabled = false
+
+[analytics]
+enabled = false

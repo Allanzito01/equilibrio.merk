@@ -1,0 +1,18 @@
+{
+  "name": "equilibrio-merk-supabase",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Migrations SQL e testes de schema/RLS (PGlite + node:test) do equilibrio.merk",
+  "engines": {
+    "node": ">=18.16"
+  },
+  "scripts": {
+    "test": "node --test tests/",
+    "lint": "node tests/support/lint.mjs",
+    "audit": "npm audit --audit-level=high"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.2.17"
+  }
+}
