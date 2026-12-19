@@ -4,6 +4,14 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 0.4.0 — 19/12/2026
+
+- **Parte 1 concluída** (entrada e controle): cadastro com aprovação, login
+  protegido, painel do administrador, minha conta, "Fale com o administrador",
+  aviso de cookies, Termos e Política v1.1. Duas revisões de segurança com todos
+  os achados corrigidos; o "Fale com o administrador" de quem está logado não
+  pode mais ser bloqueado por mensagens anônimas em massa.
+
 ## V 0.3.4 — 19/12/2026
 
 - Mensagens do "Fale com o administrador" apagadas 6 meses após a última
