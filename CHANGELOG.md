@@ -4,6 +4,17 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 0.5.0 — 19/12/2026
+
+- Parte 2 começou: o banco de dados das listas está pronto (listas, sublistas,
+  itens com quantidade/unidade/preço, histórico de compras, lixeira de 30 dias
+  com limpeza automática). Só o dono vê as próprias listas; o administrador
+  não tem acesso nenhum. "Baixar meus dados" passa a incluir listas e compras.
+  As telas chegam na próxima versão.
+- Política de Privacidade: duas linhas novas na tabela de quanto tempo os dados
+  ficam guardados (lixeira: 30 dias; histórico: enquanto a conta existir). Só
+  esclarece; a versão 1.1 se mantém.
+
 ## V 0.4.1 — 19/12/2026
 
 - Modo de teste (só no computador de desenvolvimento, nunca no sistema de
