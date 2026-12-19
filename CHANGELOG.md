@@ -4,6 +4,12 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 0.3.2 — 19/12/2026
+
+- Painel do administrador: botões "Recusar cadastro" e "Excluir conta", com
+  confirmação. Regras do site travadas no endereço exato do banco de dados.
+  Verificador anti-robô preparado (desligado, aguardando decisão do dono).
+
 ## V 0.3.1 — 19/12/2026
 
 - Revisão de segurança das Partes 0 e 1 com testes de "invasão" automáticos
