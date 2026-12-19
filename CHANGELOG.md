@@ -4,6 +4,11 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 0.3.1 — 19/12/2026
+
+- Revisão de segurança das Partes 0 e 1 com testes de "invasão" automáticos
+  (98 verificações). Achados registrados em docs/reviews/p0-p1.md e em correção.
+
 ## V 0.3.0 — 19/12/2026
 
 - Telas da Parte 1: entrar, criar conta (aviso de 18+ e as 3 declarações),
