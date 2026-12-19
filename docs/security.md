@@ -96,6 +96,7 @@
 | `equilibrio_purge_stale_pending` | 03:27 diário | exclui cadastro `pending` **não aprovado em 30 dias** (mesma cascata da exclusão de conta; audit `account_delete` só com o id). QA-05, migration 0008 |
 | `equilibrio_scrub_auth_data` | 03:47 diário | apaga o log técnico do GoTrue (`auth.audit_log_entries`) com mais de **7 dias** e zera IP/navegador em `auth.sessions`. QA-04, migration 0008 (ver §4.3) |
 | `equilibrio_purge_old_messages` | 03:57 diário | apaga mensagens ao administrador **6 meses após a última atividade** (envio ou resposta, o que for mais recente), anônimas e de usuários. Migration 0009 |
+| `equilibrio_purge_list_trash` | 04:07 diário | apaga **de vez** itens, sublistas e listas que estão na lixeira há mais de **30 dias** (`deleted_at < now() - 30 days`). Não toca o histórico de compras. Migration 0012 (ver §5) |
 
 - **Decisão:** admins não são desativados por inatividade. Desativar o único
   admin trancaria o painel; ele só voltaria pelo script. O admin é protegido por
@@ -106,8 +107,10 @@
 ### 1.6 Exclusão de conta e LGPD (o que o banco garante)
 
 - Apagar o usuário em `auth.users` apaga em cascata `profiles` e
-  `admin_messages` dele. (Parte 2: listas, mercados e links **devem** referenciar
-  `auth.users(id) on delete cascade` — a Política promete isso.)
+  `admin_messages` dele. Parte 2: `shopping_lists`, `list_sections`,
+  `list_items` e `purchases` têm `owner_id → profiles(id) on delete cascade`,
+  então saem junto (testado em `lists-retention` e `edge-lists`). Mercados e
+  links (Partes 3/4) devem seguir o mesmo padrão — a Política promete isso.
 - `audit_log` **não** tem FK para usuários: os eventos ficam até completar 6 meses
   só com ids pseudônimos (`actor_id`/`target_id`) e `ip_hash`, **sem username**
   (o profile some), como diz a Política, itens 6 e 7.
@@ -515,3 +518,118 @@ prazo do plano dele."
   4. o front mostrar o widget e mandar `captchaToken`.
 
   Antes do passo 4, não ligue os passos 2 e 3: o login pararia.
+
+## 5. Listas (Parte 2)
+
+Migrations `0010_shopping_lists.sql` (tabelas, guardas, RLS),
+`0011_apply_list_ops.sql` (RPC) e `0012_list_trash_and_export.sql` (lixeira e
+exportação). Contrato: [`docs/api.md`](api.md#listas-parte-2) e
+[`docs/plano-parte-2.md`](plano-parte-2.md).
+
+### 5.1 Quem lê
+
+- RLS ligado nas 4 tabelas, padrão negar. Todas as políticas são
+  `owner_id = auth.uid() and is_active_user()`.
+- **Nenhuma política usa `is_admin()`.** O admin ativo é um usuário como outro
+  qualquer: vê só as **próprias** listas. O teste confere que ele recebe 0 linhas
+  das listas dos outros, e que nenhuma política cita `is_admin`.
+- `is_active_user()` (0008) exige conta `active` e **sem senha provisória**:
+  conta pendente, desativada ou com senha provisória (que o admin conhece) recebe
+  0 linhas até das próprias listas, e a RPC responde `forbidden`.
+- `anon` não tem nenhum grant. `service_role` só tem SELECT, usado na exportação
+  (`export_lists`, executável só por `service_role`). O painel do admin não chama
+  nada que leia listas.
+
+### 5.2 Quem escreve: só a RPC, com o RLS do usuário
+
+- **Decisão: `SECURITY INVOKER`** (o padrão do contrato). A RPC roda como o
+  próprio usuário, então o RLS vale em cada INSERT/UPDATE/DELETE. Um erro na RPC
+  não vira acesso a dados de outra pessoa.
+- O preço do invoker é que `authenticated` precisa de grants de escrita nas
+  tabelas (`select, insert, update, delete`; em `purchases` sem `update`). Para
+  que esses grants **não** virem uma porta de escrita direta pelo PostgREST
+  (`POST /rest/v1/list_items`), o trigger **`list_guard`** recusa qualquer
+  escrita de `anon`/`authenticated` fora da RPC:
+  - a RPC liga o marcador local da transação `equilibrio.list_ops = on`
+    (`set_config(..., true)`) e o desliga no fim; se a RPC falha, o bloco de
+    exceção desfaz o marcador junto com o lote;
+  - o cliente não consegue ligar o marcador: o PostgREST só expõe tabelas e
+    funções do schema `public`, e não há função que chame `set_config` por ele;
+  - teste: INSERT/UPDATE/DELETE direto de `authenticated`, até nos próprios dados,
+    falha com "escrita direta não permitida"; e numa transação, depois da RPC, o
+    marcador já está desligado.
+- Assim a validação, os tetos e a idempotência da RPC não podem ser contornados.
+- `list_guard` também: impede mudar `owner_id`; mantém `created_at`; põe
+  `updated_at = now()`; recusa **qualquer** UPDATE em `purchases` (o histórico é
+  imutável, inclusive para `service_role`/`postgres`).
+- **`list_guard_links`** (INSERT/UPDATE de sublistas e itens): a lista precisa ser
+  do mesmo dono; a sublista do item precisa ser do mesmo dono **e da mesma
+  lista**; `list_id` nunca muda. É invoker: para `authenticated`, a lista de outro
+  dono é invisível e a checagem recusa; para `postgres`, a checagem é real
+  (testado como superusuário, sem RLS).
+- Os auxiliares de validação ficam no schema **`app_private`**, que o PostgREST
+  não expõe. São funções puras (não leem tabelas), `search_path` vazio, e só
+  `authenticated` tem `USAGE`/`EXECUTE` (a RPC invoker precisa). `anon` não tem
+  `USAGE`.
+- A RPC tem `search_path` vazio, EXECUTE só para `authenticated`, e responde
+  sempre `{ok:false, error}` com HTTP 200: nenhum detalhe interno (SQLSTATE,
+  nome de constraint, texto do Postgres) chega ao cliente. Exceção inesperada vira
+  `internal` com mensagem genérica.
+- **Concorrência:** cada lote pega um `pg_advisory_xact_lock` por usuário. Dois
+  lotes do mesmo usuário (dois aparelhos) rodam um depois do outro, e os tetos
+  (50/30/300/500) não estouram.
+- **Ids do cliente:** criar com um id que já existe e é de outra pessoa dá
+  `forbidden` (violação de chave primária) e nada muda. Só revela que aquele uuid
+  existe, o que não tem uso prático: uuid v4 não é adivinhável.
+
+### 5.3 Abuso e limites
+
+- Lote de 1 a 200 ops; campos fora da lista de cada op são recusados.
+- Tetos por usuário: 50 listas não apagadas, 30 sublistas e 300 itens por lista
+  (contando a lixeira), 500 compras (a mais antiga sai). Isso limita o espaço que
+  uma conta ocupa. Uma conta pode ter muitas listas na lixeira, mas elas somem em
+  30 dias.
+- Nomes: caracteres de controle viram espaço; espaços repetidos viram um;
+  1–60 (lista/sublista) ou 1–80 (item) caracteres. Os mesmos limites estão em
+  `CHECK` nas tabelas (defesa em profundidade). O front mostra os nomes como
+  texto (sem HTML).
+- Dinheiro em centavos inteiros; `total_cents` é `bigint` (300 linhas × o maior
+  valor possível passam de 2³¹, mas cabem com folga no inteiro seguro do JS).
+
+### 5.4 Retenção e LGPD
+
+- Lixeira: a rotina `equilibrio_purge_list_trash` (04:07 UTC) apaga de vez o que
+  está na lixeira há mais de 30 dias. `trash.empty` apaga antes, quando o usuário
+  pede. Política, item 6: "Itens, sublistas e listas na lixeira: apagados de vez
+  30 dias depois"; o teste `qa/tests/legal-consistency` confere a frase contra o SQL.
+- Histórico de compras: fica enquanto a conta existir; o usuário apaga cada
+  compra (`purchase.delete`); a rotina da lixeira não toca em `purchases`.
+- "Encerrar" uma compra (`reuse: false`) apaga a lista **de vez**, sem lixeira:
+  o retrato fica no histórico.
+- `account.export` inclui listas, sublistas e itens (também os da lixeira, com
+  `deletedAt`) e compras, numa chamada só (`export_lists`), sem o teto de 1000
+  linhas do PostgREST e sem `owner_id`.
+- `account.delete`, `admin.delete_user` e a exclusão de pendentes (30 dias)
+  apagam tudo pela cascata das FKs.
+
+### 5.5 Testes
+
+- `supabase/tests/lists.test.mjs`: RLS (dono, outro usuário, admin ativo,
+  pending/disabled/senha provisória, anônimo, service_role), escrita direta
+  barrada, guardas de vínculo e de imutabilidade, privilégios das funções; cada op
+  com idempotência; entrada inválida (tabela de casos); rollback no meio do lote;
+  tetos 50/30/300/500; finalize com `reuse` true e false; `nothing_checked`;
+  arredondamento (0,333 × 1299 = 433, 1,5 × 199 = 299, …); unidade inteira x
+  decimal.
+- `supabase/tests/lists-retention.test.mjs`: rotina de 30 dias (31 dias sai,
+  29 fica, cascata, histórico fica), privilégio da rotina, cascata da exclusão.
+- `supabase/tests/edge-lists.test.mjs`: `account.export` com listas e compras;
+  `account.delete` e `admin.delete_user` apagam tudo.
+
+### 5.6 Pendências conhecidas
+
+- O PGlite não tem pg_cron: conferir no projeto real
+  `select jobname, schedule from cron.job where jobname = 'equilibrio_purge_list_trash';`.
+- O PostgREST precisa ver o schema novo: depois de aplicar as migrations, o
+  Supabase recarrega o cache sozinho; se a RPC der 404, rodar
+  `notify pgrst, 'reload schema';`.

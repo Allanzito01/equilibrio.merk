@@ -1,4 +1,4 @@
-# API — Edge Functions (contrato final da Parte 1)
+# API — Edge Functions (Parte 1) e listas (Parte 2)
 
 > Fonte: nota "Contrato técnico — Partes 0 e 1". Este arquivo descreve o que
 > **está implementado** em `supabase/functions/`. Mudanças de contrato só via líder.
@@ -99,11 +99,20 @@
     "account": { "username", "role", "status", "createdAt", "lastSeenAt", "termsVersion",
                  "termsAcceptedAt", "ageConfirmedAt", "responsibilityConfirmedAt" },
     "messages": [{ "nickname", "message", "status", "reply", "repliedAt", "createdAt" }],
-    "securityEvents": [{ "event", "createdAt" }] }
+    "securityEvents": [{ "event", "createdAt" }],
+    "lists": [{ "id", "name", "limitCents", "position", "deletedAt", "createdAt", "updatedAt",
+                "sections": [{ "id", "name", "position", "deletedAt", "createdAt", "updatedAt" }],
+                "items": [{ "id", "sectionId", "name", "quantity", "unit", "priceCents", "checked",
+                            "position", "deletedAt", "createdAt", "updatedAt" }] }],
+    "purchases": [{ "id", "listName", "finishedAt", "totalCents", "limitCents",
+                    "items": [{ "name", "section", "quantity", "unit", "price_cents", "line_cents" }] }] }
   ```
-  (Parte 2+ acrescenta listas, mercados e links.)
+  Parte 2: `lists` traz também as listas, sublistas e itens da lixeira
+  (`deletedAt` preenchido); `purchases` vem da mais nova para a mais antiga. Os
+  itens da compra mantêm o formato do retrato gravado (snake_case). A versão do
+  formato continua `1` (só campos novos). Parte 3+ acrescenta mercados e links.
 - `delete`: confere a senha e apaga **definitivamente** o usuário (conta, profile,
-  mensagens, sessões; Parte 2+: listas, mercados, links). Fica só o evento
+  mensagens, sessões, listas, sublistas, itens e compras; Parte 3+: mercados, links). Fica só o evento
   `account_delete` no histórico de segurança (ids pseudônimos + ip_hash, até 6
   meses). Admin → `forbidden` (admin só pelo script). Depois disso o front faz
   `signOut()` local.
@@ -148,3 +157,149 @@
   máximo 5 a cada 10 min no total (quem está logado não entra nesse teto) →
   `rate_limited`.
 - Honeypot `website` preenchido → sucesso sem gravar.
+
+## Listas (Parte 2)
+
+> Fonte: [`docs/plano-parte-2.md`](plano-parte-2.md). Implementado nas migrations
+> `0010`–`0012`. As listas **não** passam por Edge Function: o front usa o
+> PostgREST direto, com a sessão do usuário (`supabase-js`), e o RLS decide.
+
+### Leitura: `select` direto nas 4 tabelas
+
+O RLS devolve só as linhas do próprio usuário com conta ativa e sem senha
+provisória. Conta inativa recebe 0 linhas (não é erro). Colunas em snake_case:
+
+| tabela | colunas |
+|---|---|
+| `shopping_lists` | `id, owner_id, name, limit_cents, position, deleted_at, created_at, updated_at` |
+| `list_sections` | `id, owner_id, list_id, name, position, deleted_at, created_at, updated_at` |
+| `list_items` | `id, owner_id, list_id, section_id, name, quantity, unit, price_cents, checked, position, deleted_at, created_at, updated_at` |
+| `purchases` | `id, owner_id, list_name, finished_at, total_cents, limit_cents, items, created_at, updated_at` |
+
+- `quantity` é `numeric(10,3)`: pode chegar como número (`1.5`) ou texto
+  (`"1.500"`), conforme o cliente; converta com `Number(...)`.
+- `total_cents` é `bigint` (pode passar de 2³¹; cabe no inteiro seguro do JS).
+- `purchases.items` é um array:
+  `[{ "name", "section" (nome da sublista ou null), "quantity", "unit", "price_cents" (ou null), "line_cents" (ou null) }]`,
+  na ordem: itens sem sublista, depois por sublista (`position`), depois por item (`position`).
+- Lixeira: `deleted_at` preenchido. Para a tela da lixeira:
+  - listas com `deleted_at`;
+  - sublistas com `deleted_at` de listas vivas;
+  - itens com `deleted_at` de listas vivas. Os itens que têm o **mesmo**
+    `deleted_at` da sua sublista foram apagados junto com ela e voltam com
+    `section.restore`.
+- A lista na lixeira esconde tudo o que tem dentro: os filhos dela continuam com
+  `deleted_at = null`.
+- Exemplos:
+  ```js
+  supabase.from('shopping_lists').select('*').order('position')
+  supabase.from('list_items').select('*').eq('list_id', id).order('position')
+  supabase.from('purchases').select('id, list_name, finished_at, total_cents, limit_cents').order('finished_at', { ascending: false })
+  ```
+
+### Escrita: `apply_list_ops` (única porta)
+
+```js
+const { data, error } = await supabase.rpc('apply_list_ops', { ops: [ /* 1..200 */ ] });
+// HTTP: POST /rest/v1/rpc/apply_list_ops  corpo: { "ops": [ … ] }
+```
+
+- **Sempre HTTP 200** com um destes corpos (`error` do supabase-js só aparece em
+  falha de rede/servidor, que o front trata como "tentar de novo"):
+  - `{ "ok": true, "applied": n }`
+  - `{ "ok": false, "error": { "code", "message", "opIndex" } }`
+- As ops rodam **em ordem numa única transação**. Qualquer erro desfaz o lote
+  inteiro; `opIndex` (a partir de 0) aponta a op que falhou, ou `null` quando o
+  problema é o lote todo (conta inativa, `ops` não é lista, menos de 1 ou mais de
+  200 ops).
+- Todas as ops são **idempotentes**: reenviar o mesmo lote não repete efeitos.
+- Campo fora da lista da op → `invalid_input` (pega erro de digitação como
+  `limit_cents` no lugar de `limitCents`).
+- Um lote por usuário de cada vez (dois aparelhos esperam a vez).
+
+| código | quando |
+|---|---|
+| `invalid_input` | op desconhecida, campo desconhecido, tipo errado, valor fora da faixa |
+| `forbidden` | conta pendente/desativada/com senha provisória (`opIndex: null`); id que já existe e é de outra pessoa |
+| `not_found` | lista/sublista/item que não existe, é de outra pessoa ou está numa lista que está na lixeira |
+| `limit_reached` | passaria de um teto |
+| `nothing_checked` | `list.finalize` sem nenhum item marcado |
+| `internal` | erro inesperado; mensagem genérica, sem detalhes |
+
+As mensagens estão em pt-BR e podem ser exibidas como vieram. Exemplos:
+"O nome precisa ter de 1 a 60 caracteres.", "Nessa unidade a quantidade precisa
+ser um número inteiro.", "Esta lista chegou ao limite de 300 itens (contando a
+lixeira).", "Marque pelo menos um item antes de finalizar a compra."
+
+#### Campos e faixas
+
+| campo | regra |
+|---|---|
+| `id`, `listId`, `sectionId`, `purchaseId` | texto uuid (gerado no cliente) |
+| `name` | texto; caracteres de controle viram espaço, espaços repetidos viram um, pontas aparadas; lista/sublista 1–60, item 1–80 (caracteres Unicode) |
+| `limitCents` | inteiro 0–999 999 999 ou `null` (sem limite) |
+| `priceCents` | inteiro 0–99 999 999 (preço **por unidade**) ou `null` (sem preço) |
+| `quantity` | número > 0 e ≤ 9999, até 3 casas decimais (mais casas → `invalid_input`, não arredonda) |
+| `unit` | `un`, `kg`, `g`, `L`, `ml`, `pacote`, `caixa`, `duzia`, `bandeja`; fora de `kg/g/L/ml` a quantidade precisa ser inteira |
+| `checked`, `reuse` | booleano |
+| `position` | inteiro de 32 bits (pode ser negativo). Omitido na criação: maior `position` dos irmãos + 1 (vai para o fim). Não pode ser `null` no update |
+
+#### Ops
+
+| op | campos | efeito |
+|---|---|---|
+| `list.create` | `id, name, limitCents?, position?` | cria; id já existente do mesmo dono → nada |
+| `list.update` | `id, name?, limitCents?, position?` | muda só o que veio; `limitCents: null` limpa; não existe → `not_found`. Funciona também com a lista na lixeira |
+| `list.delete` | `id` | lixeira (`deleted_at`); os filhos não são marcados; já apagada ou inexistente → nada |
+| `list.restore` | `id` | tira da lixeira; passaria de 50 listas → `limit_reached`; não existe → `not_found`; já viva → nada |
+| `section.create` | `id, listId, name, position?` | cria; lista inexistente/na lixeira → `not_found` |
+| `section.update` | `id, name?, position?` | não existe ou lista na lixeira → `not_found` |
+| `section.delete` | `id` | sublista **e os itens vivos dela** vão para a lixeira com o **mesmo** `deleted_at`; inexistente/já apagada → nada; lista na lixeira → `not_found` |
+| `section.restore` | `id` | volta a sublista e os itens com o mesmo `deleted_at` (os apagados antes ficam na lixeira); lista na lixeira ou inexistente → `not_found` |
+| `item.create` | `id, listId, sectionId?, name, quantity, unit, priceCents?, position?` | `sectionId` precisa ser sublista viva da mesma lista, senão `not_found` |
+| `item.update` | `id, sectionId?, name?, quantity?, unit?, priceCents?, checked?, position?` | `sectionId: null` tira da sublista; `priceCents: null` limpa o preço; a regra de unidade vale para o resultado (trocar só `unit` de `kg` 0,5 para `un` → `invalid_input`) |
+| `item.delete` | `id` | lixeira; inexistente/já apagado → nada; lista na lixeira → `not_found` |
+| `item.restore` | `id` | tira da lixeira; se a sublista estiver na lixeira, volta **sem sublista** (`section_id = null`) |
+| `list.finalize` | `id, purchaseId, reuse` | grava o retrato em `purchases`; `purchaseId` já gravado → nada (idempotente, mesmo se a lista já sumiu). Sem item marcado vivo → `nothing_checked`. `reuse: true`: todos os itens da lista ficam desmarcados e sem preço (sublistas e itens ficam). `reuse: false`: a lista é apagada **de vez**, sem lixeira |
+| `purchase.delete` | `id` | apaga a compra; inexistente → nada |
+| `trash.empty` | — | apaga de vez tudo o que está na lixeira do usuário |
+
+Com a lista na lixeira, **toda** op de sublista/item dela, inclusive restore,
+responde `not_found`: restaure a lista primeiro.
+
+#### Retrato da compra (`list.finalize`)
+
+- Entram os itens **marcados** e não apagados da lista.
+- `line_cents = round(quantity × price_cents)`, meio para cima (`null` sem preço).
+  `total_cents` = soma das linhas com preço. `limit_cents` = limite da lista.
+- `finished_at` = hora do servidor.
+- Teto de 500 compras: a mais antiga sai.
+
+#### Tetos
+
+| teto | conta |
+|---|---|
+| 50 listas por usuário | só as não apagadas (`list.create` e `list.restore`) |
+| 30 sublistas por lista | inclusive as da lixeira |
+| 300 itens por lista | inclusive os da lixeira |
+| 500 compras | a mais antiga sai ao finalizar a 501ª |
+
+Recriar um id existente (idempotência) nunca esbarra num teto.
+
+#### Arredondamento (front e banco iguais)
+
+Para não errar com ponto flutuante, calcule em inteiros:
+
+```js
+const milli = Math.round(quantity * 1000);              // quantidade em milésimos (até 3 casas)
+const line = Math.floor((milli * priceCents + 500) / 1000); // meio para cima
+```
+
+Casos conferidos no teste: 0,333 kg × 1299 = **433**; 1,5 × 199 = **299**;
+0,005 × 100 = **1**; 0,004 × 100 = **0**; 1,25 × 2 = **3**.
+
+#### Lixeira
+
+- A rotina diária `equilibrio_purge_list_trash` apaga de vez o que está na
+  lixeira há mais de **30 dias**.
+- `trash.empty` apaga na hora.

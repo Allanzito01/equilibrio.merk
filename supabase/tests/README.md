@@ -116,3 +116,15 @@ expõe; o Deno sim).
   username+IP (QA-06), CAPTCHA preparado e desligado (QA-01) e exemplos de
   `.env` (QA-10). O fake também simula o CAPTCHA do GoTrue, o Turnstile e a
   gravação de IP em `auth.sessions`.
+
+## Listas (Parte 2)
+
+- `lists.test.mjs`: RLS das 4 tabelas (dono lê; outro usuário e admin ativo
+  recebem 0 linhas e não escrevem; pending/disabled/senha provisória barrados;
+  anônimo sem acesso), escrita direta barrada pelo `list_guard`, guardas de
+  vínculo e imutabilidade, cada op da `apply_list_ops` com idempotência, entrada
+  inválida, rollback no meio do lote, tetos 50/30/300/500, finalize com
+  `reuse` true/false, `nothing_checked`, arredondamento e unidade inteira x decimal.
+- `lists-retention.test.mjs`: rotina da lixeira (30 dias) e cascata da exclusão.
+- `edge-lists.test.mjs`: `account.export` com listas e compras; `account.delete`
+  e `admin.delete_user` apagam tudo.

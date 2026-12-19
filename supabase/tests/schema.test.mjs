@@ -23,12 +23,17 @@ describe('migrations', () => {
       '0007_edge_support.sql',
       '0008_qa_fixes.sql',
       '0009_message_retention.sql',
+      '0010_shopping_lists.sql',
+      '0011_apply_list_ops.sql',
+      '0012_list_trash_and_export.sql',
     ]);
   });
 
-  it('cria as tabelas da Parte 0/1', async () => {
+  it('cria as tabelas das Partes 0/1 e 2', async () => {
     const t = await rows(db, `select tablename from pg_tables where schemaname = 'public' order by 1`);
-    assert.deepEqual(t.map((r) => r.tablename), ['admin_messages', 'audit_log', 'login_attempts', 'profiles', 'rate_limits']);
+    assert.deepEqual(t.map((r) => r.tablename), [
+      'admin_messages', 'audit_log', 'list_items', 'list_sections', 'login_attempts', 'profiles', 'purchases', 'rate_limits', 'shopping_lists',
+    ]);
   });
 });
 
@@ -51,16 +56,23 @@ describe('padrão negar', () => {
     assert.deepEqual(g, []);
   });
 
-  it('authenticated só tem SELECT (nunca escrita) em tabelas do public', async () => {
+  it('authenticated só tem SELECT nas tabelas da Parte 0/1; nas de listas, a escrita que a RPC invoker precisa', async () => {
     const g = await rows(
       db,
-      `select table_name, privilege_type from information_schema.role_table_grants
-        where grantee = 'authenticated' and table_schema = 'public' order by 1, 2`,
+      `select table_name, string_agg(privilege_type, ',' order by privilege_type) as privs
+         from information_schema.role_table_grants
+        where grantee = 'authenticated' and table_schema = 'public' group by 1 order by 1`,
     );
+    // A escrita nas tabelas de listas só funciona DENTRO de apply_list_ops
+    // (trigger list_guard; ver lists.test.mjs). purchases não tem UPDATE.
     assert.deepEqual(g, [
-      { table_name: 'admin_messages', privilege_type: 'SELECT' },
-      { table_name: 'audit_log', privilege_type: 'SELECT' },
-      { table_name: 'profiles', privilege_type: 'SELECT' },
+      { table_name: 'admin_messages', privs: 'SELECT' },
+      { table_name: 'audit_log', privs: 'SELECT' },
+      { table_name: 'list_items', privs: 'DELETE,INSERT,SELECT,UPDATE' },
+      { table_name: 'list_sections', privs: 'DELETE,INSERT,SELECT,UPDATE' },
+      { table_name: 'profiles', privs: 'SELECT' },
+      { table_name: 'purchases', privs: 'DELETE,INSERT,SELECT' },
+      { table_name: 'shopping_lists', privs: 'DELETE,INSERT,SELECT,UPDATE' },
     ]);
   });
 
@@ -72,7 +84,7 @@ describe('padrão negar', () => {
     assert.equal(g[0].sel, false);
   });
 
-  it('anon não executa nenhuma função do public; authenticated só is_active_user/is_admin', async () => {
+  it('anon não executa nenhuma função do public; authenticated só is_active_user/is_admin/apply_list_ops', async () => {
     const f = await rows(
       db,
       `select p.proname,
@@ -83,7 +95,7 @@ describe('padrão negar', () => {
     );
     assert.ok(f.length >= 10);
     assert.deepEqual(f.filter((r) => r.anon).map((r) => r.proname), []);
-    assert.deepEqual(f.filter((r) => r.authd).map((r) => r.proname), ['is_active_user', 'is_admin']);
+    assert.deepEqual(f.filter((r) => r.authd).map((r) => r.proname), ['apply_list_ops', 'is_active_user', 'is_admin']);
   });
 
   it('tabelas criadas depois também nascem sem grant para anon/authenticated', async () => {

@@ -80,6 +80,28 @@ describe('LEGAL-2 · números e prazos prometidos = números do código', () => 
     assert.match(retention, /cron\.schedule\('equilibrio_purge_old_messages'/);
   });
 
+  it('lixeira das listas: itens, sublistas e listas apagados de vez 30 dias depois (Parte 2)', () => {
+    assert.match(politica, /Itens, sublistas e listas na lixeira \| Apagados de vez 30 dias depois/);
+    const trash = read('supabase/migrations/0012_list_trash_and_export.sql');
+    for (const t of ['list_items', 'list_sections', 'shopping_lists']) {
+      assert.match(trash, new RegExp(`delete from public\\.${t} where deleted_at < now\\(\\) - interval '30 days'`), t);
+    }
+    assert.match(trash, /cron\.schedule\('equilibrio_purge_list_trash'/);
+  });
+
+  it('histórico de compras: enquanto a conta existir; o usuário apaga cada compra (Parte 2)', () => {
+    assert.match(politica, /Histórico de compras \| Enquanto a conta existir\. Você pode apagar cada compra\./);
+    const trash = read('supabase/migrations/0012_list_trash_and_export.sql');
+    const job = /create function public\.job_purge_list_trash[\s\S]*?\$\$;/.exec(trash)?.[0] ?? '';
+    assert.ok(job && !/purchases/.test(job), 'a rotina da lixeira não pode apagar o histórico');
+    const rpc = read('supabase/migrations/0011_apply_list_ops.sql');
+    assert.match(rpc, /when 'purchase\.delete' then[\s\S]*?delete from public\.purchases p where p\.id = v_id;/);
+    // owner_id -> profiles on delete cascade: excluir a conta apaga o histórico.
+    const tables = read('supabase/migrations/0010_shopping_lists.sql');
+    const purchases = /create table public\.purchases \(([\s\S]*?)\n\);/.exec(tables)?.[1] ?? '';
+    assert.match(purchases, /owner_id uuid not null references public\.profiles \(id\) on delete cascade/);
+  });
+
   it('contas sem uso por 3 meses desativadas, sem apagar dados', () => {
     assert.match(termos, /Contas sem uso por 3 meses são desativadas automaticamente\. Seus dados não são apagados/);
     assert.match(sql, /coalesce\(p\.last_seen_at, p\.created_at\) < now\(\) - interval '3 months'/);

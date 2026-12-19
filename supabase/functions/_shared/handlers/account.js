@@ -35,9 +35,12 @@ export async function account(body, ctx) {
 
   if (b.action === 'export') {
     const p = caller.profile;
-    const [messages, events] = await Promise.all([
+    const [messages, events, shopping] = await Promise.all([
       backend.listMessagesBySender(caller.id),
       backend.auditForTarget(caller.id),
+      // Parte 2: listas (com sublistas e itens, inclusive os da lixeira) e compras,
+      // numa chamada só (sem o teto de linhas do PostgREST). Migration 0012.
+      backend.rpc('export_lists', { p_owner: caller.id }),
     ]);
     await audit(ctx, 'data_export', { actor: caller.id, target: caller.id });
     return {
@@ -64,7 +67,9 @@ export async function account(body, ctx) {
         createdAt: m.created_at,
       })),
       securityEvents: (events ?? []).map((/** @type {any} */ e) => ({ event: e.event, createdAt: e.created_at })),
-      // Parte 2+: listas, mercados e links entram aqui.
+      lists: shopping?.lists ?? [],
+      purchases: shopping?.purchases ?? [],
+      // Parte 3+: mercados e links entram aqui.
     };
   }
 

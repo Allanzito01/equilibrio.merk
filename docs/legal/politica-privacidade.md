@@ -104,6 +104,8 @@ Também podemos fornecer dados quando houver **ordem judicial** ou exigência le
 | Dado | Tempo |
 |---|---|
 | Conta e listas | **Enquanto a conta existir.** Você pode apagar listas a qualquer momento. |
+| Itens, sublistas e listas na lixeira | Apagados de vez **30 dias depois** de irem para a lixeira. Você pode esvaziar a lixeira antes. |
+| Histórico de compras | **Enquanto a conta existir.** Você pode apagar cada compra. |
 | Cadastro aguardando aprovação | Se não for aprovado em **30 dias**, é **excluído automaticamente**. Cadastro recusado pelo administrador é excluído na hora. |
 | Conta excluída pelo administrador (por exemplo, de menor de 18 anos) | Apagada como na exclusão feita pelo próprio usuário (veja abaixo). |
 | Conta desativada por 3 meses sem uso | Os dados **continuam guardados** até você pedir a reativação ou a exclusão. |
