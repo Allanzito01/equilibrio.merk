@@ -7,11 +7,14 @@ import { getCaller, rateLimit, requireActive, requireCaller } from '../auth.js';
 export const CONTACT_IP_LIMIT = { max: 5, windowSeconds: 3600 };
 export const CONTACT_USER_LIMIT = { max: 10, windowSeconds: 86400 };
 /**
- * Tetos GLOBAIS (QA-03): valem mesmo que o atacante forje um IP por requisição.
- * Mensagem anônima: no máximo 30/hora no total. Todas: no máximo 200/dia.
+ * Teto GLOBAL só das mensagens ANÔNIMAS (QA-03, ajustado no QA-14): vale mesmo que o
+ * atacante use um IP por requisição. Janela CURTA (5 a cada 10 min, o mesmo ritmo de
+ * 30/h) para o canal de recuperação voltar em no máximo 10 minutos depois de um ataque.
+ * Quem está logado fica FORA de qualquer teto global: a conta foi aprovada pelo admin
+ * e já tem 10/dia por conta e 5/h por conexão, então um ataque anônimo não cala o
+ * "Fale com o administrador" de quem está logado.
  */
-export const CONTACT_ANON_GLOBAL_LIMIT = { max: 30, windowSeconds: 3600 };
-export const CONTACT_GLOBAL_LIMIT = { max: 200, windowSeconds: 86400 };
+export const CONTACT_ANON_GLOBAL_LIMIT = { max: 5, windowSeconds: 600 };
 
 /** @type {import('../http.js').Handler} */
 export async function contact(body, ctx) {
@@ -47,10 +50,7 @@ export async function contact(body, ctx) {
     throw new ApiError('rate_limited', 'Você já enviou muitas mensagens hoje. Tente de novo amanhã.');
   }
   if (!senderId && !(await rateLimit(ctx, 'contact_anon_global', 'all', CONTACT_ANON_GLOBAL_LIMIT.max, CONTACT_ANON_GLOBAL_LIMIT.windowSeconds))) {
-    throw new ApiError('rate_limited', 'Muitas mensagens agora. Tente de novo mais tarde.');
-  }
-  if (!(await rateLimit(ctx, 'contact_global', 'all', CONTACT_GLOBAL_LIMIT.max, CONTACT_GLOBAL_LIMIT.windowSeconds))) {
-    throw new ApiError('rate_limited', 'Muitas mensagens agora. Tente de novo mais tarde.');
+    throw new ApiError('rate_limited', 'Muitas mensagens agora. Tente de novo em alguns minutos.');
   }
 
   await ctx.backend.insertMessage({ sender_id: senderId, nickname, message, ip_hash: ctx.ipHash });

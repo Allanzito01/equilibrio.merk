@@ -144,6 +144,7 @@
 - `message` 1–2000, `nickname` opcional 1–40; caracteres de controle/inversão
   de texto são removidos. Logado e ativo → a mensagem fica ligada à conta (o id
   vem do token, nunca do corpo).
-- Limites: 5 mensagens/hora por IP; 10/dia por conta; 30 mensagens **anônimas**/hora
-  no total; 200 mensagens/dia no total → `rate_limited`.
+- Limites: 5 mensagens/hora por IP; 10/dia por conta; mensagens **anônimas**: no
+  máximo 5 a cada 10 min no total (quem está logado não entra nesse teto) →
+  `rate_limited`.
 - Honeypot `website` preenchido → sucesso sem gravar.

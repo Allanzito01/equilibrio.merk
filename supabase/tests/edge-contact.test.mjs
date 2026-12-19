@@ -9,6 +9,12 @@ import { CONTACT_IP_LIMIT, CONTACT_USER_LIMIT } from '../functions/_shared/handl
 const e = await setupEdge();
 await e.seedUser('maria');
 const token = await e.tokenFor('maria');
+/**
+ * Zera o teto global das ANÔNIMAS (5 a cada 10 min, QA-14). Estes testes mandam
+ * várias anônimas na mesma instância para testar OUTRAS regras; o teto global
+ * tem testes próprios em edge-qa-fixes.test.mjs.
+ */
+const resetAnonGlobal = () => e.db.query(`delete from public.rate_limits where bucket = 'contact_anon_global'`);
 
 describe('contact', () => {
   it('anônimo envia (com apelido opcional); texto é limpo', async () => {
@@ -48,6 +54,7 @@ describe('contact', () => {
   });
 
   it(`limite por IP: ${CONTACT_IP_LIMIT.max}/hora`, async () => {
+    await resetAnonGlobal();
     for (let i = 0; i < CONTACT_IP_LIMIT.max; i++) {
       assert.equal((await e.call('contact', { message: `m${i}`, website: '' }, { ip: '100.70.9.9' })).json.ok, true);
     }
@@ -69,7 +76,9 @@ describe('contact', () => {
 
   it('o remetente vem do token, nunca do corpo', async () => {
     const other = await e.seedUser('intrusa');
-    await e.call('contact', { message: 'forjada', website: '', sender_id: other }, { ip: '100.70.0.9' });
+    await resetAnonGlobal();
+    const sent = await e.call('contact', { message: 'forjada', website: '', sender_id: other }, { ip: '100.70.0.9' });
+    assert.equal(sent.json.ok, true, JSON.stringify(sent.json));
     const [m] = await rows(e.db, `select sender_id from public.admin_messages where message = 'forjada'`);
     assert.equal(m.sender_id, null);
   });

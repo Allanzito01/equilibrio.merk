@@ -13,7 +13,7 @@ import { as, asUser, createDb, createUser, rows } from './support/db.mjs';
 import { clientIp, pseudonymousIp } from '../functions/_shared/http.js';
 import { hashIp } from '../functions/_shared/crypto.js';
 import { CURRENT_TERMS_VERSION, REGISTER_GLOBAL_LIMIT } from '../functions/_shared/handlers/register.js';
-import { CONTACT_ANON_GLOBAL_LIMIT, CONTACT_GLOBAL_LIMIT } from '../functions/_shared/handlers/contact.js';
+import { CONTACT_ANON_GLOBAL_LIMIT } from '../functions/_shared/handlers/contact.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const supabaseDir = join(here, '..');
@@ -112,7 +112,7 @@ describe('QA-03 · IP confiável e tetos globais', () => {
     assert.equal((await rows(e.db, `select count(*)::int as n from public.profiles where username = 'pessoa999'`))[0].n, 0);
   });
 
-  it(`contact: anônimo tem teto global de ${CONTACT_ANON_GLOBAL_LIMIT.max}/h; quem está logado não é barrado por ele`, async () => {
+  it(`contact: anônimo tem teto global de ${CONTACT_ANON_GLOBAL_LIMIT.max} a cada ${CONTACT_ANON_GLOBAL_LIMIT.windowSeconds / 60} min; quem está logado não é barrado por ele`, async () => {
     const e = await setupEdge();
     for (let i = 0; i < CONTACT_ANON_GLOBAL_LIMIT.max; i += 1) {
       const r = await e.call('contact', { message: `oi ${i}` }, { ip: freshIp() });
@@ -127,16 +127,36 @@ describe('QA-03 · IP confiável e tetos globais', () => {
     assert.equal(logged.json.ok, true);
   });
 
-  it(`contact: teto global de ${CONTACT_GLOBAL_LIMIT.max}/dia vale para todos`, async () => {
+  it('contact (QA-14): o teto anônimo tem janela curta e se recupera sozinho', async () => {
+    const e = await setupEdge();
+    assert.ok(CONTACT_ANON_GLOBAL_LIMIT.windowSeconds <= 900, 'janela curta (até 15 min)');
+    for (let i = 0; i < CONTACT_ANON_GLOBAL_LIMIT.max; i += 1) await e.call('contact', { message: `spam ${i}` }, { ip: freshIp() });
+    // Chamadas negadas durante a janela NÃO a estendem.
+    for (let i = 0; i < 20; i += 1) await e.call('contact', { message: 'insiste' }, { ip: freshIp() });
+    assert.equal((await e.call('contact', { message: 'ainda?' }, { ip: freshIp() })).json.error.code, 'rate_limited');
+    // Passa a janela curta: o visitante volta a conseguir.
+    await e.db.query(
+      `update public.rate_limits set window_start = window_start - make_interval(secs => $1) where bucket = 'contact_anon_global'`,
+      [CONTACT_ANON_GLOBAL_LIMIT.windowSeconds + 1],
+    );
+    const r = await e.call('contact', { message: 'esqueci a senha' }, { ip: freshIp() });
+    assert.deepEqual(r.json, { ok: true, data: null });
+  });
+
+  it('contact (QA-14): quem está logado não tem teto global, só o por conta (10/dia) e o por conexão', async () => {
     const e = await setupEdge();
     await e.seedUser('ana');
     const tok = await e.tokenFor('ana');
-    await e.db.query(`insert into public.rate_limits (bucket, key, window_start, hits) values ('contact_global', 'all', now(), $1)`, [
-      CONTACT_GLOBAL_LIMIT.max,
-    ]);
-    const r = await e.call('contact', { message: 'oi' }, { token: tok, ip: freshIp() });
-    assert.equal(r.json.error.code, 'rate_limited');
-    assert.equal((await rows(e.db, 'select count(*)::int as n from public.admin_messages'))[0].n, 0);
+    // Mesmo com o teto anônimo esgotado e um contador global antigo enorme, o logado fala com o admin.
+    await e.db.query(`insert into public.rate_limits (bucket, key, window_start, hits) values
+      ('contact_anon_global', 'all', now(), 9999), ('contact_global', 'all', now(), 9999)`);
+    const r = await e.call('contact', { message: 'preciso de ajuda' }, { token: tok, ip: freshIp() });
+    assert.deepEqual(r.json, { ok: true, data: null });
+    assert.deepEqual(await rows(e.db, `select count(*)::int as n from public.rate_limits where bucket = 'contact_global' and hits > 9999`), [{ n: 0 }]);
+    // O limite por conta continua: 10/dia.
+    for (let i = 0; i < 9; i += 1) await e.call('contact', { message: `m${i}` }, { token: tok, ip: freshIp() });
+    const over = await e.call('contact', { message: 'a 11ª' }, { token: tok, ip: freshIp() });
+    assert.equal(over.json.error.code, 'rate_limited');
   });
 });
 

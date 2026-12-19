@@ -275,7 +275,8 @@ se tranque para fora ou que uma sessão de admin roubada derrube o outro admin.
 
 Anônimo ou logado; honeypot; limpeza de caracteres de controle e de inversão de
 texto (bidi); 5 mensagens/hora por IP e 10/dia por conta (`rate_limits`, janela
-fixa). O remetente vem do token, nunca do corpo.
+fixa); anônimas também têm um teto global de 5 a cada 10 min (§4.2). O remetente
+vem do token, nunca do corpo.
 
 ### 2.9 Hash de IP
 
@@ -363,13 +364,22 @@ fixo por janela na tabela `rate_limits`, chave `all`):
 | Bucket | Limite | Onde |
 |---|---|---|
 | `register_global` | 30 cadastros/hora (todas as conexões) | `register` |
-| `contact_anon_global` | 30 mensagens **anônimas**/hora | `contact` |
-| `contact_global` | 200 mensagens/dia (todas) | `contact` |
+| `contact_anon_global` | 5 mensagens **anônimas** a cada **10 min** (mesmo ritmo de 30/h) | `contact` |
 
-Efeito colateral aceito: um ataque pode esgotar o teto da hora e atrasar
+Efeito colateral aceito: um ataque pode esgotar o teto da janela e atrasar
 cadastros/mensagens legítimos (`rate_limited`, "tente de novo mais tarde"). Mas não
-cria contas nem inunda a caixa do admin. Pessoas logadas não são barradas pelo
-teto anônimo.
+cria contas nem inunda a caixa do admin.
+
+**Ajuste do QA-14:** o antigo `contact_global` (200/dia, todas as mensagens) somava
+as anônimas. Com 6 conexões, em cerca de 7 horas um atacante calava o "Fale com o
+administrador" de **quem está logado** até o dia seguinte. Agora:
+
+- **Logado:** fica **fora de qualquer teto global**. A conta foi aprovada pelo
+  admin e continua limitada a 10 mensagens/dia por conta e 5/hora por conexão.
+- **Anônimo:** só o teto `contact_anon_global`, com janela **curta** (10 min). É o
+  canal de quem esqueceu a senha ou pede reativação. Depois de um ataque, ele volta
+  em no máximo 10 minutos. Chamadas negadas não estendem a janela, que é fixa.
+- Com o CAPTCHA ligado (QA-01, decisão do dono), o teto anônimo pode subir bastante.
 
 ### 4.3 QA-04 · Onde o IP e outros dados ficam guardados (para a Política)
 
@@ -448,12 +458,25 @@ prazo do plano dele."
   chutes/15 min em vez de 5. A defesa principal é a senha do admin (≥ 14
   caracteres, fora da lista de comuns). O painel destaca `login_fail`/`lockout`
   na conta admin.
-- **Efeito colateral aceito (enumeração):** quem erra 5 vezes um username e
-  depois tenta de outro IP descobre se aquele username é de **admin**, porque
-  conta comum continua bloqueada e admin não. Para isso o atacante já precisa
-  saber o nome e gastar 5 tentativas que ficam no audit (`lockout`). Aceitamos o
-  vazamento: proteger o admin contra ser trancado vale mais do que esconder qual
-  conta é admin.
+- **QA-15 · efeito colateral aceito pelo líder (revela qual username é o admin):**
+  - **Como acontece:** o atacante erra 5 vezes um username a partir do IP A e
+    tenta uma vez a partir do IP B. Para conta comum ou inexistente, a resposta é
+    `locked`; para o admin, `invalid_credentials`. Assim ele descobre qual username
+    é o do admin.
+  - **Por que aceitamos:** proteger a conta admin contra ser trancada por qualquer
+    pessoa que saiba o nome dela vale mais do que esconder o nome. Antes do QA-06,
+    5 erros de qualquer lugar deixavam o único admin sem acesso ao painel. O nome do
+    admin também não é segredo: a segurança não depende dele.
+  - **Mitigação:**
+    - senha do admin com **14 caracteres ou mais**, fora da lista de senhas comuns
+      (`scripts/create-admin.mjs` e `account.change_password`);
+    - as falhas de login na conta admin aparecem **em destaque no painel**
+      (`login_fail`/`lockout` com `targetIsAdmin`);
+    - teto de 50 falhas/15 min no username do admin e limite de 20 por IP;
+    - CAPTCHA preparado (QA-01).
+  - **Alternativa descartada por ora:** usar username + IP para todos, com um teto
+    alto por username. Isso esconderia qual conta é admin, mas daria mais chutes
+    contra contas comuns, cujas senhas exigem só 10 caracteres.
 - **CGNAT:** operadoras de celular põem muitos clientes atrás do **mesmo IP
   público**. O limite de 20 falhas por IP pode então bloquear por 15 min pessoas
   que não erraram nada, inclusive o admin, se estiver na mesma operadora e região
