@@ -71,7 +71,7 @@ function handle(name: FunctionName, body: unknown, db: MockDb): unknown {
       if (field(body, 'confirmAge') !== true || field(body, 'confirmResponsibility') !== true || field(body, 'acceptTerms') !== true) {
         throw new MockError('invalid_input', 'Marque as três caixas obrigatórias.');
       }
-      if (field(body, 'termsVersion') !== '1.0') throw new MockError('invalid_input', 'Versão dos Termos desatualizada. Recarregue a página.');
+      if (field(body, 'termsVersion') !== '1.1') throw new MockError('invalid_input', 'Versão dos Termos desatualizada. Recarregue a página.');
       const password = strongPassword(field(body, 'password'), username, 10);
       if (db.users.some((u) => u.username === username)) throw new MockError('username_taken');
       const user: MockUser = {
@@ -135,7 +135,7 @@ function handle(name: FunctionName, body: unknown, db: MockDb): unknown {
           format: 'equilibrio.merk/export',
           version: 1,
           exportedAt: new Date().toISOString(),
-          account: { username: me.username, role: me.role, status: me.status, createdAt: me.createdAt, lastSeenAt: me.lastSeenAt, termsVersion: '1.0' },
+          account: { username: me.username, role: me.role, status: me.status, createdAt: me.createdAt, lastSeenAt: me.lastSeenAt, termsVersion: '1.1' },
           messages: db.messages.filter((m) => m.senderId === me.id).map(({ senderId: _s, senderUsername: _u, id: _i, ...m }) => m),
           securityEvents: db.audit.filter((e) => e.targetId === me.id).map((e) => ({ event: e.event, createdAt: e.createdAt })),
         };

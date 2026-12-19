@@ -136,7 +136,7 @@ describe('Registre-se', () => {
       confirmAge: true,
       confirmResponsibility: true,
       acceptTerms: true,
-      termsVersion: '1.0',
+      termsVersion: '1.1',
       website: '',
     });
   });

@@ -1,6 +1,6 @@
 # Avisos do aplicativo — equilibrio.merk
 
-**Versão:** 1.0 · **Data:** 19/12/2026
+**Versão:** 1.1 · **Data:** 19/12/2026
 
 Textos curtos exibidos nas telas do aplicativo. Cada aviso tem um identificador (entre crases) para as telas usarem o texto certo. Os botões estão entre colchetes.
 

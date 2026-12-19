@@ -1,6 +1,6 @@
 # Termos de Uso — equilibrio.merk
 
-**Versão:** 1.0 · **Data:** 19/12/2026
+**Versão:** 1.1 · **Data:** 19/12/2026
 
 Bem-vindo ao **equilibrio.merk**, um aplicativo de lista de compras que ajuda você a montar a lista, acompanhar os preços e fazer as contas da compra.
 
@@ -23,6 +23,7 @@ O sistema serve **só para ajudar nas contas da compra**. Por isso:
   - o **nome de usuário** que você inventar;
   - a sua **senha protegida** (embaralhada de um jeito que ninguém consegue ler, nem o administrador);
   - as suas **listas** (itens, quantidades, preços, mercados e histórico);
+  - as **mensagens** que você enviar pelo botão **"Fale com o administrador"** (apelido opcional e texto) e as respostas;
   - informações técnicas mínimas para o sistema funcionar com segurança (por exemplo: data do último acesso, data em que você aceitou estes Termos e registros de segurança).
 - **Recomendamos que você NÃO use seu nome verdadeiro** (nem apelido que identifique você) como nome de usuário.
 - Evite escrever dados pessoais seus ou de outras pessoas nas listas ou nas mensagens ao administrador.
@@ -34,19 +35,21 @@ Os detalhes estão na **Política de Privacidade**.
 - O sistema é **somente para maiores de 18 anos**.
 - Ao se cadastrar, você **declara que tem 18 anos ou mais** e que **as informações que fornece são verdadeiras**.
 - **A idade informada e as informações que você coloca no sistema são de sua inteira responsabilidade.**
-- Se soubermos que uma conta pertence a menor de 18 anos, ela será desativada e excluída.
+- Se soubermos que uma conta pertence a menor de 18 anos, o administrador vai excluí-la.
 
 ## 4. Cadastro e aprovação
 
 - Para se cadastrar, você escolhe um nome de usuário e uma senha (mínimo de 10 caracteres; senhas muito comuns são recusadas).
 - **Todo cadastro novo fica aguardando aprovação do administrador.** Você só consegue entrar depois que a conta for ativada.
-- O administrador pode **não aprovar** um cadastro, sem precisar explicar o motivo, já que o serviço é gratuito e tem vagas limitadas.
+- O administrador pode **recusar** um cadastro, sem precisar explicar o motivo, já que o serviço é gratuito e tem vagas limitadas. O cadastro recusado é excluído.
+- **Cadastros que não forem aprovados em 30 dias são excluídos automaticamente.** Se quiser, cadastre-se de novo.
 - Você é responsável por guardar sua senha em segredo. Não compartilhe sua senha com ninguém.
 - **Esqueceu a senha?** Use o botão **"Fale com o administrador"**. O administrador pode gerar uma senha provisória, que você terá de trocar no primeiro acesso. Como não pedimos e-mail, não existe recuperação automática de senha.
 
 ## 5. Desativação de contas
 
 - **O administrador pode desativar contas** a qualquer momento, por exemplo em caso de uso indevido, suspeita de invasão ou descumprimento destes Termos. Ao desativar, a conta sai do sistema na hora em todos os aparelhos.
+- **O administrador pode excluir contas**, por exemplo de menor de 18 anos ou em caso de uso indevido grave. A exclusão apaga a conta e as listas, como na exclusão feita por você.
 - **Contas sem uso por 3 meses são desativadas automaticamente.** Seus dados **não são apagados** nesse caso. Para voltar a usar, peça a reativação pelo botão **"Fale com o administrador"**.
 - Você pode **excluir sua conta** quando quiser, em **Minha conta → Excluir minha conta**. A exclusão apaga a conta e as suas listas e não pode ser desfeita (veja a Política de Privacidade).
 

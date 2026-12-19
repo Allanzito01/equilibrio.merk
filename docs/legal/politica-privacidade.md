@@ -1,6 +1,6 @@
 # Política de Privacidade — equilibrio.merk
 
-**Versão:** 1.0 · **Data:** 19/12/2026
+**Versão:** 1.1 · **Data:** 19/12/2026
 
 Esta Política explica, em linguagem simples, quais dados o **equilibrio.merk** guarda, por que guarda, por quanto tempo e quais são os seus direitos, de acordo com a **Lei Geral de Proteção de Dados (Lei nº 13.709/2018 — LGPD)**.
 
@@ -26,7 +26,7 @@ Esta Política explica, em linguagem simples, quais dados o **equilibrio.merk** 
 | **Endereço técnico interno** criado a partir do nome de usuário (ex.: `usuario@users.equilibrio-merk.invalid`) | Exigência técnica do serviço de login. **Não é um e-mail real**, não recebe mensagens e não aparece para ninguém. |
 | Situação da conta (aguardando aprovação, ativa ou desativada), tipo de conta (usuário ou administrador), motivo da desativação e aviso de troca obrigatória de senha | Controlar quem pode entrar. |
 | Data de criação e **data do último acesso** | Mostrar ao administrador e desativar contas sem uso há 3 meses. |
-| Data e versão dos **Termos aceitos** e data da **confirmação de 18 anos ou mais** | Comprovar o seu aceite e a sua declaração de idade. |
+| Data e versão dos **Termos aceitos**, data da **confirmação de 18 anos ou mais** e data da **declaração de responsabilidade** | Comprovar o seu aceite e as suas declarações de idade e de responsabilidade. |
 
 ### 2.2 Listas de compras
 
@@ -48,9 +48,16 @@ Apelido opcional, texto da mensagem (até 2.000 caracteres), data, situação e 
 ### 2.5 Registros de segurança
 
 - **Registros de acesso e de segurança:** login certo ou errado, bloqueio por tentativas, cadastro, ativação, desativação, senha provisória, troca de senha, download de dados, exclusão de conta e desativação por inatividade, com data e hora.
-- O **endereço IP** de onde veio o acesso é guardado **embaralhado** (hash com "sal"), não em texto aberto.
-- **Para quê:** proteger as contas (bloqueio após 5 tentativas erradas por 15 minutos, limite de cadastros por conexão, detecção de abuso) e atender exigências legais.
-- **Por quanto tempo:** **6 meses**, depois são apagados automaticamente. O prazo segue o art. 15 do **Marco Civil da Internet (Lei nº 12.965/2014)**.
+- Nesses nossos registros, o **endereço IP** de onde veio o acesso é guardado **embaralhado** (hash com "sal"), não em texto aberto.
+- **Para quê:** proteger as contas (limite de tentativas de senha, limite de cadastros por conexão, detecção de abuso) e atender exigências legais.
+- **Por quanto tempo:** 6 meses, depois são apagados automaticamente. O prazo segue o art. 15 do **Marco Civil da Internet (Lei nº 12.965/2014)**.
+
+**Registros técnicos do serviço de login (Supabase):** além dos nossos registros, o serviço de login que usamos (Supabase) guarda, nos registros técnicos dele, o **endereço IP e o tipo de navegador/aparelho** de cada sessão:
+
+- na sessão aberta — uma rotina automática apaga esse IP e o navegador **todos os dias**; além disso, a sessão inteira é apagada quando você sai da conta, quando exclui a conta ou quando a conta é desativada (ao trocar a senha, as suas outras sessões são encerradas e apagadas);
+- e nos registros internos de eventos de login do próprio serviço, por até **7 dias**, quando uma rotina automática os apaga. O provedor também mantém registros da própria plataforma (por exemplo, de acesso à rede) pelo prazo definido no plano dele.
+
+Nesses registros técnicos o IP fica **em texto aberto** (não embaralhado). Eles são usados só para o funcionamento e a segurança do login.
 
 ### 2.6 Voz (opcional)
 
@@ -97,9 +104,12 @@ Também podemos fornecer dados quando houver **ordem judicial** ou exigência le
 | Dado | Tempo |
 |---|---|
 | Conta e listas | **Enquanto a conta existir.** Você pode apagar listas a qualquer momento. |
+| Cadastro aguardando aprovação | Se não for aprovado em **30 dias**, é **excluído automaticamente**. Cadastro recusado pelo administrador é excluído na hora. |
+| Conta excluída pelo administrador (por exemplo, de menor de 18 anos) | Apagada como na exclusão feita pelo próprio usuário (veja abaixo). |
 | Conta desativada por 3 meses sem uso | Os dados **continuam guardados** até você pedir a reativação ou a exclusão. |
 | Link compartilhado | Expira ao finalizar a compra ou em 7 dias. |
 | Registros de segurança | **6 meses**, depois são apagados automaticamente. |
+| Registros técnicos do serviço de login (IP e navegador) | Enquanto a sessão estiver aberta; IP e navegador da sessão apagados diariamente; no registro interno do serviço, até **7 dias**. |
 | Mensagens ao administrador | Enquanto forem necessárias para o atendimento ou até a exclusão da conta. |
 | Cópias de segurança (backup) | Dados apagados podem permanecer em cópias de segurança protegidas por até **[PRAZO DOS BACKUPS]**, até serem substituídas automaticamente. |
 
@@ -135,7 +145,7 @@ Adotamos medidas técnicas para proteger os dados, entre elas:
 
 - conexão sempre com cadeado (**HTTPS**) e cabeçalhos de segurança no site;
 - senhas guardadas embaralhadas (hash) e regras de senha forte (mínimo de 10 caracteres; 14 para o administrador; senhas comuns recusadas);
-- **bloqueio após 5 tentativas erradas** por 15 minutos e limite de tentativas por conexão;
+- **limitamos as tentativas de senha para dificultar invasões**: no aplicativo, depois de 5 tentativas erradas o login daquela conta fica bloqueado por 15 minutos, e também há limite de tentativas por conexão. Essa proteção dificulta, mas não impede por completo, quem tenta adivinhar senhas — por isso exigimos senhas fortes;
 - **todo cadastro novo fica bloqueado** até a aprovação do administrador;
 - **regras de acesso no banco de dados** em todas as tabelas: cada usuário só vê os próprios dados;
 - desativar uma conta derruba o acesso na hora; trocar a senha encerra as outras sessões;
@@ -157,7 +167,7 @@ Usamos apenas **armazenamento essencial** no seu navegador (cookies, armazenamen
 
 ## 10. Menores de idade
 
-O equilibrio.merk é **somente para maiores de 18 anos**. Não coletamos dados de menores de propósito. Se soubermos que uma conta pertence a menor de 18 anos, ela será desativada e os dados excluídos. Se você souber de algum caso, avise pelo "Fale com o administrador".
+O equilibrio.merk é **somente para maiores de 18 anos**. Não coletamos dados de menores de propósito. Se soubermos que uma conta pertence a menor de 18 anos, o administrador exclui a conta e os dados dela. Se você souber de algum caso, avise pelo "Fale com o administrador".
 
 ## 11. Alterações desta Política
 
@@ -176,5 +186,6 @@ NOTA PARA O DONO (não visível ao usuário):
   4) Os próprios fornecedores (Supabase/Cloudflare) mantêm logs técnicos com IP por prazos definidos por eles.
 - Itens 2.2, 2.3, 2.6 e o armazenamento offline (item 9) descrevem funções das Partes 2 a 5. Conferir este texto quando cada parte for entregue.
 - Item 6 (exclusão): a implementação da exclusão de conta precisa realmente apagar listas, mercados, links e mensagens, mantendo apenas o audit_log até 6 meses. Se mudar, ajustar aqui.
+- v1.1 (correções QA-01, QA-04, QA-05, QA-09 de docs/reviews/p0-p1.md): prazo (preenchido pelo líder: 7 dias, rotina job_scrub_auth_data, docs/security.md §4.3) = em que o Supabase/rotina própria mantém auth.audit_log_entries (IP em claro); deve vir de docs/security.md (card do Banco). Exclusão/recusa pelo admin e exclusão automática de pendentes em 30 dias dependem do card de correções do Banco (QA-05).
 - Se o serviço passar a ser cobrado: refazer Termos e Política (cobrança, CDC, dados de pagamento, nova base legal, revisão por advogado).
 -->

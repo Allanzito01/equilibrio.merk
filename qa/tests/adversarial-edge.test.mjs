@@ -28,7 +28,7 @@ const grantCalls = (e) => e.fake.state.calls.filter((c) => c === 'POST /auth/v1/
 
 /** @param {string} username */
 const regBody = (username) => ({
-  username, password: STRONG, confirmAge: true, confirmResponsibility: true, acceptTerms: true, termsVersion: '1.0', website: '',
+  username, password: STRONG, confirmAge: true, confirmResponsibility: true, acceptTerms: true, termsVersion: '1.1', website: '',
 });
 
 // ---------------------------------------------------------------------------

@@ -5,7 +5,7 @@ import { isBot, requireObject, requireStrongPassword, requireUsername, synthetic
 import { audit, rateLimit } from '../auth.js';
 
 /** Versão vigente dos Termos/Política (docs/legal/*.md). Teste garante que bate com os arquivos. */
-export const CURRENT_TERMS_VERSION = '1.0';
+export const CURRENT_TERMS_VERSION = '1.1';
 export const REGISTER_IP_LIMIT = { max: 5, windowSeconds: 3600 };
 /** Teto GLOBAL (QA-03): vale mesmo que o atacante forje um IP por requisição. */
 export const REGISTER_GLOBAL_LIMIT = { max: 30, windowSeconds: 3600 };

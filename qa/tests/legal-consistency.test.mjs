@@ -59,8 +59,10 @@ describe('LEGAL-2 · números e prazos prometidos = números do código', () => 
     assert.match(politica, new RegExp(`mínimo de ${USER_MIN_PASSWORD} caracteres; ${ADMIN_MIN_PASSWORD} para o administrador`));
   });
 
-  it('bloqueio após 5 tentativas erradas por 15 minutos', () => {
-    assert.match(politica, /bloqueio após 5 tentativas erradas por 15 minutos/);
+  it('bloqueio após 5 tentativas erradas por 15 minutos (pelo app, sem prometer que é absoluto — QA-01)', () => {
+    assert.match(politica, /no aplicativo, depois de 5 tentativas erradas o login daquela conta fica bloqueado por 15 minutos/);
+    assert.match(politica, /dificulta, mas não impede por completo/);
+    assert.doesNotMatch(politica, /bloqueio após 5 tentativas/);
     assert.match(sql, /login_attempt_bump\('username', [^;]*, 5\)/);
     assert.match(sql, /locked_until := now\(\) \+ interval '15 minutes'/);
   });
