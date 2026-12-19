@@ -4,6 +4,15 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 0.3.0 — 19/12/2026
+
+- Telas da Parte 1: entrar, criar conta (aviso de 18+ e as 3 declarações),
+  aguardando aprovação, troca obrigatória de senha, minha conta (trocar senha,
+  baixar meus dados, excluir conta), painel do administrador (usuários,
+  segurança e mensagens), "Fale com o administrador", aviso de cookies e as
+  páginas dos Termos e da Política. Rodapé de crédito com letras mais legíveis.
+  209 testes automáticos das telas.
+
 ## V 0.2.0 — 19/12/2026
 
 - Parte do servidor do cadastro e do login: cadastro que nasce aguardando
