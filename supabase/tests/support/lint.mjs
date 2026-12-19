@@ -22,12 +22,24 @@ function walk(dir) {
 
 const files = [...walk(join(root, 'supabase')), ...walk(join(root, 'scripts'))];
 
-for (const f of files.filter((f) => f.endsWith('.mjs'))) {
+for (const f of files.filter((f) => /\.(mjs|js)$/.test(f))) {
   try {
     execFileSync(process.execPath, ['--check', f], { stdio: 'pipe' });
   } catch (e) {
     problems.push(`${relative(root, f)}: erro de sintaxe\n${/** @type {any} */ (e).stderr}`);
   }
+}
+
+// Edge Functions rodam no Deno e não têm dependências: só imports relativos.
+for (const f of files.filter((f) => /functions[\\/].*\.(js|ts)$/.test(f))) {
+  const src = readFileSync(f, 'utf8');
+  for (const m of src.matchAll(/(?:import|export)\s[^'"]*?from\s+['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]/g)) {
+    const spec = m[1] ?? m[2];
+    if (!spec.startsWith('./') && !spec.startsWith('../')) {
+      problems.push(`${relative(root, f)}: import não relativo "${spec}" (Edge Functions sem dependências)`);
+    }
+  }
+  if (/\bconsole\.(log|info|debug)\(/.test(src)) problems.push(`${relative(root, f)}: console.log/info/debug (risco de logar dados)`);
 }
 
 for (const f of files.filter((f) => /migrations[\\/]\d{4}_.*\.sql$/.test(f))) {
@@ -45,7 +57,7 @@ const secretPatterns = [
   /sb_publishable_[A-Za-z0-9_-]{10,}/,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
 ];
-for (const f of [...files, join(root, '.env.example')]) {
+for (const f of [...files, join(root, '.env.example'), join(root, 'supabase', 'functions', '.env.example')]) {
   let text;
   try {
     text = readFileSync(f, 'utf8');

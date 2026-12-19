@@ -80,3 +80,32 @@ quem o pg_cron usa para as rotinas).
   sucesso zera; 20 falhas por IP.
 - `create-admin.test.mjs`: cria, idempotente, `--reset-password`, reativa admin,
   recusa promover sem flag, senha fraca, erros sem vazar a chave.
+
+## Edge Functions (Parte 1)
+
+As funções (`supabase/functions/_shared/`) são JavaScript ESM puro com
+`// @ts-check`: rodam no Deno (produção) e no Node 18 (testes), sem build.
+`support/edge.mjs` monta cada função com `createServer(handler, { env, fetch })`
+e passa um `fetch` falso (`support/fake-supabase.mjs`) que traduz as chamadas:
+
+| Chamada do adaptador | No falso |
+|---|---|
+| `POST /auth/v1/token?grant_type=password` | confere `fakehash:<senha>` em `auth.users`, cria `auth.sessions` e **chama o hook real** como `supabase_auth_admin` (desligável com `setupEdge({ hook: false })`) |
+| `GET /auth/v1/user` | aceita o token só se a sessão ainda existir (como o GoTrue) |
+| `POST/PUT/DELETE /auth/v1/admin/users` | insert/update/delete em `auth.users` (dispara o trigger de profile) |
+| `/rest/v1/<tabela>` e `/rest/v1/rpc/<função>` | SQL como `service_role` (grants e RLS reais) |
+
+Simplificações: senha "fakehash", JWT sem assinatura real ("fakesig"), filtros
+PostgREST só `col=eq.valor`, `order` e `limit`. O tempo mínimo do login é
+verificado com `sleep` falso (as esperas pedidas ficam em `e.sleeps`).
+`support/webcrypto.mjs` expõe WebCrypto em `globalThis.crypto` (o Node 18 não
+expõe; o Deno sim).
+
+- `edge-http.test.mjs`: **um cenário real para cada um dos 11 códigos** do contrato,
+  camada HTTP (método, JSON, 16 KB, CORS, configuração ausente, erro sem
+  vazamento), validação, hash de IP e senha provisória.
+- `edge-login.test.mjs`: sucesso, enumeração (mesmo corpo e tempo mínimo),
+  bloqueio/desbloqueio por tempo, IP, pending/disabled com e sem hook.
+- `edge-register.test.mjs`, `edge-admin.test.mjs` (escalonamento de privilégio,
+  revogação imediata), `edge-account.test.mjs` (exclusão conforme a Política),
+  `edge-contact.test.mjs`, `edge-sql.test.mjs` (migration 0007 e hook).

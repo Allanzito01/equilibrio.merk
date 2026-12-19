@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "description": "Migrations SQL e testes de schema/RLS (PGlite + node:test) do equilibrio.merk",
+  "description": "Migrations SQL e testes de schema/RLS e Edge Functions: testes com PGlite + node:test do equilibrio.merk",
   "engines": {
     "node": ">=18.16"
   },

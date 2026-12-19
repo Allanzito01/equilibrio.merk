@@ -104,3 +104,30 @@ verify_enabled = false
 
 [analytics]
 enabled = false
+
+# Hook "Custom Access Token" (migration 0007): a cada emissão/renovação de token,
+# recusa contas que não estão 'active' e marca last_seen_at (rotina de inatividade).
+# No projeto hospedado: Authentication > Hooks > Custom Access Token >
+# Postgres function public.custom_access_token_hook (disponível no plano gratuito).
+[auth.hook.custom_access_token]
+enabled = true
+uri = "pg-functions://postgres/public/custom_access_token_hook"
+
+# Edge Functions: o gateway NÃO verifica JWT (verify_jwt = false) porque
+# register/login/contact aceitam anônimos e as chaves novas (sb_publishable_…)
+# não são JWT. Quem exige login (admin, account, contact my_messages) valida o
+# token no código, no GoTrue (assinatura + sessão viva), e lê papel/status do banco.
+[functions.register]
+verify_jwt = false
+
+[functions.login]
+verify_jwt = false
+
+[functions.admin]
+verify_jwt = false
+
+[functions.account]
+verify_jwt = false
+
+[functions.contact]
+verify_jwt = false

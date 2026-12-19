@@ -1,8 +1,8 @@
 # Segurança — equilibrio.merk
 
-> Documento vivo. Cada parte acrescenta sua seção. Esta versão cobre o **banco
-> (Parte 0)**: schema, RLS, rotinas e criação do admin. Edge Functions (P1),
-> front e cabeçalhos HTTP entram nas próximas seções.
+> Documento vivo. Cada parte acrescenta sua seção. Seção 1: **banco (Parte 0)**.
+> Seção 2: **Edge Functions (Parte 1)**. Front e cabeçalhos do site entram nas
+> próximas seções.
 
 ## 1. Banco de dados e RLS (Parte 0)
 
@@ -152,3 +152,156 @@ node scripts/create-admin.mjs --username <seu-admin> --reset-password
   por `true`, afrouxar `is_active_user()`, remover o revoke de defaults, conceder
   ALL em profiles e aceitar role vindo de metadados — **cada mutação derrubou
   testes**.
+
+## 2. Edge Functions — cadastro, login, admin, conta e contato (Parte 1)
+
+Código em `supabase/functions/`: cada função tem só um `index.ts` (entrada no
+Deno) e a lógica fica em `_shared/` (JavaScript com `// @ts-check`), testada no
+Node. Contrato final: [`docs/api.md`](api.md).
+
+### 2.1 Princípios
+
+- **Zero dependências** nas funções: falam com o GoTrue (`/auth/v1`) e o
+  PostgREST (`/rest/v1`) só com `fetch`. Nada de supabase-js nem pacote npm em
+  produção (`npm audit --omit=dev`: 0). O lint barra imports não relativos e `console.log`.
+- **O servidor decide tudo.** O papel (admin) e o status vêm do banco a cada
+  chamada, nunca do corpo nem de claims do JWT. O id do usuário vem do token
+  validado pelo GoTrue (`GET /auth/v1/user`, que confere assinatura, validade e
+  **se a sessão ainda existe**). Sessão revogada = token recusado na hora.
+- **Repositório público:** nenhum segredo no código. Secrets só no Supabase:
+  `IP_HASH_SALT` (≥ 32 chars) e `ALLOWED_ORIGINS` (modelo em
+  `supabase/functions/.env.example`). Sem sal ou com configuração incompleta, as
+  funções **falham fechadas** (`internal`) e avisam no log.
+- **Erros não vazam detalhes:** exceções inesperadas viram `internal` com
+  mensagem genérica; o log do servidor registra só tipo/mensagem técnica, nunca o
+  corpo da requisição (senhas não aparecem em log — há teste).
+- `verify_jwt = false` no gateway (funções anônimas + chaves novas não-JWT); a
+  verificação é feita no código para quem exige login.
+
+### 2.2 Camada HTTP (`_shared/http.js`)
+
+POST + `application/json` obrigatórios; corpo ≤ 16 KB; JSON inválido →
+`invalid_input`. CORS por lista branca (`ALLOWED_ORIGINS`) e, além do CORS, o
+servidor **recusa** requisições de navegador vindas de outra origem. Respostas com
+`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: no-referrer` e CSP `default-src 'none'`.
+
+### 2.3 Cadastro (register)
+
+Honeypot (`website`) responde sucesso sem criar nada; 5 cadastros/hora por IP;
+teto de **20 pendentes**; username com a regra do banco; as três caixas e a
+versão vigente dos Termos são obrigatórias (teste garante que a versão no código
+é a de `docs/legal/*.md`). Usuário criado pela admin API com e-mail sintético
+confirmado → trigger cria o profile **pending**. Se gravar o aceite falhar, o
+usuário recém-criado é apagado (nada fica pela metade).
+
+**Política de senha** (`_shared/validate.js`): ≥ 10 caracteres (admin ≥ 14),
+≤ 72 bytes (limite do bcrypt), fora da lista offline de **2.379 senhas comuns com
+10+ caracteres** (SecLists, licença MIT, top 100 mil + 10 mil, mais uma lista
+pt-BR curada, em `_shared/common-passwords*.{js,txt}`; regenerar com
+`supabase/scripts/build-common-passwords.mjs`), ≥ 4 caracteres distintos, não ser
+sequência de teclado/alfabeto/números e não conter o username. A lista só precisa
+das senhas com 10+ caracteres, porque as menores já são recusadas pelo tamanho.
+
+### 2.4 Login
+
+- Ordem: bloqueio vigente? → busca do profile + password grant (mesmo trabalho
+  para quem existe e quem não existe) → em falha, conta tentativa
+  (`login_register_failure`) e grava `login_fail` (com `target_id` se a conta
+  existe, para o painel destacar ataques ao admin) e `lockout` quando bloqueia.
+- **Enumeração:** senha errada, usuário inexistente e username malformado dão o
+  **mesmo corpo** (`invalid_credentials`). Toda resposta do login (inclusive
+  sucesso e erro interno) é estendida até **700 ms + 0–99 ms aleatórios**, o que
+  esconde a diferença de tempo do bcrypt do GoTrue. Há teste para os dois casos.
+- **Bloqueio:** 5 falhas/username em 15 min ou 20/IP → `locked` por 15 min
+  (vale também para nomes inexistentes, então o bloqueio não revela se a conta
+  existe). Falhas durante o bloqueio não o estendem.
+- `pending_approval` / `account_disabled` **só depois da senha certa**.
+- Login ok: zera o contador do username, grava `last_seen_at` e `login_ok`.
+
+### 2.5 Hook "Custom Access Token" (migration 0007)
+
+O GoTrue chama `public.custom_access_token_hook` a cada emissão **e renovação**
+de token. Ele:
+1. **recusa** emitir token para conta que não está `active` (inclusive quem chamar
+   o GoTrue direto com a anon key, pulando a Edge Function). O hook roda só
+   depois de a senha ser conferida, então a recusa não revela nada a quem não
+   sabe a senha;
+2. grava `last_seen_at` (no máx. 1x/hora). Sem isso, quem usa o app só
+   renovando a sessão seria desativado pela rotina de 3 meses.
+
+Só `supabase_auth_admin` executa o hook. **Precisa ser ligado no painel** do
+projeto hospedado (Authentication → Hooks); localmente está em `config.toml`.
+Sem o hook, o login continua seguro (a função derruba a sessão de contas não
+ativas), mas o item 2 deixa de funcionar.
+
+### 2.6 Painel do admin
+
+Só admin **ativo** e sem senha provisória; a checagem acontece antes de ler o
+corpo. Contas de admin (inclusive a própria) não são ativadas, desativadas nem
+recebem senha provisória pelo painel, só pelo script. Isso evita que o admin
+se tranque para fora ou que uma sessão de admin roubada derrube o outro admin.
+
+- **Desativar** = status `disabled` + `admin_revoke_sessions` (apaga
+  `auth.sessions`/refresh tokens): todos os aparelhos caem na hora. O access token
+  restante (≤ 1 h) já é recusado pelo GoTrue (sessão inexistente) e pelo RLS
+  (`is_active_user()`), e o hook impede novos tokens.
+- **Senha provisória:** 16 caracteres sem ambíguos (≈ 92 bits), sorteio com
+  rejeição (sem viés), devolvida uma única vez e não guardada em lugar nenhum;
+  `must_change_password = true` e sessões derrubadas.
+- Histórico e mensagens vêm de funções SQL exclusivas do `service_role`
+  (`admin_audit_feed`, `admin_messages_feed`); nunca há conteúdo de listas.
+
+### 2.7 Minha conta
+
+- **Trocar senha:** confere a senha atual (com o mesmo bloqueio do login), aplica
+  a política, encerra **todas as outras sessões**
+  (`admin_revoke_other_sessions`, mantendo a atual pelo `session_id` do token) e
+  limpa `must_change_password`.
+- **Baixar meus dados:** JSON com conta, mensagens e eventos de segurança (sem
+  hash de IP nem segredos).
+- **Excluir conta:** confere a senha; grava `account_delete` (só ids pseudônimos +
+  ip_hash) e apaga o usuário no GoTrue (definitivo, `should_soft_delete: false`).
+  A cascata apaga profile, mensagens e sessões (Política, item 6). O admin não se
+  exclui por aqui.
+- Com senha provisória, só a troca de senha é permitida.
+
+### 2.8 Contato
+
+Anônimo ou logado; honeypot; limpeza de caracteres de controle e de inversão de
+texto (bidi); 5 mensagens/hora por IP e 10/dia por conta (`rate_limits`, janela
+fixa). O remetente vem do token, nunca do corpo.
+
+### 2.9 Hash de IP
+
+`ip_hash = HMAC-SHA-256(IP_HASH_SALT, ip)` em hex. O contrato fala em "SHA-256 com
+sal", e o HMAC é a forma correta disso (sem extensão de tamanho). O IP vem do
+primeiro valor de `X-Forwarded-For`, posto pelo gateway do Supabase. O IP em
+texto aberto nunca é gravado.
+
+### 2.10 Riscos conhecidos e pendências
+
+- **Login direto no GoTrue:** a anon key é pública. Alguém pode tentar senhas
+  direto em `/auth/v1/token`, sem passar pela Edge Function, e com isso escapar do
+  bloqueio de 5/15 min. Proteções que já existem: limite por IP do próprio GoTrue
+  (`sign_in_sign_ups`), senhas fortes e o hook (conta não ativa não recebe token).
+  **Recomendação (card futuro):** CAPTCHA no login (Cloudflare Turnstile,
+  suportado pelo Supabase Auth). Isso exige mudar o contrato para o front enviar o
+  token do CAPTCHA.
+- **Limite por IP do GoTrue x Edge Function:** as chamadas ao GoTrue saem do IP
+  da Edge Function, e a função repassa `X-Forwarded-For` com o IP do cliente.
+  **Verificar no projeto hospedado** se o limite do GoTrue não está somando todos
+  os usuários num único IP; se estiver, ajustar o limite no painel.
+- Conferir no projeto real, ao publicar: hook ligado; secrets definidos; e um
+  teste ponta a ponta (cadastro → aprovação → login → desativar).
+
+### 2.11 Testes
+
+`cd supabase && npm test` (node:test + PGlite). As funções rodam contra um
+**Supabase falso** (`tests/support/fake-supabase.mjs`): cada chamada ao GoTrue
+ou ao PostgREST vira SQL no PGlite como `service_role` ou `supabase_auth_admin`.
+Assim os testes exercitam as migrations, os grants, o RLS e o hook reais. Há
+cobertura de todos os 11 códigos do contrato, bloqueio/desbloqueio por tempo,
+enumeração (corpo e tempo) e escalonamento de privilégio (não admin, token
+forjado, claims falsas). O mutation check manual de 19/12/2026 testou 11
+mutações, e todas derrubaram testes.

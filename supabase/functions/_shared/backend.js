@@ -1,0 +1,196 @@
+// @ts-check
+// Adaptador do Supabase só com fetch (sem supabase-js → zero dependências).
+// Fala com o GoTrue (/auth/v1) e o PostgREST (/rest/v1) usando a service_role,
+// que existe APENAS no servidor (secret padrão das Edge Functions).
+
+const PROFILE_COLS =
+  'id,username,role,status,must_change_password,disabled_reason,created_at,last_seen_at,terms_version,terms_accepted_at,age_confirmed_at,responsibility_confirmed_at';
+
+/** Erro interno do backend: nunca vai para o cliente (vira "internal"). */
+export class BackendError extends Error {}
+
+/**
+ * @typedef {{ id: string, username: string, role: 'user'|'admin', status: 'pending'|'active'|'disabled',
+ *   must_change_password: boolean, disabled_reason: string|null, created_at: string, last_seen_at: string|null,
+ *   terms_version: string|null, terms_accepted_at: string|null, age_confirmed_at: string|null,
+ *   responsibility_confirmed_at: string|null }} Profile
+ * @typedef {{ access_token: string, refresh_token: string, expires_at: number, user: { id: string } }} Session
+ */
+
+/**
+ * @param {{ url: string, serviceKey: string, anonKey?: string, fetch?: typeof fetch }} o
+ */
+export function createBackend(o) {
+  const base = o.url.replace(/\/+$/, '');
+  const doFetch = o.fetch ?? fetch;
+  const service = { apikey: o.serviceKey, Authorization: `Bearer ${o.serviceKey}` };
+  const publicKey = o.anonKey || o.serviceKey;
+
+  /**
+   * @param {string} path
+   * @param {{ method?: string, body?: unknown, headers?: Record<string, string> }} [opt]
+   */
+  async function raw(path, opt = {}) {
+    const res = await doFetch(base + path, {
+      method: opt.method ?? 'GET',
+      headers: { 'Content-Type': 'application/json', ...service, ...(opt.headers ?? {}) },
+      body: opt.body === undefined ? undefined : JSON.stringify(opt.body),
+    });
+    const text = await res.text();
+    /** @type {any} */
+    let json = null;
+    try {
+      json = text ? JSON.parse(text) : null;
+    } catch {
+      json = null;
+    }
+    return { status: res.status, ok: res.ok, json, text };
+  }
+
+  /** PostgREST/GoTrue com falha => BackendError (sem eco de dados). */
+  async function must(/** @type {string} */ path, /** @type {Parameters<typeof raw>[1]} */ opt) {
+    const r = await raw(path, opt);
+    if (!r.ok) throw new BackendError(`${opt?.method ?? 'GET'} ${path.split('?')[0]} -> HTTP ${r.status} ${r.json?.code ?? ''}`);
+    return r.json;
+  }
+
+  const enc = encodeURIComponent;
+
+  return {
+    // ---------------- GoTrue ----------------
+    /**
+     * Password grant. reason: invalid (senha/usuário errados), inactive (hook
+     * custom_access_token recusou: senha CERTA, conta não ativa), rate_limited, error.
+     * @param {string} email @param {string} password @param {string} [clientIp]
+     * @returns {Promise<{ ok: true, session: Session } | { ok: false, reason: 'invalid'|'inactive'|'rate_limited'|'error' }>}
+     */
+    async passwordGrant(email, password, clientIp) {
+      const r = await raw('/auth/v1/token?grant_type=password', {
+        method: 'POST',
+        body: { email, password },
+        headers: {
+          apikey: publicKey,
+          Authorization: `Bearer ${publicKey}`,
+          ...(clientIp ? { 'X-Forwarded-For': clientIp } : {}),
+        },
+      });
+      if (r.ok && r.json?.access_token && r.json?.user?.id) {
+        return {
+          ok: true,
+          session: {
+            access_token: r.json.access_token,
+            refresh_token: r.json.refresh_token,
+            expires_at: Number(r.json.expires_at),
+            user: { id: r.json.user.id },
+          },
+        };
+      }
+      if (r.text.includes('account_not_active')) return { ok: false, reason: 'inactive' };
+      if (r.status === 429) return { ok: false, reason: 'rate_limited' };
+      if (r.status === 400) return { ok: false, reason: 'invalid' };
+      return { ok: false, reason: 'error' };
+    },
+
+    /** Usuário de um access token (o GoTrue confere assinatura, validade e sessão). @param {string} token */
+    async getUser(token) {
+      const r = await raw('/auth/v1/user', { headers: { apikey: publicKey, Authorization: `Bearer ${token}` } });
+      if (r.ok && typeof r.json?.id === 'string') return { id: /** @type {string} */ (r.json.id) };
+      if (r.status === 401 || r.status === 403 || r.status === 404) return null;
+      throw new BackendError(`GET /auth/v1/user -> HTTP ${r.status}`);
+    },
+
+    /**
+     * @param {string} email @param {string} password
+     * @returns {Promise<{ ok: true, id: string } | { ok: false, reason: 'exists'|'weak'|'error' }>}
+     */
+    async adminCreateUser(email, password) {
+      const r = await raw('/auth/v1/admin/users', { method: 'POST', body: { email, password, email_confirm: true } });
+      const id = r.json?.id ?? r.json?.user?.id;
+      if (r.ok && typeof id === 'string') return { ok: true, id };
+      const code = String(r.json?.error_code ?? r.json?.code ?? '');
+      const msg = String(r.json?.msg ?? r.json?.message ?? '');
+      if (code === 'email_exists' || code === 'user_already_exists' || /already been registered/i.test(msg)) {
+        return { ok: false, reason: 'exists' };
+      }
+      if (code === 'weak_password') return { ok: false, reason: 'weak' };
+      return { ok: false, reason: 'error' };
+    },
+
+    /** @param {string} id @param {string} password */
+    async adminUpdatePassword(id, password) {
+      await must(`/auth/v1/admin/users/${enc(id)}`, { method: 'PUT', body: { password } });
+    },
+
+    /** Exclusão definitiva (não "soft delete"). @param {string} id */
+    async adminDeleteUser(id) {
+      await must(`/auth/v1/admin/users/${enc(id)}`, { method: 'DELETE', body: { should_soft_delete: false } });
+    },
+
+    // ---------------- PostgREST ----------------
+    /** @param {string} username @returns {Promise<Profile|null>} */
+    async profileByUsername(username) {
+      const rows = await must(`/rest/v1/profiles?select=${PROFILE_COLS}&username=eq.${enc(username)}`);
+      return Array.isArray(rows) && rows[0] ? rows[0] : null;
+    },
+
+    /** @param {string} id @returns {Promise<Profile|null>} */
+    async profileById(id) {
+      const rows = await must(`/rest/v1/profiles?select=${PROFILE_COLS}&id=eq.${enc(id)}`);
+      return Array.isArray(rows) && rows[0] ? rows[0] : null;
+    },
+
+    /** @returns {Promise<Profile[]>} */
+    async listProfiles() {
+      return must(`/rest/v1/profiles?select=${PROFILE_COLS}&order=created_at.desc&limit=1000`);
+    },
+
+    /** @param {string} id @param {Record<string, unknown>} patch */
+    async updateProfile(id, patch) {
+      const rows = await must(`/rest/v1/profiles?id=eq.${enc(id)}&select=id`, {
+        method: 'PATCH',
+        body: patch,
+        headers: { Prefer: 'return=representation' },
+      });
+      return Array.isArray(rows) ? rows.length : 0;
+    },
+
+    /** @param {{ event: string, actor_id?: string|null, target_id?: string|null, ip_hash?: string|null }} row */
+    async insertAudit(row) {
+      await must('/rest/v1/audit_log', { method: 'POST', body: row, headers: { Prefer: 'return=minimal' } });
+    },
+
+    /** @param {string} targetId */
+    async auditForTarget(targetId) {
+      return must(`/rest/v1/audit_log?select=event,created_at&target_id=eq.${enc(targetId)}&order=created_at.desc&limit=1000`);
+    },
+
+    /** @param {{ sender_id: string|null, nickname: string|null, message: string, ip_hash: string|null }} row */
+    async insertMessage(row) {
+      await must('/rest/v1/admin_messages', { method: 'POST', body: row, headers: { Prefer: 'return=minimal' } });
+    },
+
+    /** @param {string} senderId */
+    async listMessagesBySender(senderId) {
+      return must(
+        `/rest/v1/admin_messages?select=id,nickname,message,status,reply,replied_at,created_at&sender_id=eq.${enc(senderId)}&order=created_at.desc&limit=200`,
+      );
+    },
+
+    /** @param {string} id @param {Record<string, unknown>} patch @returns {Promise<number>} linhas alteradas */
+    async updateMessage(id, patch) {
+      const rows = await must(`/rest/v1/admin_messages?id=eq.${enc(id)}&select=id`, {
+        method: 'PATCH',
+        body: patch,
+        headers: { Prefer: 'return=representation' },
+      });
+      return Array.isArray(rows) ? rows.length : 0;
+    },
+
+    /** Chama função SQL (só as liberadas para service_role). @param {string} fn @param {Record<string, unknown>} args */
+    async rpc(fn, args) {
+      return must(`/rest/v1/rpc/${enc(fn)}`, { method: 'POST', body: args });
+    },
+  };
+}
+
+/** @typedef {ReturnType<typeof createBackend>} Backend */

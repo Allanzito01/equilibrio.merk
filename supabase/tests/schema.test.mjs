@@ -20,12 +20,13 @@ describe('migrations', () => {
       '0004_admin_messages.sql',
       '0005_jobs.sql',
       '0006_cron_schedule.sql',
+      '0007_edge_support.sql',
     ]);
   });
 
-  it('cria as 4 tabelas da Parte 0/1', async () => {
+  it('cria as tabelas da Parte 0/1', async () => {
     const t = await rows(db, `select tablename from pg_tables where schemaname = 'public' order by 1`);
-    assert.deepEqual(t.map((r) => r.tablename), ['admin_messages', 'audit_log', 'login_attempts', 'profiles']);
+    assert.deepEqual(t.map((r) => r.tablename), ['admin_messages', 'audit_log', 'login_attempts', 'profiles', 'rate_limits']);
   });
 });
 
