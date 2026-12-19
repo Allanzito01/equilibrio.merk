@@ -6,6 +6,7 @@ import type {
   AuditEntry,
   ContactInput,
   ExportedData,
+  MyMessage,
   LoginInput,
   LoginOutput,
   RegisterInput,
@@ -31,9 +32,12 @@ export const UNEXPECTED_ERROR: ApiError = {
   message: 'Algo deu errado. Tente de novo em instantes.',
 };
 
-/** O mock nunca vale em build de produção, mesmo que a variável esteja ligada. */
+/**
+ * O mock nunca vale no build de produção (modo "production"), mesmo com a variável ligada:
+ * nesse modo o código simulado nem entra no pacote. Os testes E2E usam um build no modo "e2e".
+ */
 export function isMockEnabled(env: ImportMetaEnv = import.meta.env): boolean {
-  return !import.meta.env.PROD && env.VITE_API_MOCK === 'true';
+  return import.meta.env.MODE !== 'production' && env.VITE_API_MOCK === 'true';
 }
 
 /** Confere se a resposta segue o envelope do contrato; qualquer outra coisa vira erro genérico. */
@@ -127,6 +131,6 @@ export const api = {
 
   contact: {
     send: (input: ContactInput) => callFunction<null>('contact', input),
-    myMessages: () => callFunction<AdminMessage[]>('contact', { action: 'my_messages' }),
+    myMessages: () => callFunction<MyMessage[]>('contact', { action: 'my_messages' }),
   },
 } as const;

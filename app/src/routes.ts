@@ -1,11 +1,36 @@
 import type { ComponentType } from 'react';
-import { HomePage } from './pages/HomePage';
+import { PATHS, type Access } from './lib/access';
+import { AccountPage } from './pages/AccountPage';
+import { AdminPage } from './pages/admin/AdminPage';
+import { ChangePasswordPage } from './pages/auth/ChangePasswordPage';
+import { LoginPage } from './pages/auth/LoginPage';
+import { PendingPage } from './pages/auth/PendingPage';
+import { RegisterPage } from './pages/auth/RegisterPage';
+import { ContactPage } from './pages/ContactPage';
 import { ExemploListaPage, ExemploLoginPage, ExemploPage } from './pages/exemplo/ExemploPage';
+import { HomePage } from './pages/HomePage';
+import { PrivacyPage, TermsPage } from './pages/LegalPage';
 
-/** Tabela de rotas. As telas da Parte 1 (login, cadastro, admin…) entram aqui no card P1 · App. */
-export const ROUTES: Record<string, ComponentType> = {
-  '/': HomePage,
-  '/exemplo': ExemploPage,
-  '/exemplo/login': ExemploLoginPage,
-  '/exemplo/lista': ExemploListaPage,
+export interface RouteDef {
+  component: ComponentType;
+  access: Access;
+  /** Título da aba do navegador. */
+  title: string;
+}
+
+/** Tabela de rotas da Parte 1. A guarda de acesso fica em lib/access.ts. */
+export const ROUTES: Record<string, RouteDef> = {
+  [PATHS.home]: { component: HomePage, access: 'user', title: 'Início' },
+  [PATHS.login]: { component: LoginPage, access: 'guest', title: 'Entrar' },
+  [PATHS.register]: { component: RegisterPage, access: 'guest', title: 'Criar conta' },
+  [PATHS.pending]: { component: PendingPage, access: 'guest', title: 'Aguardando aprovação' },
+  [PATHS.changePassword]: { component: ChangePasswordPage, access: 'user', title: 'Trocar senha' },
+  [PATHS.account]: { component: AccountPage, access: 'user', title: 'Minha conta' },
+  [PATHS.admin]: { component: AdminPage, access: 'admin', title: 'Painel do administrador' },
+  [PATHS.contact]: { component: ContactPage, access: 'public', title: 'Fale com o administrador' },
+  [PATHS.terms]: { component: TermsPage, access: 'public', title: 'Termos de Uso' },
+  [PATHS.privacy]: { component: PrivacyPage, access: 'public', title: 'Política de Privacidade' },
+  '/exemplo': { component: ExemploPage, access: 'public', title: 'Exemplo do visual' },
+  '/exemplo/login': { component: ExemploLoginPage, access: 'public', title: 'Exemplo — entrada' },
+  '/exemplo/lista': { component: ExemploListaPage, access: 'public', title: 'Exemplo — lista' },
 };

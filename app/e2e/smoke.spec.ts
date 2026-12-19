@@ -1,31 +1,34 @@
-import { expect, test, type ConsoleMessage } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import { collectProblems } from './support/helpers';
 
-// Roda contra o build de produção (vite preview) com os cabeçalhos de public/_headers.
+// Roda contra o build de PRODUÇÃO (vite preview) com os cabeçalhos de public/_headers.
+// Sem .env do Supabase: o app abre, mostra a entrada e não quebra.
 
-function collectProblems(page: import('@playwright/test').Page) {
-  const problems: string[] = [];
-  page.on('console', (msg: ConsoleMessage) => {
-    if (msg.type() === 'error' || /Content Security Policy/i.test(msg.text())) problems.push(msg.text());
-  });
-  page.on('pageerror', (err) => problems.push(err.message));
-  return problems;
-}
-
-test('início carrega sob a CSP de produção, sem erros no console', async ({ page }) => {
+test('início sem login leva à entrada, sob a CSP de produção e sem erros no console', async ({ page }) => {
   const problems = collectProblems(page);
   const response = await page.goto('/');
   expect(response?.headers()['content-security-policy']).toContain("script-src 'self'");
   expect(response?.headers()['strict-transport-security']).toContain('max-age=');
+  await expect(page).toHaveURL(/\/entrar$/);
   await expect(page.getByRole('heading', { name: 'equilibrio.merk', level: 1 })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Entrar' })).toBeVisible();
   await expect(page.getByRole('contentinfo')).toContainText(/V \d+\.\d+\.\d+/);
   expect(problems).toEqual([]);
 });
 
+test('build de produção nunca usa o modo simulado', async ({ page }) => {
+  await page.goto('/entrar');
+  await page.getByLabel('Usuário').fill('ana');
+  await page.getByLabel('Senha', { exact: true }).fill('senha-de-teste-123');
+  await page.getByRole('button', { name: 'Entrar' }).click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(page).toHaveURL(/\/entrar$/);
+  expect(await page.evaluate(() => localStorage.getItem('equilibrio-merk-mock-db'))).toBeNull();
+});
+
 test('/exemplo mostra login, lista e total; navegação interna funciona', async ({ page }) => {
   const problems = collectProblems(page);
-  await page.goto('/');
-  await page.getByRole('link', { name: 'Ver exemplo do visual' }).click();
-  await expect(page).toHaveURL(/\/exemplo$/);
+  await page.goto('/exemplo');
   await expect(page.getByRole('button', { name: 'Registre-se' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Limpeza' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Total da compra' })).toContainText('82% do limite');
@@ -52,6 +55,7 @@ test('alvos de toque têm pelo menos 48px e a fonte base é ≥ 17px', async ({ 
 });
 
 test('o total fica logo acima do crédito e o fim da lista não fica escondido', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('equilibrio-merk-aviso-cookies', '1.0'));
   await page.goto('/exemplo/lista');
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   const total = await page.getByRole('region', { name: 'Total da compra' }).boundingBox();
@@ -73,7 +77,7 @@ test('PWA: manifest pt-BR e service worker registrado', async ({ page, request }
     expect((await request.get(icon.src)).status(), icon.src).toBe(200);
   }
 
-  await page.goto('/');
+  await page.goto('/entrar');
   const registered = await page.evaluate(async () => {
     const reg = await navigator.serviceWorker.ready;
     return Boolean(reg.active);

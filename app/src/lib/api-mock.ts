@@ -1,66 +1,259 @@
-import type { ApiErrorCode, ApiResult, AdminUser, LoginOutput } from './api-types';
+import type { ApiErrorCode, ApiResult } from './api-types';
 import type { FunctionName } from './api';
+import {
+  MOCK_PASSWORD,
+  addAudit,
+  getMockSessionUserId,
+  loadDb,
+  saveDb,
+  setMockSessionUserId,
+  uuid,
+  type MockDb,
+  type MockUser,
+} from './mock-store';
+import { USERNAME_MAX, USERNAME_MIN, USERNAME_PATTERN } from './validation';
 
 /*
- * Respostas SIMULADAS para desenvolver as telas antes das Edge Functions existirem.
- * Só carregado quando VITE_API_MOCK=true fora de produção. Nada aqui é dado real.
+ * Respostas SIMULADAS que imitam as Edge Functions (mesmas regras principais), para desenvolver
+ * e testar as telas sem servidor. Só carregado com VITE_API_MOCK=true fora do modo produção.
  *
- * Usuários de exemplo (senha de todos: "senha-de-teste-123"):
- *   ana (ativa) · admin (admin) · pendente (aguardando) · desativado (desativada) · trocar (troca obrigatória)
+ * Contas de exemplo — senha "senha-de-teste-123" (admin: "senha-admin-de-teste-123"):
+ *   ana (ativa) · admin (administrador) · pendente (aguardando) · desativado · trocar (senha provisória)
  */
 
-export const MOCK_PASSWORD = 'senha-de-teste-123';
+export { MOCK_PASSWORD };
 
-const fail = <T>(code: ApiErrorCode, message: string): ApiResult<T> => ({ ok: false, error: { code, message } });
-const ok = <T>(data: unknown): ApiResult<T> => ({ ok: true, data: data as T });
+class MockError extends Error {
+  constructor(
+    public code: ApiErrorCode,
+    message?: string,
+  ) {
+    super(message ?? '');
+  }
+}
 
-const users: AdminUser[] = [
-  { id: 'u-ana', username: 'ana', role: 'user', status: 'active', disabledReason: null, createdAt: '2026-12-01T12:00:00Z', lastSeenAt: '2026-12-18T20:10:00Z' },
-  { id: 'u-admin', username: 'admin', role: 'admin', status: 'active', disabledReason: null, createdAt: '2026-11-30T09:00:00Z', lastSeenAt: '2026-12-19T08:00:00Z' },
-  { id: 'u-pendente', username: 'pendente', role: 'user', status: 'pending', disabledReason: null, createdAt: '2026-12-18T15:00:00Z', lastSeenAt: null },
-  { id: 'u-desativado', username: 'desativado', role: 'user', status: 'disabled', disabledReason: 'inactivity', createdAt: '2026-08-01T10:00:00Z', lastSeenAt: '2026-09-01T10:00:00Z' },
-  { id: 'u-trocar', username: 'trocar', role: 'user', status: 'active', disabledReason: null, createdAt: '2026-12-10T10:00:00Z', lastSeenAt: null },
-];
+const COMMON = new Set(['1234567890', '12345678910', 'senha12345', 'password123', 'qwertyuiop', '0987654321', 'abcdefghij']);
 
 function field(body: unknown, key: string): unknown {
   return typeof body === 'object' && body !== null ? (body as Record<string, unknown>)[key] : undefined;
 }
 
-function login(body: unknown): ApiResult<LoginOutput> {
-  const username = String(field(body, 'username') ?? '').toLowerCase();
-  const password = String(field(body, 'password') ?? '');
-  const user = users.find((u) => u.username === username);
-  if (!user || password !== MOCK_PASSWORD) return fail('invalid_credentials', 'Usuário ou senha incorretos.');
-  if (user.status === 'pending') return fail('pending_approval', 'Cadastro aguardando aprovação.');
-  if (user.status === 'disabled') return fail('account_disabled', 'Conta desativada. Fale com o administrador.');
-  return ok({
-    session: { access_token: 'mock-access', refresh_token: 'mock-refresh', expires_at: Math.floor(Date.now() / 1000) + 3600 },
-    profile: { username: user.username, role: user.role, status: user.status, mustChangePassword: user.username === 'trocar' },
-  });
+function strongPassword(password: unknown, username: string, min: number): string {
+  if (typeof password !== 'string' || password.length < min) {
+    throw new MockError('weak_password', `A senha precisa ter pelo menos ${min} caracteres.`);
+  }
+  if (new TextEncoder().encode(password).length > 72) throw new MockError('weak_password', 'A senha pode ter no máximo 72 bytes.');
+  if (new Set(password).size < 4) throw new MockError('weak_password', 'Use pelo menos 4 caracteres diferentes.');
+  if (COMMON.has(password.toLowerCase()) || password.toLowerCase().includes(username)) {
+    throw new MockError('weak_password', 'Essa senha é fácil de adivinhar. Escolha outra.');
+  }
+  return password;
 }
 
-export async function mockCall<T>(name: FunctionName, body: unknown): Promise<ApiResult<T>> {
-  await new Promise((resolve) => setTimeout(resolve, 150));
+function caller(db: MockDb): MockUser {
+  const id = getMockSessionUserId();
+  const user = db.users.find((u) => u.id === id);
+  if (!user) throw new MockError('forbidden', 'Sua sessão expirou. Entre de novo.');
+  if (user.status === 'disabled') throw new MockError('account_disabled');
+  if (user.status === 'pending') throw new MockError('pending_approval');
+  return user;
+}
+
+function handle(name: FunctionName, body: unknown, db: MockDb): unknown {
   const action = field(body, 'action');
   switch (name) {
-    case 'login':
-      return login(body) as ApiResult<T>;
     case 'register': {
-      const username = String(field(body, 'username') ?? '').toLowerCase();
-      if (users.some((u) => u.username === username)) return fail('username_taken', 'Esse nome de usuário já está em uso.');
-      return ok({ status: 'pending' });
+      if (field(body, 'website')) return { status: 'pending' }; // honeypot: finge sucesso
+      const username = String(field(body, 'username') ?? '').trim().toLowerCase();
+      if (username.length < USERNAME_MIN || username.length > USERNAME_MAX || !USERNAME_PATTERN.test(username)) {
+        throw new MockError('invalid_input', 'Nome de usuário inválido.');
+      }
+      if (field(body, 'confirmAge') !== true || field(body, 'confirmResponsibility') !== true || field(body, 'acceptTerms') !== true) {
+        throw new MockError('invalid_input', 'Marque as três caixas obrigatórias.');
+      }
+      if (field(body, 'termsVersion') !== '1.0') throw new MockError('invalid_input', 'Versão dos Termos desatualizada. Recarregue a página.');
+      const password = strongPassword(field(body, 'password'), username, 10);
+      if (db.users.some((u) => u.username === username)) throw new MockError('username_taken');
+      const user: MockUser = {
+        id: uuid(db), username, role: 'user', status: 'pending', disabledReason: null,
+        createdAt: new Date().toISOString(), lastSeenAt: null, password, mustChangePassword: false,
+      };
+      db.users.push(user);
+      addAudit(db, 'register', user, user);
+      return { status: 'pending' };
     }
-    case 'account':
-      if (action === 'export') return ok({ profile: { username: 'ana' }, exportedAt: new Date().toISOString() });
-      return ok(null);
-    case 'admin':
-      if (action === 'list_users') return ok(users);
-      if (action === 'temp_password') return ok({ tempPassword: 'Provisoria-Exemplo-7Q2x' });
-      if (action === 'audit' || action === 'messages') return ok([]);
-      return ok(null);
-    case 'contact':
-      return ok(action === 'my_messages' ? [] : null);
+
+    case 'login': {
+      const username = String(field(body, 'username') ?? '').trim().toLowerCase();
+      const password = String(field(body, 'password') ?? '');
+      if (!username || !password) throw new MockError('invalid_input', 'Informe usuário e senha.');
+      const lock = db.failures[username];
+      if (lock && lock.lockedUntil > Date.now()) throw new MockError('locked');
+      const user = db.users.find((u) => u.username === username);
+      if (!user || user.password !== password) {
+        const f = db.failures[username] ?? { count: 0, lockedUntil: 0 };
+        f.count += 1;
+        if (f.count >= 5) {
+          f.lockedUntil = Date.now() + 15 * 60_000;
+          f.count = 0;
+          addAudit(db, 'lockout', null, user ?? null);
+        } else {
+          addAudit(db, 'login_fail', null, user ?? null);
+        }
+        db.failures[username] = f;
+        throw new MockError(f.lockedUntil > Date.now() ? 'locked' : 'invalid_credentials');
+      }
+      db.failures = Object.fromEntries(Object.entries(db.failures).filter(([name]) => name !== username));
+      if (user.status === 'pending') throw new MockError('pending_approval');
+      if (user.status === 'disabled') throw new MockError('account_disabled');
+      user.lastSeenAt = new Date().toISOString();
+      addAudit(db, 'login_ok', user, user);
+      setMockSessionUserId(user.id);
+      return {
+        session: { access_token: `mock-${user.id}`, refresh_token: 'mock-refresh', expires_at: Math.floor(Date.now() / 1000) + 3600 },
+        profile: { username: user.username, role: user.role, status: user.status, mustChangePassword: user.mustChangePassword },
+      };
+    }
+
+    case 'account': {
+      const me = caller(db);
+      if (action === 'change_password') {
+        const current = field(body, 'currentPassword');
+        const next = field(body, 'newPassword');
+        if (typeof next === 'string' && next === current) throw new MockError('weak_password', 'A nova senha precisa ser diferente da atual.');
+        strongPassword(next, me.username, me.role === 'admin' ? 14 : 10);
+        if (current !== me.password) throw new MockError('invalid_credentials', 'A senha atual não confere.');
+        me.password = next as string;
+        me.mustChangePassword = false;
+        addAudit(db, 'password_change', me, me);
+        return null;
+      }
+      if (me.mustChangePassword) throw new MockError('must_change_password');
+      if (action === 'export') {
+        addAudit(db, 'data_export', me, me);
+        return {
+          format: 'equilibrio.merk/export',
+          version: 1,
+          exportedAt: new Date().toISOString(),
+          account: { username: me.username, role: me.role, status: me.status, createdAt: me.createdAt, lastSeenAt: me.lastSeenAt, termsVersion: '1.0' },
+          messages: db.messages.filter((m) => m.senderId === me.id).map(({ senderId: _s, senderUsername: _u, id: _i, ...m }) => m),
+          securityEvents: db.audit.filter((e) => e.targetId === me.id).map((e) => ({ event: e.event, createdAt: e.createdAt })),
+        };
+      }
+      if (action === 'delete') {
+        if (me.role === 'admin') throw new MockError('forbidden', 'A conta de administrador não pode ser excluída por aqui.');
+        if (field(body, 'password') !== me.password) throw new MockError('invalid_credentials', 'A senha não confere.');
+        addAudit(db, 'account_delete', me, me);
+        db.users = db.users.filter((u) => u.id !== me.id);
+        db.messages = db.messages.filter((m) => m.senderId !== me.id);
+        setMockSessionUserId(null);
+        return null;
+      }
+      throw new MockError('invalid_input', 'Ação desconhecida.');
+    }
+
+    case 'admin': {
+      const me = caller(db);
+      if (me.role !== 'admin') throw new MockError('forbidden');
+      if (me.mustChangePassword) throw new MockError('must_change_password');
+      const target = () => {
+        const t = db.users.find((u) => u.id === field(body, 'userId'));
+        if (!t) throw new MockError('invalid_input', 'Usuário não encontrado.');
+        if (t.role === 'admin') throw new MockError('forbidden', 'Contas de administrador só são gerenciadas pelo script.');
+        return t;
+      };
+      switch (action) {
+        case 'list_users':
+          return db.users.map(({ password: _p, mustChangePassword: _m, ...u }) => u);
+        case 'activate': {
+          const t = target();
+          t.status = 'active';
+          t.disabledReason = null;
+          addAudit(db, 'activate', me, t);
+          return null;
+        }
+        case 'deactivate': {
+          const t = target();
+          t.status = 'disabled';
+          t.disabledReason = 'admin';
+          addAudit(db, 'deactivate', me, t);
+          return null;
+        }
+        case 'temp_password': {
+          const t = target();
+          const tempPassword = `Prov-${Math.random().toString(36).slice(2, 8)}-${Math.random().toString(36).slice(2, 8)}`;
+          t.password = tempPassword;
+          t.mustChangePassword = true;
+          addAudit(db, 'temp_password', me, t);
+          return { tempPassword };
+        }
+        case 'audit': {
+          const limit = typeof field(body, 'limit') === 'number' ? (field(body, 'limit') as number) : 50;
+          const before = field(body, 'before');
+          const rows = before ? db.audit.filter((e) => Number(e.id) < Number(before)) : db.audit;
+          return rows.slice(0, limit);
+        }
+        case 'messages':
+          return db.messages.map(({ senderId: _s, ...m }) => m);
+        case 'reply_message': {
+          const msg = db.messages.find((m) => m.id === field(body, 'messageId'));
+          const reply = String(field(body, 'reply') ?? '').trim();
+          if (!msg) throw new MockError('invalid_input', 'Mensagem não encontrada.');
+          if (!reply || reply.length > 2000) throw new MockError('invalid_input', 'Escreva uma resposta de até 2000 caracteres.');
+          msg.reply = reply;
+          msg.status = 'answered';
+          msg.repliedAt = new Date().toISOString();
+          return null;
+        }
+        default:
+          throw new MockError('invalid_input', 'Ação desconhecida.');
+      }
+    }
+
+    case 'contact': {
+      if (action === 'my_messages') {
+        const me = caller(db);
+        return db.messages.filter((m) => m.senderId === me.id).map(({ senderId: _s, senderUsername: _u, ...m }) => m);
+      }
+      if (field(body, 'website')) return null; // honeypot
+      const message = String(field(body, 'message') ?? '').trim();
+      if (!message || message.length > 2000) throw new MockError('invalid_input', 'Escreva uma mensagem de até 2000 caracteres.');
+      const nickname = String(field(body, 'nickname') ?? '').trim() || null;
+      const sender = db.users.find((u) => u.id === getMockSessionUserId()) ?? null;
+      db.messages.unshift({
+        id: uuid(db), senderId: sender?.id ?? null, senderUsername: sender?.username ?? null, nickname, message,
+        status: 'open', reply: null, repliedAt: null, createdAt: new Date().toISOString(),
+      });
+      return null;
+    }
+
     default:
-      return fail('invalid_input', 'Pedido inválido.');
+      throw new MockError('invalid_input', 'Pedido inválido.');
+  }
+}
+
+const DEFAULT_MESSAGES: Partial<Record<ApiErrorCode, string>> = {
+  invalid_credentials: 'Usuário ou senha incorretos.',
+  locked: 'Muitas tentativas erradas. Aguarde 15 minutos e tente de novo.',
+  pending_approval: 'Cadastro aguardando aprovação do administrador.',
+  account_disabled: 'Conta desativada. Fale com o administrador.',
+  forbidden: 'Você não tem permissão para fazer isso.',
+  username_taken: 'Esse nome de usuário já está em uso. Escolha outro.',
+  must_change_password: 'Troque sua senha provisória antes de continuar.',
+};
+
+export async function mockCall<T>(name: FunctionName, body: unknown): Promise<ApiResult<T>> {
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  const db = loadDb();
+  try {
+    const data = handle(name, body, db);
+    saveDb(db);
+    return { ok: true, data: data as T };
+  } catch (err) {
+    saveDb(db);
+    if (err instanceof MockError) {
+      return { ok: false, error: { code: err.code, message: err.message || DEFAULT_MESSAGES[err.code] || 'Algo deu errado.' } };
+    }
+    return { ok: false, error: { code: 'internal', message: 'Algo deu errado. Tente de novo em instantes.' } };
   }
 }

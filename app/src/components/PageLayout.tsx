@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { CookieNotice } from './CookieNotice';
 import { CreditFooter } from './CreditFooter';
 
 export interface PageLayoutProps {
@@ -23,6 +24,7 @@ export function PageLayout({ header, children, dock }: PageLayoutProps) {
         {children}
       </main>
       <div className="app-dock">
+        <CookieNotice />
         {dock}
         <CreditFooter />
       </div>

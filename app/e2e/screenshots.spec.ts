@@ -9,6 +9,8 @@ mkdirSync(outDir, { recursive: true });
 for (const scheme of ['light', 'dark'] as const) {
   test(`captura /exemplo — ${scheme === 'light' ? 'claro' : 'escuro'}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+    // mesma composição da tela aprovada pelo dono (aviso de cookies já visto)
+    await page.addInitScript(() => localStorage.setItem('equilibrio-merk-aviso-cookies', '1.0'));
     await page.goto('/exemplo');
     await page.getByRole('region', { name: 'Total da compra' }).waitFor();
     await page.evaluate(() => document.fonts.ready);

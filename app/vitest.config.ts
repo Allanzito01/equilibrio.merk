@@ -11,6 +11,7 @@ export default mergeConfig(
       include: ['src/**/*.test.{ts,tsx}'],
       restoreMocks: true,
       unstubEnvs: true,
+      env: { TZ: 'America/Sao_Paulo' },
     },
   }),
 );

@@ -90,24 +90,44 @@ export type AuditEvent =
   | 'inactivity_disable';
 
 export interface AuditEntry {
+  /** Id numérico em texto; use o último recebido como "before" para paginar. */
   id: string;
   event: AuditEvent;
   actorId: string | null;
   targetId: string | null;
   createdAt: string;
+  actorUsername: string | null;
+  targetUsername: string | null;
+  /** O alvo do evento é uma conta de administrador (destacar falhas). */
+  targetIsAdmin: boolean;
+  /** Primeiros 8 caracteres do hash do IP (pseudônimo), para agrupar tentativas. */
+  ipTag: string | null;
 }
+
+export type MessageStatus = 'open' | 'answered' | string;
 
 export interface AdminMessage {
   id: string;
   nickname: string | null;
   message: string;
-  status: string;
+  status: MessageStatus;
   reply: string | null;
+  repliedAt: string | null;
   createdAt: string;
+  /** Nome de usuário de quem enviou (null = anônimo). */
+  senderUsername: string | null;
 }
 
-/** Formato livre: o JSON exportado pertence ao usuário e é baixado como arquivo. */
-export type ExportedData = Record<string, unknown>;
+/** Mensagem vista por quem enviou ("Minhas mensagens"). */
+export type MyMessage = Omit<AdminMessage, 'senderUsername'>;
+
+/** JSON de "Baixar meus dados" (format "equilibrio.merk/export"). Baixado como arquivo, sem interpretar. */
+export interface ExportedData {
+  format: string;
+  version: number;
+  exportedAt: string;
+  [key: string]: unknown;
+}
 
 export interface ContactInput {
   nickname?: string;

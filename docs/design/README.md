@@ -46,12 +46,33 @@ erro), Cabeçalho (título + voltar + ações), Rodapé fixo de total, Rodapé d
 ## Rodapé de crédito (pedido do dono)
 
 Cópia visual do rodapé do Descomplica.tech: fundo `rgba(11,17,32,.8)` com desfoque, texto 13px
-`rgba(130,134,144,.8)`, selo de versão verde, coração SVG `#eb5757` pulsando (parado com movimento
+`rgba(170,174,184,1)`, selo de versão verde, coração SVG `#eb5757` pulsando (parado com movimento
 reduzido), link "AllanZito" para o LinkedIn em nova aba. Fica escuro nos dois temas e, no celular,
 em coluna. O total da compra fica logo acima dele, ambos grudados no fim da tela, sem esconder
 conteúdo (o "dock" está no fluxo da página: ao rolar até o fim tudo aparece).
 
-**Atenção (acessibilidade):** copiado à risca, o texto cinza do crédito fica abaixo do AA:
-cerca de **2,4:1** sobre o tema claro e **3,7:1** sobre o escuro (o exigido seria 4,5:1). Por ser
-pedido explícito do dono, ficou idêntico ao original e fora do teste de contraste. Sugestão, se o
-dono quiser: texto `rgba(170,174,184,1)` → acima de 4,5:1 sem mudar o visual de forma perceptível.
+**Acessibilidade (decisão do dono, B1 — 19/12):** o cinza original (`rgba(130,134,144,.8)`, ~2,4:1)
+foi trocado por `rgba(170,174,184,1)`: **4,75:1** no tema claro e **8,5:1** no escuro. O ".merk" do
+crédito, que no original era branco com opacidade .3 (~2:1, acusado pelo axe), usa o mesmo cinza.
+Conferido em `src/styles/credit-footer.test.ts` e no E2E de acessibilidade.
+
+## Telas da Parte 1 (capturas 390px em `p1/`)
+
+Geradas com dados simulados (`npm --prefix app run screenshots`):
+
+| Arquivo | Tela |
+| --- | --- |
+| `01-entrar-aviso-cookies.png` | Entrar + aviso de armazenamento essencial (primeira visita) |
+| `02-registrar.png` / `03-registrar-erros.png` | Registre-se: aviso 18+, regras da senha, 3 caixas desmarcadas; erros de cada campo |
+| `04-aguardando-aprovacao.png` | Cadastro aguardando aprovação |
+| `05-fale-conosco.png` | Fale com o administrador (sem login) |
+| `06-termos.png` | Termos de Uso (texto de `docs/legal`) |
+| `07-troca-obrigatoria.png` | Troca obrigatória da senha provisória |
+| `08-inicio.png` / `09-minha-conta-excluir.png` | Início logado; Minha conta com a confirmação de exclusão aberta |
+| `10-admin-usuarios.png` / `11-admin-senha-provisoria.png` | Painel: usuários; senha provisória mostrada uma vez, com "Copiar" |
+| `12-admin-seguranca.png` / `13-admin-seguranca-escuro.png` | Histórico de segurança com falha na conta admin em destaque (claro/escuro) |
+| `14-admin-mensagens.png` | Mensagens recebidas, com resposta |
+
+Padrões novos: abas (WAI-ARIA, setas/Home/End; rótulo sobre o contador para caberem em 360px),
+selos de status (texto + cor, nunca só cor), confirmação em linha para ações perigosas, bloco de
+segredo com botão copiar, aviso de cookies no "dock" acima do total/crédito.

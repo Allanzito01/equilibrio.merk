@@ -26,14 +26,22 @@ Da raiz (rodam em cada pacote que existir — `app/` e, quando chegar, `supabase
 | `npm run audit` | `npm audit --audit-level=high` (falha se houver alto/crítico) |
 | `npm run build` | build de produção do app |
 
-Só no app (`npm --prefix app run <script>`): `dev`, `build`, `preview`, `typecheck`,
-`test:e2e` (Playwright contra o build de produção), `screenshots` (gera `docs/design/exemplo-*.png`),
-`icons` (regera os ícones PNG provisórios).
+Só no app (`npm --prefix app run <script>`): `dev`, `build`, `build:e2e`, `preview`, `typecheck`,
+`test:e2e` (Playwright: smoke no build de produção + fluxos e axe no build simulado),
+`screenshots` (gera `docs/design/exemplo-*.png` e `docs/design/p1/*.png`), `icons`.
 
 > Builds e E2E na máquina compartilhada: `orkestrai heavy -- node "<npm-cli.js>" --prefix app run test:e2e`.
 
-O E2E sobe `vite preview` na porta **4391** (configurável com `E2E_PORT`) e nunca reaproveita um
-servidor já aberto — a 4173 padrão do Vite pode estar ocupada por outro app da máquina.
+O E2E sobe dois `vite preview` e nunca reaproveita um servidor já aberto (a 4173 padrão do Vite
+pode estar ocupada por outro app da máquina):
+
+| Porta | Build | Projetos Playwright |
+| --- | --- | --- |
+| **4391** (`E2E_PORT`) | produção (`dist/`) | `smoke`, `screenshots` |
+| **4392** (`E2E_MOCK_PORT`) | `vite build --mode e2e` + `VITE_API_MOCK=true` (`dist-e2e/`, ignorado no git) | `flows`, `a11y`, `screenshots-p1` |
+
+Os dois aplicam `public/_headers` (CSP inclusive). O `a11y` roda o axe (WCAG 2.1 A/AA) nas telas
+principais, claro e escuro, e falha com qualquer violação séria ou crítica.
 
 ## Versão do sistema
 
@@ -45,11 +53,14 @@ e o rodapé de crédito mostra "V 0.1.0" em todas as telas. Diário: `CHANGELOG.
 ```
 app/
   build/            utilidades do build (lê _headers, lê a versão da raiz)
-  e2e/              Playwright: smoke.spec.ts, screenshots.spec.ts
+  e2e/              Playwright: smoke, flows, a11y, screenshots, screens-p1 (+ support/helpers.ts)
   public/           _headers (segurança), _redirects (SPA), ícones, favicon
-  src/lib/          router (sem dependências), supabase.ts, api.ts (+ api-mock.ts), validation, format, limit
-  src/components/   Button, Field, Checkbox, Alert, Header, TotalFooter, CreditFooter, PageLayout, Icon
-  src/pages/        Home, 404, exemplo/ (tela-exemplo de aprovação do visual)
+  src/lib/          router, supabase.ts, api.ts (+ api-mock.ts/mock-store.ts), auth-backend/auth-context,
+                    access (guardas), errors (códigos → pt-BR), markdown + legal (docs/legal), validation…
+  src/components/   AuthProvider, CookieNotice, Markdown, Tabs, CopyButton, Badge, TextArea, Field…
+  src/pages/        auth/ (entrar, registrar, aguardando, trocar senha), AccountPage, ContactPage,
+                    LegalPage, admin/ (usuários, segurança, mensagens), Home, 404, exemplo/
+  src/test/         render.tsx (App com sessão falsa), contrast.ts, paths.ts
   src/styles/       tokens.css (design tokens), base, components, pages, credit-footer
 ```
 
@@ -59,12 +70,41 @@ Roteador próprio, mínimo (`src/lib/router.tsx` + `navigation.ts`): o react-rou
 "high" sem correção na v6. Só aceita caminhos internos (recusa `//host`, `https:`, `\`, controles).
 Rotas em `src/routes.ts`. Cloudflare Pages: `public/_redirects` manda tudo para `index.html`.
 
+| Caminho | Tela | Acesso |
+| --- | --- | --- |
+| `/entrar`, `/registrar` | Entrar, Registre-se | só visitante (logado vai ao início) |
+| `/aguardando`, `/fale-conosco`, `/termos`, `/politica`, `/exemplo` | — | público |
+| `/`, `/conta`, `/trocar-senha` | Início, Minha conta, Trocar senha | logado |
+| `/admin` | Painel do administrador | só papel `admin` |
+
+Guardas (`src/lib/access.ts`, testadas em `access.test.ts`): sem login → `/entrar`;
+`mustChangePassword` → `/trocar-senha` antes de qualquer tela interna; conta com status diferente
+de `active` é desconectada com aviso (`AuthProvider`); `/admin` para não-admin → início. As guardas
+são só conforto: quem decide é o servidor (RLS + Edge Functions conferem papel e status a cada chamada).
+
+## Sessão
+
+`AuthProvider` guarda a sessão devolvida por `login` (`supabase.auth.setSession`) e lê o próprio
+perfil em `profiles`. Erros vindos de qualquer tela: `account_disabled`/`pending_approval` → sai
+com aviso; `must_change_password` → relê o perfil (a guarda leva à troca); `forbidden` sem sessão
+válida → sai ("Sua sessão terminou"). Sem uso por 30 dias no aparelho → sai.
+
+## Modo simulado (desenvolvimento e E2E)
+
+`VITE_API_MOCK=true` fora do modo `production`: a API e a sessão rodam no navegador
+(`localStorage`, chave `equilibrio-merk-mock-db`). Contas de teste — **só existem no seu navegador**:
+`ana` (ativa), `pendente`, `desativado`, `trocar` (senha provisória), senha `senha-de-teste-123`;
+`admin`, senha `senha-admin-de-teste-123`. Para zerar: apague essa chave no DevTools.
+
 ## API (Edge Functions)
 
 `src/lib/api.ts` segue o contrato (POST JSON, `{ ok, data } | { ok, error: { code, message } }`).
 Respostas fora do formato e falhas de rede viram mensagens genéricas (não vazam detalhes).
 Com `VITE_API_MOCK=true` usa `api-mock.ts` — **nunca** em build de produção (o código simulado nem
 entra no bundle). Username: mesma regra do banco/GoTrue (`src/lib/validation.ts`).
+Contrato final: `docs/api.md`. Códigos de erro → textos simples em `src/lib/errors.ts` (para
+`invalid_input`, `weak_password`, `forbidden` e `rate_limited` vale o motivo específico do servidor;
+`invalid_credentials` é sempre a mesma frase, para não revelar se o usuário existe).
 
 ## Segurança no front
 
@@ -75,3 +115,10 @@ entra no bundle). Username: mesma regra do banco/GoTrue (`src/lib/validation.ts`
 - O `vite preview` aplica os mesmos cabeçalhos, então o E2E prova que o app funciona sob a CSP real.
 - Service worker não guarda respostas da API em cache (só os arquivos do app).
 - ESLint bloqueia `dangerouslySetInnerHTML`, `eval`, `target="_blank"` sem `rel`.
+- Termos/Política/avisos: `docs/legal/*.md` entram no build como texto e são desenhados por um
+  leitor de Markdown próprio que só gera elementos React (nunca HTML cru): HTML no texto aparece como
+  texto; links só `https:`, `mailto:` e rotas internas (o resto vira texto); comentários
+  `<!-- -->` (notas para o dono) são removidos. `termsVersion` do cadastro = "**Versão:**" de
+  `termos-uso.md` (um teste garante).
+- Honeypot (`website`) no cadastro e no contato: fora da tela, `aria-hidden` e `tabindex=-1`.
+- Senha provisória: mostrada uma vez e some ao confirmar; nunca vai para `localStorage`.

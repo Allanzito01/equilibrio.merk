@@ -1,9 +1,35 @@
+import { useEffect, useRef } from 'react';
+import { LoadingScreen } from './components/LoadingScreen';
+import { Redirect } from './components/Redirect';
+import { decideAccess } from './lib/access';
+import { useAuth } from './lib/auth-context';
 import { useRouter } from './lib/navigation';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { ROUTES } from './routes';
 
 export function App() {
   const { path } = useRouter();
-  const Page = ROUTES[path] ?? NotFoundPage;
+  const { state } = useAuth();
+  const route = ROUTES[path];
+  const decision = route ? decideAccess(route.access, path, state) : { kind: 'allow' as const };
+  const firstRender = useRef(true);
+
+  useEffect(() => {
+    document.title = `${route?.title ?? 'Página não encontrada'} — equilibrio.merk`;
+  }, [route]);
+
+  // Ao trocar de tela, leva o foco para o conteúdo (leitores de tela anunciam a nova página).
+  useEffect(() => {
+    if (firstRender.current) {
+      firstRender.current = false;
+      return;
+    }
+    document.getElementById('conteudo')?.focus({ preventScroll: true });
+  }, [path]);
+
+  if (!route) return <NotFoundPage />;
+  if (decision.kind === 'loading') return <LoadingScreen />;
+  if (decision.kind === 'redirect') return <Redirect to={decision.to} />;
+  const Page = route.component;
   return <Page />;
 }

@@ -22,3 +22,4 @@ Thumbs.db
 # app (PWA)
 app/dev-dist/
 app/node_modules/.tmp/
+app/dist-e2e/

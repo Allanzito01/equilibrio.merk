@@ -33,6 +33,12 @@ describe('validatePassword', () => {
     expect(validatePassword('1234567890')).toBeNull();
   });
 
+  it('no máximo 72 bytes (limite do bcrypt; acentos contam 2)', () => {
+    expect(validatePassword('a'.repeat(72))).toBeNull();
+    expect(validatePassword('a'.repeat(73))).toContain('72');
+    expect(validatePassword('é'.repeat(37))).toContain('72');
+  });
+
   it('aceita mínimo maior (admin = 14)', () => {
     expect(validatePassword('1234567890', 14)).toContain('14');
   });

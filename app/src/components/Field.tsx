@@ -9,12 +9,22 @@ export interface FieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 
   revealable?: boolean;
 }
 
-export function Field({ label, hint, error, revealable = false, type = 'text', className, ...rest }: FieldProps) {
+export function Field({
+  label,
+  hint,
+  error,
+  revealable = false,
+  type = 'text',
+  className,
+  'aria-describedby': extraDescribedBy,
+  ...rest
+}: FieldProps) {
   const id = useId();
   const hintId = `${id}-hint`;
   const errorId = `${id}-error`;
   const [revealed, setRevealed] = useState(false);
-  const describedBy = [hint ? hintId : null, error ? errorId : null].filter(Boolean).join(' ') || undefined;
+  const describedBy =
+    [hint ? hintId : null, extraDescribedBy ?? null, error ? errorId : null].filter(Boolean).join(' ') || undefined;
   const inputType = revealable && revealed ? 'text' : type;
 
   return (

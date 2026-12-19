@@ -58,5 +58,7 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    // Os textos legais ficam em ../docs/legal (importados com ?raw).
+    fs: { allow: ['.', '../docs/legal'] },
   },
 });
