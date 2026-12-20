@@ -40,6 +40,7 @@ export async function account(body, ctx) {
       backend.auditForTarget(caller.id),
       // Parte 2: listas (com sublistas e itens, inclusive os da lixeira) e compras,
       // numa chamada só (sem o teto de linhas do PostgREST). Migration 0012.
+      // Parte 3: mercados e preços pagos (migration 0015).
       backend.rpc('export_lists', { p_owner: caller.id }),
     ]);
     await audit(ctx, 'data_export', { actor: caller.id, target: caller.id });
@@ -69,7 +70,9 @@ export async function account(body, ctx) {
       securityEvents: (events ?? []).map((/** @type {any} */ e) => ({ event: e.event, createdAt: e.created_at })),
       lists: shopping?.lists ?? [],
       purchases: shopping?.purchases ?? [],
-      // Parte 3+: mercados e links entram aqui.
+      // Parte 3 (formato 1, só campos novos): mercados e preços pagos.
+      markets: shopping?.markets ?? [],
+      pricePoints: shopping?.pricePoints ?? [],
     };
   }
 

@@ -28,13 +28,14 @@ describe('migrations', () => {
       '0012_list_trash_and_export.sql',
       '0013_p2_qa_fixes.sql',
       '0014_batch_too_large.sql',
+      '0015_markets_prices.sql',
     ]);
   });
 
-  it('cria as tabelas das Partes 0/1 e 2', async () => {
+  it('cria as tabelas das Partes 0/1, 2 e 3', async () => {
     const t = await rows(db, `select tablename from pg_tables where schemaname = 'public' order by 1`);
     assert.deepEqual(t.map((r) => r.tablename), [
-      'admin_messages', 'audit_log', 'list_items', 'list_sections', 'login_attempts', 'profiles', 'purchases', 'rate_limits', 'shopping_lists',
+      'admin_messages', 'audit_log', 'list_items', 'list_sections', 'login_attempts', 'markets', 'price_points', 'profiles', 'purchases', 'rate_limits', 'shopping_lists',
     ]);
   });
 });
@@ -66,12 +67,15 @@ describe('padrão negar', () => {
         where grantee = 'authenticated' and table_schema = 'public' group by 1 order by 1`,
     );
     // A escrita nas tabelas de listas só funciona DENTRO de apply_list_ops
-    // (trigger list_guard; ver lists.test.mjs). purchases não tem UPDATE.
+    // (trigger list_guard; ver lists.test.mjs). purchases não tem UPDATE;
+    // price_points só SELECT + o INSERT do list.finalize (Parte 3, markets-prices.test.mjs).
     assert.deepEqual(g, [
       { table_name: 'admin_messages', privs: 'SELECT' },
       { table_name: 'audit_log', privs: 'SELECT' },
       { table_name: 'list_items', privs: 'DELETE,INSERT,SELECT,UPDATE' },
       { table_name: 'list_sections', privs: 'DELETE,INSERT,SELECT,UPDATE' },
+      { table_name: 'markets', privs: 'DELETE,INSERT,SELECT,UPDATE' },
+      { table_name: 'price_points', privs: 'INSERT,SELECT' },
       { table_name: 'profiles', privs: 'SELECT' },
       { table_name: 'purchases', privs: 'DELETE,INSERT,SELECT' },
       { table_name: 'shopping_lists', privs: 'DELETE,INSERT,SELECT,UPDATE' },
@@ -86,7 +90,7 @@ describe('padrão negar', () => {
     assert.equal(g[0].sel, false);
   });
 
-  it('anon não executa nenhuma função do public; authenticated só is_active_user/is_admin/apply_list_ops', async () => {
+  it('anon não executa nenhuma função do public; authenticated só is_active_user/is_admin/apply_list_ops e as leituras da Parte 3', async () => {
     const f = await rows(
       db,
       `select p.proname,
@@ -97,7 +101,7 @@ describe('padrão negar', () => {
     );
     assert.ok(f.length >= 10);
     assert.deepEqual(f.filter((r) => r.anon).map((r) => r.proname), []);
-    assert.deepEqual(f.filter((r) => r.authd).map((r) => r.proname), ['apply_list_ops', 'is_active_user', 'is_admin']);
+    assert.deepEqual(f.filter((r) => r.authd).map((r) => r.proname), ['apply_list_ops', 'is_active_user', 'is_admin', 'item_suggestions', 'price_summary']);
   });
 
   it('tabelas criadas depois também nascem sem grant para anon/authenticated', async () => {

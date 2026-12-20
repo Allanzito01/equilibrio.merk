@@ -100,19 +100,24 @@
                  "termsAcceptedAt", "ageConfirmedAt", "responsibilityConfirmedAt" },
     "messages": [{ "nickname", "message", "status", "reply", "repliedAt", "createdAt" }],
     "securityEvents": [{ "event", "createdAt" }],
-    "lists": [{ "id", "name", "limitCents", "position", "deletedAt", "createdAt", "updatedAt",
+    "lists": [{ "id", "name", "limitCents", "marketId", "position", "deletedAt", "createdAt", "updatedAt",
                 "sections": [{ "id", "name", "position", "deletedAt", "createdAt", "updatedAt" }],
                 "items": [{ "id", "sectionId", "name", "quantity", "unit", "priceCents", "checked",
                             "position", "deletedAt", "createdAt", "updatedAt" }] }],
-    "purchases": [{ "id", "listName", "finishedAt", "totalCents", "limitCents",
-                    "items": [{ "name", "section", "quantity", "unit", "price_cents", "line_cents" }] }] }
+    "purchases": [{ "id", "listName", "finishedAt", "totalCents", "limitCents", "marketId", "marketName",
+                    "items": [{ "name", "section", "quantity", "unit", "price_cents", "line_cents" }] }],
+    "markets": [{ "id", "name", "note", "position", "createdAt", "updatedAt" }],
+    "pricePoints": [{ "id", "purchaseId", "marketId", "marketName", "name", "unit", "baseUnit",
+                      "quantity", "unitPriceCents", "boughtAt" }] }
   ```
   Parte 2: `lists` traz também as listas, sublistas e itens da lixeira
   (`deletedAt` preenchido); `purchases` vem da mais nova para a mais antiga. Os
   itens da compra mantêm o formato do retrato gravado (snake_case). A versão do
-  formato continua `1` (só campos novos). Parte 3+ acrescenta mercados e links.
+  formato continua `1` (só campos novos). Parte 3 (0015): `markets`, `pricePoints`
+  (do mais novo para o mais antigo), `lists[].marketId` e
+  `purchases[].marketId/marketName`; ainda formato `1`.
 - `delete`: confere a senha e apaga **definitivamente** o usuário (conta, profile,
-  mensagens, sessões, listas, sublistas, itens e compras; Parte 3+: mercados, links). Fica só o evento
+  mensagens, sessões, listas, sublistas, itens, compras, mercados e preços pagos). Fica só o evento
   `account_delete` no histórico de segurança (ids pseudônimos + ip_hash, até 6
   meses). Admin → `forbidden` (admin só pelo script). Depois disso o front faz
   `signOut()` local.
@@ -334,3 +339,143 @@ Casos conferidos no teste: 0,333 kg × 1299 = **433**; 1,5 × 199 = **299**;
 - A rotina diária `equilibrio_purge_list_trash` apaga de vez o que está na
   lixeira há mais de **30 dias**.
 - `trash.empty` apaga na hora.
+
+## Mercados e preços (Parte 3)
+
+> Fonte: [`docs/plano-parte-3.md`](plano-parte-3.md) (D1–D9). Implementado na
+> migration `0015_markets_prices.sql`. Mesmas regras da Parte 2: PostgREST
+> direto com a sessão do usuário, RLS só do próprio dono com conta ativa, escrita
+> só por `apply_list_ops`. O admin não vê mercados nem preços de ninguém.
+
+### Leitura direta
+
+| tabela | colunas |
+|---|---|
+| `markets` | `id, owner_id, name, note, position, created_at, updated_at` |
+| `price_points` | `id, owner_id, purchase_id, market_id, market_name, name, name_key, unit, base_unit, quantity, unit_price_cents, bought_at, created_at, updated_at` |
+| `shopping_lists` | + `market_id` (ou `null`) |
+| `purchases` | + `market_id` (ou `null`) e `market_name` (retrato: fica mesmo se o mercado for apagado) |
+
+- `price_points` é só leitura e imutável: nasce no `list.finalize` e some com a
+  compra (`purchase.delete` ou o teto de 500).
+- `unit_price_cents` é o preço por **unidade-base** (`base_unit`), em `bigint`:
+  `g` → R$/kg (×1000), `ml` → R$/L (×1000); as outras unidades ficam como estão.
+  Como `price_cents` é inteiro por unidade, a conversão é exata.
+- `market_id` fica `null` quando a compra foi sem mercado ou o mercado foi
+  apagado; `market_name` continua com o nome da época.
+
+### Ops novas em `apply_list_ops`
+
+| op | campos | efeito |
+|---|---|---|
+| `market.create` | `id, name, note?, position?` | cria; id já existente do mesmo dono → nada; 31º mercado → `limit_reached` "Você chegou ao limite de 30 mercados." |
+| `market.update` | `id, name?, note?, position?` | muda só o que veio; `note: null` (ou só espaços) limpa; não existe → `not_found` "Mercado não encontrado." |
+| `market.delete` | `id` | apaga **de vez** (sem lixeira); listas, compras e preços que apontavam para ele ficam com `market_id = null` (o `market_name` das compras e preços fica); inexistente → nada |
+| `list.create` | + `marketId?` | mercado inexistente ou de outra pessoa → `not_found` "Mercado não encontrado." |
+| `list.update` | + `marketId?` | `marketId: null` tira o mercado; inexistente ou de outra pessoa → `not_found` |
+| `list.finalize` | + `marketId?` | ausente → usa o mercado da lista; `null` → compra sem mercado; um id → usa esse só na compra (a lista não muda). Grava `purchases.market_id/market_name` e **um preço pago por item marcado com `price_cents`** (vivo). Item marcado sem preço não gera preço. Refinalizar o mesmo `purchaseId` não duplica nada |
+
+- Campos: `name` do mercado 1–40, `note` até 80 (mesma normalização dos nomes:
+  controles viram espaço, espaços repetidos viram um, pontas aparadas).
+- Teto: **30 mercados por conta** (sem lixeira; apagar libera a vaga).
+- Orçamento de 3000 linhas: `market.*` = 1; `list.finalize` = 1 (compra) **+ 1
+  por preço pago** + os desmarcados/1 da lista (como antes) + a compra mais
+  antiga que sair **e os preços dela**; `purchase.delete` = 1 + os preços da
+  compra. `market.delete` = 1: zerar o `market_id` de listas, compras e preços
+  (feito pela FK) não entra na soma, porque acontece uma vez por mercado (teto
+  de 30) e contá-lo poderia impedir de apagar um mercado muito usado.
+
+### Chave do produto (`item_key`, D9)
+
+Dois itens são o mesmo produto quando têm a mesma chave. O banco calcula
+`app_private.item_key(name)` e o front **espelha a mesma regra** em `itemKey()`:
+
+1. remove as marcas combinantes U+0300–U+036F (acento em NFD) e os invisíveis
+   U+00AD, U+200B–U+200D, U+2060, U+FEFF;
+2. troca A–Z e a tabela `ÁÀÂÃÄ ÉÈÊË ÍÌÎÏ ÓÒÔÕÖ ÚÙÛÜ Ç Ñ` (maiúsculas e
+   minúsculas) por minúsculas sem acento. **Outras letras ficam como estão**
+   (`Ýogurte` → `Ýogurte`, `Straße` → `straße`);
+3. troca cada sequência de controles e espaços Unicode (U+0001–U+0020,
+   U+007F–U+00A0, U+1680, U+2000–U+200A, U+2028, U+2029, U+202F, U+205F, U+3000)
+   por **um** espaço;
+4. tira das pontas espaço e a pontuação ``!"#$%&'()*+,-./:;<=>?@[\]^_`{|}~«»“”‘’–—…¡¿·•``;
+5. se não sobrar nada, não há chave (`null`): o item não gera preço nem sugestão.
+
+- **Não use `toLowerCase()`, `normalize()` nem `\s`** no front: dependem do
+  locale/da versão do Unicode e dariam chaves diferentes das do banco. O banco
+  também não usa `lower()` nem `\s` pelo mesmo motivo (no Postgres eles dependem
+  do locale do servidor), nem a extensão `unaccent`.
+- O `\u0000` é recusado antes: o Postgres não aceita o caractere em texto nem em
+  jsonb (a chamada falha com erro).
+- Vetores comuns: [`supabase/tests/fixtures/item-key-vectors.json`](../supabase/tests/fixtures/item-key-vectors.json)
+  (`{input, key, note}`; `key: null` = sem chave). Referência JS que passa em
+  todos: [`supabase/tests/support/item-key.mjs`](../supabase/tests/support/item-key.mjs).
+- Exemplos: `"Café  Pilão"`, `"cafe pilão"` e `"CAFÉ PILÃO"` → `"cafe pilao"`;
+  `"...Leite!!!"` → `"leite"`; `"\"Arroz\" (5kg)"` → `"arroz\" (5kg"` (só as pontas).
+
+### RPCs de leitura
+
+Ambas são `SECURITY INVOKER` (o RLS decide), `search_path` vazio, EXECUTE só
+para `authenticated`. Conta inativa (ou com senha provisória) e admin recebem
+`[]`. Os erros de entrada vêm do PostgREST como **HTTP 400** (SQLSTATE `22023`,
+mensagem em pt-BR no `message`); essas leituras não passam pela fila offline.
+Ficam limitadas pelo `statement_timeout` do papel `authenticated` (8 s no
+Supabase) e pelos índices.
+
+#### `price_summary(keys text[])`
+
+```js
+const { data } = await supabase.rpc('price_summary', { keys: ['cafe pilao', 'tomate'] });
+```
+
+- No máximo **300** chaves; 301 ou mais → erro 400 "Envie no máximo 300 chaves.".
+  `null` ou `[]` → `[]`.
+- Chave inválida é **ignorada**: só vale a chave canônica (`item_key(k) = k`,
+  1–80 caracteres). Mande a chave já calculada por `itemKey()`, não o nome.
+  Chaves repetidas contam uma vez.
+- Resposta: um objeto por `name_key` + `base_unit` que tenha algum preço,
+  ordenado por chave e unidade:
+  ```json
+  [{ "name_key": "tomate", "base_unit": "kg",
+     "last": { "unit_price_cents": 1000, "market_id": "…", "market_name": "Mercado 2",
+               "bought_at": "…", "unit": "g" },
+     "markets": [{ "market_id": "…", "market_name": "Mercado 2", "unit_price_cents": 1000, "bought_at": "…" },
+                 { "market_id": "…", "market_name": "Mercado 1", "unit_price_cents": 899, "bought_at": "…" }] }]
+  ```
+  - `last`: o preço pago mais recente, em qualquer mercado ou sem mercado.
+    `unit` é a unidade em que foi comprado (`g`, mesmo com `base_unit` `kg`).
+  - `markets`: o mais recente **por mercado que ainda existe**, do mais novo para o
+    mais antigo. Preços sem mercado (ou de mercado apagado) entram só no `last`.
+  - `market_name`: o nome **atual** do mercado; se ele foi apagado, o nome da
+    época (retrato).
+  - Unidades da mesma família viram linhas iguais (`kg` e `g` → `kg`); `un`,
+    `pacote`, etc. ficam em linhas separadas (D8). Empate de data: a de maior `id`.
+- Uso (D4–D6): último preço no mercado da lista = entrada de `markets` com o
+  `market_id` da lista; senão `last`. Para comparar, converta a quantidade do item
+  para a unidade-base (g ÷ 1000, ml ÷ 1000) antes de multiplicar.
+
+#### `item_suggestions(prefix text)`
+
+```js
+const { data } = await supabase.rpc('item_suggestions', { prefix: 'caf' });
+```
+
+- `prefix` com 1 a 40 caracteres (senão erro 400 "O texto da busca precisa ter
+  de 1 a 40 caracteres."). É normalizado com `item_key`; se não sobrar nada (ex.:
+  `"..."`) → `[]`. `%` e `_` são texto, não curinga.
+- Resposta: até **8** `{ "name", "unit", "times", "last_bought_at" }`, por `times`
+  desc, depois `last_bought_at` desc. `name` e `unit` são os da compra mais
+  recente com aquela chave.
+- `times` = quantos preços pagos têm a chave (na prática, em quantas compras ela
+  apareceu; duas linhas iguais na mesma compra contam 2).
+- **Limitação conhecida (aprovada pelo líder para esta versão):** a fonte é
+  `price_points`, então só aparecem itens comprados **com preço**. Item marcado
+  sem preço no finalize não vira sugestão.
+- Sem internet, não chame: as sugestões simplesmente não aparecem (D7).
+
+#### Desempenho (referência no PGlite)
+
+Com 150 mil `price_points` numa conta (500 compras × 300 itens, 2000 nomes, 30
+mercados): `price_summary` com 300 chaves ≈ 200 ms; `item_suggestions` ≈ 20 ms
+para um prefixo que casa ~100 nomes e ≈ 160 ms no pior caso sintético (~1100
+nomes, 83 mil linhas). O teste está em `supabase/tests/markets-prices.test.mjs`.

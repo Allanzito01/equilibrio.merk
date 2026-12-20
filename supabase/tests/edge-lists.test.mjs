@@ -1,30 +1,31 @@
 // @ts-check
 // Parte 2 · Edge Functions e listas: account.export inclui listas, sublistas,
 // itens (inclusive os da lixeira) e compras; account.delete e admin.delete_user
-// apagam tudo pela cascata.
+// apagam tudo pela cascata. Parte 3 (0015): mercados e preços pagos também.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { rows, asUser } from './support/db.mjs';
 import { setupEdge, STRONG, ADMIN_PW } from './support/edge.mjs';
 
-const TABLES = ['shopping_lists', 'list_sections', 'list_items', 'purchases'];
+const TABLES = ['shopping_lists', 'list_sections', 'list_items', 'purchases', 'markets', 'price_points'];
 
 /**
  * @param {import('@electric-sql/pglite').PGlite} db
  * @param {string} who
  */
 async function seedLists(db, who) {
-  const ids = { list: randomUUID(), trashed: randomUUID(), section: randomUUID(), item: randomUUID(), gone: randomUUID(), purchase: randomUUID(), old: randomUUID() };
+  const ids = { list: randomUUID(), trashed: randomUUID(), section: randomUUID(), item: randomUUID(), gone: randomUUID(), purchase: randomUUID(), old: randomUUID(), market: randomUUID() };
   const ops = [
-    { op: 'list.create', id: ids.list, name: 'Mercado', limitCents: 30000 },
+    { op: 'market.create', id: ids.market, name: 'Atacadão', note: 'centro' },
+    { op: 'list.create', id: ids.list, name: 'Mercado', limitCents: 30000, marketId: ids.market },
     { op: 'section.create', id: ids.section, listId: ids.list, name: 'Frios' },
     { op: 'item.create', id: ids.item, listId: ids.list, sectionId: ids.section, name: 'Queijo', quantity: 0.333, unit: 'kg', priceCents: 1299 },
     { op: 'item.create', id: ids.gone, listId: ids.list, name: 'Biscoito', quantity: 2, unit: 'pacote' },
     { op: 'item.delete', id: ids.gone },
     { op: 'list.create', id: ids.trashed, name: 'Festa' },
     { op: 'list.delete', id: ids.trashed },
-    { op: 'list.create', id: ids.old, name: 'Antiga' },
+    { op: 'list.create', id: ids.old, name: 'Antiga', marketId: ids.market },
     { op: 'item.create', id: randomUUID(), listId: ids.old, name: 'Sal', quantity: 1, unit: 'un', priceCents: 300 },
   ];
   const [r1] = await asUser(db, who, (d) => rows(d, 'select public.apply_list_ops($1::jsonb) r', [JSON.stringify(ops)]));
@@ -62,6 +63,7 @@ describe('account.export com listas (Parte 2)', () => {
     const mercado = d.lists.find((/** @type {any} */ l) => l.id === ids.list);
     assert.equal(mercado.name, 'Mercado');
     assert.equal(mercado.limitCents, 30000);
+    assert.equal(mercado.marketId, ids.market);
     assert.equal(mercado.deletedAt, null);
     assert.deepEqual(mercado.sections.map((/** @type {any} */ s) => s.name), ['Frios']);
     assert.equal(mercado.items.length, 2);
@@ -78,6 +80,19 @@ describe('account.export com listas (Parte 2)', () => {
       { id: ids.purchase, listName: 'Antiga', totalCents: 300 },
     );
     assert.deepEqual(d.purchases[0].items, [{ name: 'Sal', section: null, quantity: 1, unit: 'un', price_cents: 300, line_cents: 300 }]);
+    assert.deepEqual([d.purchases[0].marketId, d.purchases[0].marketName], [ids.market, 'Atacadão']);
+    // Parte 3: mercados e preços pagos.
+    assert.deepEqual(
+      d.markets.map((/** @type {any} */ m) => ({ id: m.id, name: m.name, note: m.note })),
+      [{ id: ids.market, name: 'Atacadão', note: 'centro' }],
+    );
+    assert.equal(d.pricePoints.length, 1);
+    const pp = d.pricePoints[0];
+    assert.deepEqual(
+      { purchaseId: pp.purchaseId, marketId: pp.marketId, marketName: pp.marketName, name: pp.name, unit: pp.unit, baseUnit: pp.baseUnit, quantity: pp.quantity, unitPriceCents: pp.unitPriceCents },
+      { purchaseId: ids.purchase, marketId: ids.market, marketName: 'Atacadão', name: 'Sal', unit: 'un', baseUnit: 'un', quantity: 1, unitPriceCents: 300 },
+    );
+    assert.ok(pp.boughtAt && pp.id);
     const s = JSON.stringify(d);
     assert.ok(!s.includes(other), 'sem ids de outra pessoa');
     assert.ok(!s.includes('owner_id') && !s.includes(id), 'sem owner_id');
@@ -88,19 +103,19 @@ describe('account.export com listas (Parte 2)', () => {
     await e.seedUser('nina');
     const t = await e.tokenFor('nina');
     const d = (await e.call('account', { action: 'export' }, { token: t })).json.data;
-    assert.deepEqual([d.lists, d.purchases], [[], []]);
+    assert.deepEqual([d.lists, d.purchases, d.markets, d.pricePoints], [[], [], [], []]);
   });
 });
 
 describe('exclusão da conta com listas', () => {
-  it('account.delete apaga listas, sublistas, itens e compras', async () => {
+  it('account.delete apaga listas, sublistas, itens, compras, mercados e preços', async () => {
     const e = await setupEdge();
     const id = await e.seedUser('olga');
     const other = await e.seedUser('pedro');
     await seedLists(e.db, id);
     await seedLists(e.db, other);
     const before = await countAll(e.db, other);
-    assert.equal(await countAll(e.db, id), 6); // 2 listas + 1 sublista + 2 itens + 1 compra
+    assert.equal(await countAll(e.db, id), 8); // 2 listas + 1 sublista + 2 itens + 1 compra + 1 mercado + 1 preço
     const t = await e.tokenFor('olga');
     const r = await e.call('account', { action: 'delete', password: STRONG }, { token: t });
     assert.deepEqual(r.json, { ok: true, data: null });

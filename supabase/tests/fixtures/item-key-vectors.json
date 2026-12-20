@@ -1,0 +1,215 @@
+{
+  "description": "Vetores da chave do produto (D9, docs/plano-parte-3.md). app_private.item_key (banco, migration 0015) e itemKey() (front) devem dar o mesmo resultado para cada input. key null = sem chave (o item não gera preço nem sugestão).",
+  "rule": [
+    "1. Remover marcas combinantes U+0300–U+036F e os invisíveis U+00AD, U+200B–U+200D, U+2060, U+FEFF.",
+    "2. Trocar A–Z e a tabela ÁÀÂÃÄ ÉÈÊË ÍÌÎÏ ÓÒÔÕÖ ÚÙÛÜ Ç Ñ (maiúsculas e minúsculas) por minúsculas sem acento. Outras letras ficam como estão: NÃO usar toLowerCase() nem normalize().",
+    "3. Trocar cada sequência de U+0001–U+0020, U+007F–U+00A0, U+1680, U+2000–U+200A, U+2028, U+2029, U+202F, U+205F, U+3000 por UM espaço.",
+    "4. Tirar das pontas os caracteres de: espaço !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~«»“”‘’–—…¡¿·•",
+    "5. Se sobrar texto vazio, não há chave (null).",
+    "O \\u0000 é recusado antes (o Postgres não aceita em texto nem em jsonb)."
+  ],
+  "reference": "supabase/tests/support/item-key.mjs",
+  "vectors": [
+    {
+      "input": "Café  Pilão",
+      "key": "cafe pilao",
+      "note": "exemplo do plano"
+    },
+    {
+      "input": "cafe pilão",
+      "key": "cafe pilao",
+      "note": "exemplo do plano"
+    },
+    {
+      "input": "CAFÉ PILÃO",
+      "key": "cafe pilao",
+      "note": "exemplo do plano"
+    },
+    {
+      "input": "  Arroz Tipo 1  ",
+      "key": "arroz tipo 1",
+      "note": "espaços nas pontas"
+    },
+    {
+      "input": "Feijão.",
+      "key": "feijao",
+      "note": "ponto no fim"
+    },
+    {
+      "input": "...Leite!!!",
+      "key": "leite",
+      "note": "pontuação nas pontas"
+    },
+    {
+      "input": "-- Açúcar --",
+      "key": "acucar",
+      "note": "traços nas pontas"
+    },
+    {
+      "input": "Coca-Cola 2L",
+      "key": "coca-cola 2l",
+      "note": "pontuação no meio fica"
+    },
+    {
+      "input": "\"Arroz\" (5kg)",
+      "key": "arroz\" (5kg",
+      "note": "só as pontas: a aspa e o parêntese do meio ficam"
+    },
+    {
+      "input": "Sabão em pó (1kg)",
+      "key": "sabao em po (1kg",
+      "note": "parêntese final sai, o inicial fica"
+    },
+    {
+      "input": "50%",
+      "key": "50",
+      "note": "% na ponta sai"
+    },
+    {
+      "input": "a_b",
+      "key": "a_b",
+      "note": "_ no meio fica"
+    },
+    {
+      "input": "«Queijo»",
+      "key": "queijo",
+      "note": "aspas angulares"
+    },
+    {
+      "input": "¿Qué?",
+      "key": "que",
+      "note": "pontuação espanhola"
+    },
+    {
+      "input": "Ovos…",
+      "key": "ovos",
+      "note": "reticências (U+2026)"
+    },
+    {
+      "input": "“Pão” de ‘mel’",
+      "key": "pao” de ‘mel",
+      "note": "aspas tipográficas nas pontas"
+    },
+    {
+      "input": "Maçã\tFuji",
+      "key": "maca fuji",
+      "note": "tab vira espaço"
+    },
+    {
+      "input": "Pão\nde\r\nforma",
+      "key": "pao de forma",
+      "note": "quebras de linha viram espaço"
+    },
+    {
+      "input": "Água Mineral",
+      "key": "agua mineral",
+      "note": "NBSP (U+00A0) vira espaço"
+    },
+    {
+      "input": "Óleo de  Soja",
+      "key": "oleo de soja",
+      "note": "em space (U+2003) vira espaço; espaços juntos viram um"
+    },
+    {
+      "input": "Leite　Integral",
+      "key": "leite integral",
+      "note": "espaço ideográfico (U+3000)"
+    },
+    {
+      "input": "Café",
+      "key": "cafe",
+      "note": "NFD: e + acento combinante (U+0301)"
+    },
+    {
+      "input": "Pão de queijo",
+      "key": "pao de queijo",
+      "note": "NFD: a + til combinante (U+0303)"
+    },
+    {
+      "input": "MAÇÃ",
+      "key": "maca",
+      "note": "NFD maiúsculo: C + cedilha, A + til"
+    },
+    {
+      "input": "ÀÁÂÃÄ ÈÉÊË ÌÍÎÏ ÒÓÔÕÖ ÙÚÛÜ Ç Ñ",
+      "key": "aaaaa eeee iiii ooooo uuuu c n",
+      "note": "tabela inteira, maiúsculas"
+    },
+    {
+      "input": "àáâãä èéêë ìíîï òóôõö ùúûü ç ñ",
+      "key": "aaaaa eeee iiii ooooo uuuu c n",
+      "note": "tabela inteira, minúsculas"
+    },
+    {
+      "input": "Ýogurte",
+      "key": "Ýogurte",
+      "note": "letra fora da tabela fica como está (não usar toLowerCase)"
+    },
+    {
+      "input": "Straße",
+      "key": "straße",
+      "note": "ß fica; só A–Z viram minúsculas"
+    },
+    {
+      "input": "Œufs",
+      "key": "Œufs",
+      "note": "Œ fora da tabela fica"
+    },
+    {
+      "input": "Zero​Width",
+      "key": "zerowidth",
+      "note": "zero-width space (U+200B) é removido"
+    },
+    {
+      "input": "Soft­hyphen",
+      "key": "softhyphen",
+      "note": "hífen suave (U+00AD) é removido"
+    },
+    {
+      "input": "﻿BOM",
+      "key": "bom",
+      "note": "BOM (U+FEFF) é removido"
+    },
+    {
+      "input": "😀 Bolo",
+      "key": "😀 bolo",
+      "note": "emoji na ponta não é pontuação: fica"
+    },
+    {
+      "input": "Bolo de cenoura 😀",
+      "key": "bolo de cenoura 😀",
+      "note": "emoji no fim fica"
+    },
+    {
+      "input": "...",
+      "key": null,
+      "note": "só pontuação: sem chave"
+    },
+    {
+      "input": "   ",
+      "key": null,
+      "note": "só espaços: sem chave"
+    },
+    {
+      "input": "",
+      "key": null,
+      "note": "vazio: sem chave"
+    },
+    {
+      "input": "́",
+      "key": null,
+      "note": "só acento combinante: sem chave"
+    },
+    {
+      "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "note": "80 caracteres (o máximo do nome)"
+    }
+  ],
+  "rejected": [
+    {
+      "input": "a\u0000b",
+      "note": "\\u0000: recusado antes de calcular a chave"
+    }
+  ]
+}

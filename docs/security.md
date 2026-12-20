@@ -717,3 +717,122 @@ public` (global) e repete para o papel que roda a migration, se for outro.
 - **Consequência:** função nova também não nasce executável por `service_role`.
   Quem criar uma função para as Edge Functions precisa de
   `grant execute … to service_role`, como as atuais já fazem.
+
+## 6. Mercados e preços (Parte 3)
+
+Migration `0015_markets_prices.sql`. Contrato: [`docs/api.md`](api.md#mercados-e-preços-parte-3)
+e [`docs/plano-parte-3.md`](plano-parte-3.md). Os textos legais prometem
+mercados, último preço e comparação feitos **só com o histórico da própria
+pessoa**, sem dados de outras pessoas e sem IA externa. O banco garante a primeira
+parte pelo RLS. Não há nenhuma chamada externa.
+
+### 6.1 Quem lê
+
+- `markets` e `price_points`: RLS ligado, padrão negar, as mesmas políticas da
+  §5.1 (`owner_id = auth.uid() and is_active_user()`). **Nenhuma usa
+  `is_admin()`**: o teste confere as 6 políticas e que o admin ativo recebe 0
+  linhas e `[]` nas RPCs.
+- Conta pendente, desativada ou com senha provisória: 0 linhas e `[]`.
+- `anon`: nenhum grant nas tabelas nem EXECUTE nas RPCs e auxiliares.
+  `service_role`: só SELECT (exportação). Não executa as RPCs de leitura.
+- **`price_summary` e `item_suggestions` são `SECURITY INVOKER`.** Elas leem
+  `price_points`/`markets` com o RLS de quem chama, e o filtro explícito
+  `owner_id = auth.uid()` serve só para o índice. Não há como pedir o preço de
+  outra conta: as RPCs não recebem `owner_id` e o RLS esconde o resto. Teste: a
+  conta A pede as chaves que só B comprou e recebe `[]`; num item que os dois
+  compraram, A vê só o próprio preço e o próprio mercado.
+
+### 6.2 Quem escreve
+
+- Só `apply_list_ops` (§5.2). O `list_guard` agora também protege `markets` e
+  `price_points`: INSERT/UPDATE/DELETE direto de `authenticated` (até nos
+  próprios dados) falha com "escrita direta não permitida" ou "permission denied".
+- `price_points`: `authenticated` tem só SELECT e o INSERT que o `list.finalize`
+  (invoker) faz. Não tem UPDATE nem DELETE. Os preços **somem com a compra**
+  (cascata da FK, que roda como dono da tabela).
+- **Imutável, inclusive para `postgres`.** O `list_guard` recusa UPDATE em
+  `purchases` e `price_points`, com uma única exceção: zerar `market_id` sem
+  mudar mais nada. É o que a FK faz quando o mercado é apagado (`on delete set
+  null`); qualquer outra mudança junto é recusada (testado).
+- **Mercado sempre do mesmo dono, garantido pela FK composta.**
+  `shopping_lists`, `purchases` e `price_points` referenciam
+  `markets (id, owner_id)` por `(market_id, owner_id)`, com `on delete set null
+  (market_id)` (Postgres 15+). Nem o superusuário consegue ligar a lista ou o
+  preço de B ao mercado de A (teste). O preço também referencia
+  `purchases (id, owner_id)`. Na RPC, o mercado de outra conta é invisível pelo
+  RLS e responde `not_found` "Mercado não encontrado.", igual a um id que não
+  existe. Criar um mercado com o id de outra conta dá `forbidden` (§5.2).
+- CHECKs de defesa em profundidade: nome 1–40, observação até 80,
+  `name_key = item_key(name)`, `base_unit = base_unit(unit)`, unidade da lista
+  fixa, `unit_price_cents` 0–99.999.999.000 (`bigint`).
+
+### 6.3 Injeção e entradas das RPCs de leitura
+
+- `item_suggestions` **não usa LIKE**: o prefixo é normalizado por `item_key` e
+  comparado com faixa (`>=`/`<`) mais `starts_with`, em collation `"C"`. `%` e
+  `_` do texto não viram curinga (teste). Nada é montado como SQL dinâmico: as
+  chaves e o prefixo são sempre parâmetros.
+- `price_summary` aceita até 300 chaves e ignora as que não são canônicas
+  (`item_key(k) = k`, 1–80). Entradas como `"feijao%"` ou `"x' or '1'='1"`
+  simplesmente não casam nada.
+- Limites: mais de 300 chaves, ou prefixo fora de 1–40, dão erro `22023` (HTTP
+  400 pelo PostgREST), sem detalhe interno. O `\u0000` é recusado pelo próprio
+  Postgres antes de chegar à função.
+- **`item_key` é determinística:** não usa `lower()`, `\s` nem `unaccent`, que
+  dependem do locale do servidor ou de extensão. O PGlite (`C.UTF-8`) e o
+  Supabase dão a mesma chave, e o front espelha a regra com os vetores comuns.
+  Se banco e front divergissem, o efeito seria só um preço ou sugestão que não
+  aparece, nunca acesso a dados de outra pessoa.
+
+### 6.4 Abuso e volume
+
+- Teto de **30 mercados** por conta (`limit_reached`).
+- Os preços pagos são limitados pelo teto de 500 compras (no máximo 300 itens
+  por compra): até ~150 mil linhas por conta, no pior caso.
+- Orçamento de 3000 linhas por lote (§5.7): as linhas de `price_points` do
+  finalize contam. Também contam os preços apagados com a compra (`purchase.delete`
+  e a compra mais antiga que sai do teto). Teste: 9 × 301 linhas + um finalize
+  com 300 preços passa de 3000 e dá `batch_too_large` no finalize; sem contar os
+  preços, o lote passaria.
+- **Exceção: `market.delete` conta 1** (aprovado pelo líder). Zerar o
+  `market_id` de listas, compras e preços (feito pela FK) não entra na soma:
+  acontece uma vez por mercado, o teto é 30, e contá-lo poderia impedir de apagar
+  um mercado com muitos preços. O pior caso é uma vez só por mercado: ~150 mil
+  UPDATEs, já que cada preço só pode ser zerado uma vez.
+- As RPCs de leitura não têm limite por minuto próprio. Elas são só leitura,
+  limitadas pelo `statement_timeout` de `authenticated` (8 s no Supabase) e pelos
+  índices `(owner_id, name_key, base_unit, bought_at desc)` e
+  `(owner_id, market_id, name_key)`, com `name_key` em collation `"C"`.
+  - Medido no PGlite com 150 mil preços numa conta: `price_summary` (300 chaves)
+    ≈ 200 ms; `item_suggestions` ≈ 20 ms para um prefixo típico e ≈ 160 ms no
+    pior caso sintético, em que 1100 nomes têm o mesmo prefixo.
+  - Pendência para o QA: avaliar se vale um limite por minuto nas leituras. Hoje
+    o custo fica preso a uma conta ativa, cada chamada é limitada e só lê os
+    próprios dados.
+
+### 6.5 Retenção e LGPD
+
+- Mercados: até a pessoa apagar ou a conta ser excluída. Preços pagos: enquanto a
+  compra existir (apagar a compra apaga os preços dela; teste).
+- `account.export` traz `markets`, `pricePoints`, `lists[].marketId` e
+  `purchases[].marketId/marketName` (formato `1`, só campos novos; teste).
+- `account.delete` e `admin.delete_user` apagam mercados e preços pela cascata
+  de `profiles` (teste em `edge-lists.test.mjs`).
+- Política de Privacidade: os textos atuais já cobrem mercados e preços. Não há
+  dado novo sobre a pessoa, só o que ela mesma digitou.
+
+### 6.6 Testes
+
+`supabase/tests/markets-prices.test.mjs`:
+- vetores do `item_key`, do banco e da referência JS;
+- conversão g→kg e ml→L;
+- ops de mercado e teto de 30;
+- mercado da lista e do finalize, refinalizar sem duplicar, apagar compra e mercado;
+- isolamento entre contas, admin e contas inativas;
+- escrita direta, imutabilidade e FK composta;
+- `price_summary` e `item_suggestions`, com os limites de 300 chaves e de 1–40 no prefixo;
+- orçamento com os preços;
+- desempenho com 150 mil preços.
+
+Mais `edge-lists.test.mjs` (exportação e exclusão) e `schema.test.mjs`
+(inventário de tabelas, grants e funções).

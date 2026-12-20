@@ -210,12 +210,21 @@ describe('LST-2 · bypass da RPC (escrita direta e marcador)', () => {
           and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute'))
         order by 1`,
     );
-    assert.deepEqual(exposed.map((f) => f.proname), ['apply_list_ops', 'is_active_user', 'is_admin'],
+    // Parte 3 (0015): price_summary e item_suggestions entraram depois de revisadas pelo Dev Banco
+    // (só leitura, SECURITY INVOKER, sem set_config); o QA da Parte 3 confere de novo.
+    assert.deepEqual(exposed.map((f) => f.proname), ['apply_list_ops', 'is_active_user', 'is_admin', 'item_suggestions', 'price_summary'],
       'função nova exposta no public: revise se ela abre o marcador ou escreve nas listas');
+    const readOnly = ['item_suggestions', 'price_summary'];
     for (const f of exposed) {
       if (f.proname === 'apply_list_ops') continue;
       assert.doesNotMatch(f.prosrc, /set_config|equilibrio\.list_ops|execute\s/i, f.proname);
-      assert.doesNotMatch(f.prosrc, /\b(shopping_lists|list_sections|list_items|purchases)\b/, f.proname);
+      if (readOnly.includes(f.proname)) {
+        // Leituras da Parte 3: invoker (RLS de quem chama) e nenhuma escrita.
+        assert.equal(f.prosecdef, false, `${f.proname} precisa ser SECURITY INVOKER`);
+        assert.doesNotMatch(f.prosrc, /\b(insert|update|delete|truncate)\b/i, f.proname);
+        continue;
+      }
+      assert.doesNotMatch(f.prosrc, /\b(shopping_lists|list_sections|list_items|purchases|markets|price_points)\b/, f.proname);
     }
     // Nenhum valor padrão do marcador por papel/banco (ALTER ROLE … SET equilibrio.list_ops).
     assert.deepEqual(await rows(db, `select 1 from pg_db_role_setting where array_to_string(setconfig, ',') like '%equilibrio.list_ops%'`), []);
