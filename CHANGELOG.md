@@ -4,6 +4,14 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 0.6.2 — 20/12/2026
+
+- Correções da re-verificação de segurança da Parte 2: um caractere invisível
+  colado no nome não trava mais o envio das alterações feitas sem internet;
+  alterações guardadas no aparelho ficam presas à conta (não ao nome de
+  usuário) e expiram em 30 dias; marcar itens bem rápido não mostra mais
+  "Envio atrasado" (o app agrupa os toques).
+
 ## V 0.6.1 — 20/12/2026
 
 - Correções da revisão de segurança da Parte 2: todos os itens aparecem mesmo
