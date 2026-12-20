@@ -6,12 +6,12 @@ import { decideAccess } from './lib/access';
 import { useAuth } from './lib/auth-context';
 import { useRouter } from './lib/navigation';
 import { NotFoundPage } from './pages/NotFoundPage';
-import { ROUTES } from './routes';
+import { findRoute } from './routes';
 
 export function App() {
   const { path } = useRouter();
   const { state } = useAuth();
-  const route = ROUTES[path];
+  const route = findRoute(path);
   const decision = route ? decideAccess(route.access, path, state) : { kind: 'allow' as const };
   const firstRender = useRef(true);
 

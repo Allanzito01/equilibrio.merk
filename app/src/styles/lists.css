@@ -271,3 +271,119 @@
 .purchase__item strong {
   font-variant-numeric: tabular-nums;
 }
+
+/* ---------- Parte 3: sugestões, mercados, último preço e comparação ---------- */
+
+.combo {
+  position: relative;
+}
+
+.combo__list {
+  position: absolute;
+  z-index: 20;
+  inset-inline: 0;
+  margin: var(--space-1) 0 0;
+  padding: var(--space-1) 0;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  max-height: 22rem;
+  overflow-y: auto;
+}
+
+.combo__option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: var(--touch-target);
+  padding: var(--space-2) var(--space-3);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.combo__option--active,
+.combo__option:hover {
+  background: var(--surface-2);
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.combo__unit {
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.market__name,
+.compare__name,
+.compare-items__name {
+  font-weight: 700;
+  margin: 0;
+}
+
+.last-price {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  background: var(--info-bg);
+  border: 1px solid var(--info-border);
+  border-radius: var(--radius-sm);
+  color: var(--info-text);
+}
+
+.last-price p {
+  margin: 0;
+}
+
+.compare--best {
+  border: 2px solid var(--success-border);
+}
+
+.compare__numbers {
+  margin-top: var(--space-1);
+}
+
+.compare__total {
+  font-size: var(--font-size-lg);
+}
+
+.compare-items {
+  padding: 0;
+}
+
+.compare-items__row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border);
+}
+
+.compare-items__row:last-child {
+  border-bottom: 0;
+}
+
+.compare-items__row .meta {
+  margin: 0;
+}
+
+.compare-items__best {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: end;
+}
+
+.compare-items__market {
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}
+
+.total-footer__estimate-note {
+  color: var(--text-muted);
+}

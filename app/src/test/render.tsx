@@ -5,10 +5,11 @@ import { COOKIE_NOTICE_KEY } from '../components/CookieNotice';
 import { NOTICE_VERSION } from '../lib/legal';
 import type { LoginOutput, ProfileSummary } from '../lib/api-types';
 import type { AuthBackend } from '../lib/auth-backend';
-import { interpretRpc, type FetchResult, type ListsBackend, type SendResult } from '../lib/lists/backend';
+import { interpretRpc, type FetchResult, type ListsBackend, type ReadResult, type SendResult } from '../lib/lists/backend';
 import { ListsBackendContext } from '../lib/lists/context';
-import type { ListOp, ListsSnapshot } from '../lib/api-types';
+import type { ItemSuggestion, ListOp, ListsSnapshot, PriceSummaryRow } from '../lib/api-types';
 import { applyOps, emptySnapshot, MAX_ROWS_PER_BATCH, type OpError } from '../lib/lists/ops';
+import { priceSummaryFrom, ReadInputError, suggestionsFrom } from '../lib/lists/prices';
 import { RouterProvider } from '../lib/router';
 
 export const ANA: ProfileSummary = { username: 'ana', role: 'user', status: 'active', mustChangePassword: false };
@@ -41,10 +42,33 @@ export function loginOk(profile: ProfileSummary): { ok: true; data: LoginOutput 
 export class FakeListsBackend implements ListsBackend {
   sent: ListOp[][] = [];
   offline = false;
+  /** Parte 3: chamadas das leituras e falhas simuladas (HTTP 400/22023 = 'unavailable'). */
+  summaryCalls: string[][] = [];
+  suggestCalls: string[] = [];
+  readsFail = false;
   constructor(public snapshot: ListsSnapshot = emptySnapshot()) {}
   async fetchAll(): Promise<FetchResult> {
     if (this.offline) return { kind: 'network' as const };
-    return { kind: 'ok' as const, snapshot: structuredClone(this.snapshot) };
+    const { pricePoints: _p, ...rest } = this.snapshot; // o select não traz os preços pagos
+    return { kind: 'ok' as const, snapshot: structuredClone(rest) };
+  }
+  private read<T>(run: () => T): ReadResult<T> {
+    if (this.offline) return { kind: 'network' };
+    if (this.readsFail) return { kind: 'unavailable' };
+    try {
+      return { kind: 'ok', data: run() };
+    } catch (e) {
+      if (e instanceof ReadInputError) return { kind: 'unavailable' };
+      throw e;
+    }
+  }
+  async priceSummary(keys: string[]): Promise<ReadResult<PriceSummaryRow[]>> {
+    this.summaryCalls.push(keys);
+    return this.read(() => priceSummaryFrom(this.snapshot.pricePoints ?? [], this.snapshot.markets ?? [], keys));
+  }
+  async itemSuggestions(prefix: string): Promise<ReadResult<ItemSuggestion[]>> {
+    this.suggestCalls.push(prefix);
+    return this.read(() => suggestionsFrom(this.snapshot.pricePoints ?? [], prefix));
   }
   async send(ops: ListOp[]): Promise<SendResult> {
     if (this.offline) return { kind: 'network' as const };

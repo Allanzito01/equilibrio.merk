@@ -43,6 +43,9 @@ export function HomePage() {
           <Link className="btn btn--secondary" to={PATHS.trash}>
             Lixeira
           </Link>
+          <Link className="btn btn--secondary" to={PATHS.markets}>
+            Meus mercados
+          </Link>
         </div>
         {profile.role === 'admin' && (
           <Link className="btn btn--primary btn--block" to={PATHS.admin}>

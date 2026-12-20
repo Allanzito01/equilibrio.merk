@@ -71,7 +71,7 @@ app/
 
 Roteador próprio, mínimo (`src/lib/router.tsx` + `navigation.ts`): o react-router 6 tem alertas
 "high" sem correção na v6. Só aceita caminhos internos (recusa `//host`, `https:`, `\`, controles).
-Rotas em `src/routes.ts`; o id vai na query (`useSearchParam`). Cloudflare Pages: `public/_redirects` manda tudo para `index.html`.
+Rotas em `src/routes.ts`; o id vai na query (`useSearchParam`), exceto `/listas/:id/comparar` (Parte 3, como no plano), que fica em `PATTERN_ROUTES` (`findRoute`; o id sai do caminho por `compareIdFrom`). Cloudflare Pages: `public/_redirects` manda tudo para `index.html`.
 
 | Caminho | Tela | Acesso |
 | --- | --- | --- |
@@ -79,6 +79,7 @@ Rotas em `src/routes.ts`; o id vai na query (`useSearchParam`). Cloudflare Pages
 | `/aguardando`, `/fale-conosco`, `/termos`, `/politica`, `/exemplo` | — | público |
 | `/`, `/conta`, `/trocar-senha` | Início (Minhas listas), Minha conta, Trocar senha | logado |
 | `/lista?id=…`, `/lixeira`, `/historico`, `/compra?id=…` | Lista, Lixeira, Histórico de compras, Detalhe da compra | logado |
+| `/mercados`, `/listas/:id/comparar` | Meus mercados, Comparar mercados (Parte 3) | logado |
 | `/admin` | Painel do administrador (ativar, desativar, senha provisória, recusar cadastro / excluir conta) | só papel `admin` |
 
 Guardas (`src/lib/access.ts`, testadas em `access.test.ts`): sem login → `/entrar`;
@@ -193,6 +194,66 @@ Contrato: `docs/plano-parte-2.md` e `docs/api.md` ("Listas (Parte 2)").
   confirmação). Capturas 390 px: `docs/design/p2/` (`npm run screenshots`).
 - **Testes:** `lists/money|ops|store.test.ts`, `pages/lists/lists-pages.test.tsx`; E2E `flows`
   (fluxo completo e modo offline com `context.setOffline`) e `a11y` (telas das listas, claro e escuro).
+
+## Mercados, último preço e comparação (Parte 3)
+
+Contrato: [`plano-parte-3.md`](plano-parte-3.md) (D1–D9) e [`api.md`](api.md#mercados-e-preços-parte-3).
+
+- **Dados:** `ListsSnapshot` ganha `markets`; `ShoppingList.marketId`, `Purchase.marketId/marketName`.
+  Os preços pagos (`price_points`) **não** são baixados: o app usa as RPCs de leitura
+  `price_summary(keys)` e `item_suggestions(prefix)` (`ListsBackend.priceSummary/itemSuggestions`,
+  `ReadResult`: `ok` | `network` | `unavailable`). Qualquer falha, inclusive o HTTP 400 (22023)
+  de entrada inválida, vira "sem dados" e a tela segue. Cache antigo (sem `markets`) é completado
+  com `withDefaults`.
+- **Escrita:** `market.create/update/delete`, `marketId` em `list.create/update` e
+  `list.finalize.marketId` vão pela mesma fila offline (`apply_list_ops`). `ops.ts` espelha o banco:
+  nome 1–40 e observação até 80 (só espaços = null), teto de 30 (`limit_reached` "Você chegou ao
+  limite de 30 mercados."), `not_found` "Mercado não encontrado.", `market.delete` definitivo
+  (lista/compra/preço ficam sem o mercado, o nome do retrato fica; conta 1 linha no orçamento),
+  finalizar grava um preço pago por item marcado com preço e com chave.
+- **`lib/lists/prices.ts`:**
+  - `itemKey()` espelha **exatamente** `app_private.item_key` (sem `toLowerCase`/`normalize`/`\s`).
+    `prices.test.ts` roda os vetores de `supabase/tests/fixtures/item-key-vectors.json` e compara
+    com a referência `supabase/tests/support/item-key.mjs`.
+  - Unidade-base: g → kg e ml → L (×1000). `lineFromBase` usa BigInt, porque o preço-base pode
+    passar de 2³¹; `unit_price_cents` vira `number`, exato até 2⁵³ (`mapPriceRow` recusa acima disso).
+  - `priceSummaryFrom`/`suggestionsFrom` são as RPCs calculadas para o modo simulado e os testes.
+  - `lastPriceFor` (D4: mercado da lista, senão qualquer um), `estimateWithHistory` (D5) e
+    `compareMarkets` (D6: cobertura desc, total asc; "Mais barato" só com cobertura completa).
+- **Cache de preços (`store.ts`):** `loadPrices(listId, keys)` (até 300 chaves únicas) guarda o
+  resumo por lista em `equilibrio-merk-lists-prices`, com o mesmo dono (`v: 2`, user.id), no
+  máximo 50 listas. Ao reabrir, o cache vem com `fresh: false`, e a tela mostra "Preços de <data>".
+  O cache sai com `clearListsStorage` e quando outra conta entra. `useListPrices` pede o resumo
+  400 ms depois de mudarem os nomes (e ao abrir), só com internet.
+- **Telas:**
+  - **Meus mercados** (`/mercados`, link no início): cadastrar, editar nome e observação, apagar
+    com confirmação, mostrando "X de 30".
+  - **Ajustes da lista:** "Onde vou comprar" (select). "Novo mercado…" cria o mercado e liga à
+    lista no mesmo lote. O card mostra "Onde vou comprar: X".
+  - **Finalizar:** "Mercado desta compra" vem com o mercado da lista e dá para trocar ou deixar
+    sem. Vai na op, só nesta compra.
+  - **Item sem preço:** a linha mostra "último R$ 8,99 / kg".
+  - **Editor:** caixa "Último: R$ 8,99 / kg · Mercado · 12/12" com **Usar**, que converte para a
+    unidade do item. O preço nunca é preenchido sozinho.
+  - **Rodapé:** a estimativa usa o último preço nos itens sem preço e mostra "(inclui N preços do
+    histórico)". O carrinho não muda.
+  - **Comparar mercados** (`/listas/:id/comparar`): mostra cobertura e total por mercado, o
+    destaque "Mais barato" (texto e ícone, não só cor), "Faltam preços" quando nenhum mercado tem
+    todos os itens, o mais barato por item e "confira no caixa".
+  - **Sugestões:** `ItemNameCombobox` segue o padrão combobox do ARIA 1.2: `role=combobox`,
+    `aria-expanded`, `aria-controls` e `aria-activedescendant`; setas, Enter escolhe a ativa, Esc
+    fecha; a contagem é anunciada em `role=status`. Mostra até 8 itens, 250 ms depois da última
+    tecla. Escolher preenche o nome e a unidade, e a quantidade fica. Sem internet ou com falha,
+    não aparece nada.
+  - **Histórico:** mostra o mercado da compra.
+- **Mock:** `api-mock` usa `mockPriceSummary`/`mockItemSuggestions` (admin e senha provisória
+  recebem `[]`), a leitura não traz `pricePoints`, e o export traz `markets` e `pricePoints` sem a
+  chave interna. A "ana" tem 3 mercados de exemplo e 3 compras com preços pagos (a comparação
+  funciona logo de cara). Banco salvo antes da Parte 3 ganha `markets: []`.
+- **Testes:** `lists/prices|ops-markets|store-prices|backend-prices.test.ts`,
+  `pages/lists/p3-pages.test.tsx`; E2E `flows` (último preço → comparar → Usar → sugestão →
+  finalizar em outro mercado → Meus mercados) e `a11y` (mercados, sugestões, editor, finalizar e
+  comparar, claro e escuro). Capturas 390 px: `docs/design/p3/` (`screenshots-p3`).
 
 ## API (Edge Functions)
 

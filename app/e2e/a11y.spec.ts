@@ -78,6 +78,31 @@ for (const scheme of ['light', 'dark'] as const) {
       await audit(page, 'compra');
     });
 
+    test('Parte 3: mercados, comparar, último preço e sugestões', async ({ page }) => {
+      await skipCookieNotice(page);
+      await loginOk(page, 'ana', PASS);
+      await page.goto('/mercados');
+      await page.getByRole('list', { name: 'Mercados' }).waitFor();
+      await page.getByRole('button', { name: 'Editar Mercado Bom Preço' }).click();
+      await audit(page, 'mercados');
+      await page.goto('/');
+      await page.getByRole('list', { name: 'Minhas listas' }).getByRole('link', { name: /Compra do mês/ }).click();
+      await page.getByText(/último R\$/).first().waitFor();
+      await page.getByRole('combobox', { name: 'Adicionar item' }).fill('pa');
+      await page.getByRole('listbox').waitFor();
+      await page.getByRole('combobox', { name: 'Adicionar item' }).press('ArrowDown');
+      await audit(page, 'lista/sugestões');
+      await page.getByRole('combobox', { name: 'Adicionar item' }).press('Escape');
+      await page.getByRole('button', { name: 'Editar Esponja' }).click();
+      await page.getByRole('group', { name: 'Último preço pago' }).waitFor();
+      await page.getByRole('button', { name: 'Editar nome, limite e mercado' }).click();
+      await page.getByRole('button', { name: 'Finalizar compra' }).click();
+      await audit(page, 'lista/último preço + mercado + finalizar');
+      await page.getByRole('link', { name: 'Comparar mercados' }).click();
+      await page.getByRole('list', { name: 'Mercados comparados' }).waitFor();
+      await audit(page, 'comparar mercados');
+    });
+
     test('mensagens de erro e confirmação de exclusão', async ({ page }) => {
       await page.goto('/registrar');
       await page.getByRole('button', { name: 'Criar conta' }).click();

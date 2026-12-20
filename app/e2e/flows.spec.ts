@@ -238,7 +238,7 @@ async function editItem(page: Page, name: string, fields: { quantity?: string; u
 }
 
 async function setLimit(page: Page, value: string) {
-  await page.getByRole('button', { name: 'Editar nome e limite' }).click();
+  await page.getByRole('button', { name: 'Editar nome, limite e mercado' }).click();
   await page.getByLabel('Limite de gasto (R$)').fill(value);
   await page.getByRole('button', { name: 'Salvar lista' }).click();
 }
@@ -340,4 +340,67 @@ test('listas sem internet: alterações ficam na fila, finalizar é bloqueado e 
   await page.getByRole('list', { name: 'Minhas listas' }).getByRole('link', { name: /Compra do mês/ }).click();
   await expect(page.getByRole('checkbox', { name: /Leite/ })).toBeVisible();
   await expect(page.getByRole('checkbox', { name: /Feijão carioca/ })).toBeChecked();
+});
+
+/* ===== Parte 3 — mercados, último preço, comparar e sugestões ===== */
+
+test('mercados: último preço na lista → comparar mercados → "Usar" → sugestão → finalizar em outro mercado → Meus mercados', async ({ page }) => {
+  const problems = collectProblems(page);
+  await loginOk(page, 'ana', PASS);
+  await page.getByRole('list', { name: 'Minhas listas' }).getByRole('link', { name: /Compra do mês/ }).click();
+  await expect(page.getByTestId('list-market')).toContainText('Mercado Bom Preço');
+  // Esponja não tem preço: a linha mostra o último pago no mercado da lista; a estimativa avisa.
+  await expect(page.getByText(/sem preço · último R\$ 3,99 \/ pacote/)).toBeVisible();
+  await expect(page.getByTestId('estimate-note')).toHaveText(/inclui 1 preço do histórico/);
+
+  // Comparar: os dois mercados têm todos os itens; o Atacadão é o mais barato.
+  await page.getByRole('link', { name: 'Comparar mercados' }).click();
+  await expect(page).toHaveURL(/\/listas\/[^/]+\/comparar$/);
+  const ranking = page.getByRole('list', { name: 'Mercados comparados' }).getByRole('listitem');
+  await expect(ranking.first()).toContainText('Atacadão da Vila');
+  await expect(ranking.first()).toContainText('7 de 7 itens');
+  await expect(ranking.first()).toContainText('R$ 113,07');
+  await expect(ranking.first()).toContainText('Mais barato');
+  await expect(ranking.nth(1)).toContainText('R$ 118,61');
+  await expect(ranking.nth(2)).toContainText('Hortifrúti São José');
+  await expect(ranking.nth(2)).not.toContainText('Mais barato');
+  await expect(page.getByText(/confira no caixa/)).toBeVisible();
+  await page.getByRole('link', { name: 'Voltar para a lista' }).click();
+
+  // "Usar" o último preço no editor (nunca preenchido sozinho).
+  await page.getByRole('button', { name: 'Editar Esponja' }).click();
+  const editor = page.getByRole('form', { name: 'Editar o item Esponja' });
+  await expect(editor.getByLabel('Preço por unidade (R$)')).toHaveValue('');
+  await expect(editor.getByRole('group', { name: 'Último preço pago' })).toContainText('Mercado Bom Preço');
+  await editor.getByRole('button', { name: /Usar o último preço/ }).click();
+  await expect(editor.getByLabel('Preço por unidade (R$)')).toHaveValue('3,99');
+  await editor.getByRole('button', { name: 'Salvar item' }).click();
+  await expect(page.getByTestId('estimate-note')).toHaveCount(0);
+
+  // Sugestão: "toma" → Tomate (kg), escolhido pelo teclado.
+  const name = page.getByRole('combobox', { name: 'Adicionar item' });
+  await name.fill('toma');
+  await expect(page.getByRole('listbox', { name: 'Sugestões de itens já comprados' })).toBeVisible();
+  await name.press('ArrowDown');
+  await name.press('Enter');
+  await expect(name).toHaveValue('Tomate');
+  await expect(page.getByRole('form', { name: 'Novo item' }).getByLabel('Unidade')).toHaveValue('kg');
+  await name.press('Enter');
+  await expect(page.getByRole('checkbox', { name: /Tomate/ })).toBeVisible();
+
+  // Finalizar confirmando outro mercado (só nesta compra).
+  await page.getByRole('checkbox', { name: /Esponja/ }).check();
+  await page.getByRole('button', { name: 'Finalizar compra' }).click();
+  await expect(page.getByLabel('Mercado desta compra')).toHaveValue(/34000000-0000-4000-8000-000000000001/);
+  await page.getByLabel('Mercado desta compra').selectOption({ label: 'Atacadão da Vila' });
+  await page.getByRole('button', { name: 'Confirmar e finalizar' }).click();
+  await expect(page.getByText(/Finalizada em .* · Atacadão da Vila/)).toBeVisible();
+
+  // Meus mercados: cadastrar um novo.
+  await page.goto('/mercados');
+  await page.getByLabel('Nome do mercado').fill('Feira livre');
+  await page.getByRole('button', { name: 'Cadastrar mercado' }).click();
+  await expect(page.getByRole('list', { name: 'Mercados' })).toContainText('Feira livre');
+  await expect(page.getByText('4 de 30')).toBeVisible();
+  expect(problems).toEqual([]);
 });

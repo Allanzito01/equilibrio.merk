@@ -24,11 +24,27 @@ export const PATHS = {
   trash: '/lixeira',
   history: '/historico',
   purchase: '/compra',
+  markets: '/mercados',
 } as const;
 
 /** Endereço da tela de uma lista / de uma compra do histórico. */
 export const listPath = (id: string) => `${PATHS.list}?id=${encodeURIComponent(id)}`;
 export const purchasePath = (id: string) => `${PATHS.purchase}?id=${encodeURIComponent(id)}`;
+
+/** Parte 3: comparar mercados de uma lista (caminho com o id, como no plano). */
+export const comparePath = (id: string) => `/listas/${encodeURIComponent(id)}/comparar`;
+export const COMPARE_PATTERN = /^\/listas\/([^/]+)\/comparar$/;
+
+/** Id da lista em /listas/:id/comparar (null se o caminho não for esse ou o id for estranho). */
+export function compareIdFrom(path: string): string | null {
+  const match = COMPARE_PATTERN.exec(path);
+  if (!match?.[1]) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return null;
+  }
+}
 
 export type AccessDecision = { kind: 'loading' } | { kind: 'allow' } | { kind: 'redirect'; to: string };
 

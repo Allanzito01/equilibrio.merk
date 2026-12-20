@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { createContext, useContext, useId, useRef, useState, type FormEvent } from 'react';
 import { Alert } from '../../components/Alert';
 import { Button } from '../../components/Button';
 import { Checkbox } from '../../components/Checkbox';
@@ -6,18 +6,18 @@ import { ConfirmBox } from '../../components/ConfirmBox';
 import { Field } from '../../components/Field';
 import { Header } from '../../components/Header';
 import { IconError } from '../../components/Icon';
+import { ItemNameCombobox } from '../../components/lists/ItemNameCombobox';
 import { SyncStatus } from '../../components/lists/SyncStatus';
 import { PageLayout } from '../../components/PageLayout';
 import { SelectField } from '../../components/SelectField';
 import { TotalFooter } from '../../components/TotalFooter';
-import { PATHS, purchasePath } from '../../lib/access';
+import { comparePath, PATHS, purchasePath } from '../../lib/access';
 import { UNITS, type ListItem, type ListOp, type ListSection, type Unit } from '../../lib/api-types';
 import { formatBRL } from '../../lib/format';
 import { useListsState, useListsStore } from '../../lib/lists/context';
 import {
   cartTotal,
   DECIMAL_UNITS,
-  estimateTotal,
   formatQuantity,
   lineCents,
   parsePriceCents,
@@ -28,14 +28,29 @@ import {
   UNIT_LABEL,
 } from '../../lib/lists/money';
 import { cleanName, ITEM_NAME_MAX, LIST_NAME_MAX } from '../../lib/lists/ops';
-import { listContent, summarize, type ListContent } from '../../lib/lists/selectors';
+import { formatDayMonth, formatUnitPrice } from '../../lib/lists/price-format';
+import { estimateWithHistory, lastPriceFor, priceForUnit, type LastPrice, type PriceIndex } from '../../lib/lists/prices';
+import { listContent, marketById, sortedMarkets, summarize, type ListContent } from '../../lib/lists/selectors';
+import { useListPrices } from '../../lib/lists/use-prices';
 import { newId } from '../../lib/lists/store';
 import { useRouter, useSearchParam } from '../../lib/navigation';
 import { Link } from '../../lib/router';
 import { ListSettings } from './ListSettings';
 
 const NO_SECTION = '';
+const NO_MARKET = '';
 const UNIT_OPTIONS = UNITS.map((u) => ({ value: u, label: UNIT_LABEL[u] }));
+
+/** Parte 3: resumo de preços da lista aberta, para a linha e o editor do item. */
+interface PriceInfo {
+  index: PriceIndex;
+  marketId: string | null;
+  /** Data dos preços quando vêm do cache do aparelho. */
+  staleSince: string | null;
+}
+const PriceContext = createContext<PriceInfo>({ index: new Map(), marketId: null, staleSince: null });
+
+const historyNote = (n: number) => (n === 0 ? undefined : n === 1 ? 'inclui 1 preço do histórico' : `inclui ${n} preços do histórico`);
 
 /** /lista?id=… — itens, sublistas, total do carrinho e finalizar compra. */
 export function ListPage() {
@@ -75,6 +90,12 @@ function ListScreen({ content }: { content: ListContent }) {
   const [status, setStatus] = useState('');
   const [editingList, setEditingList] = useState(false);
   const [finalizing, setFinalizing] = useState(false);
+  const { view } = useListsState();
+  const prices = useListPrices(list.id, items);
+  const marketId = list.marketId ?? null;
+  const market = view ? marketById(view, marketId) : null;
+  const estimate = estimateWithHistory(items, prices.index, marketId);
+  const priceInfo: PriceInfo = { index: prices.index, marketId, staleSince: prices.staleSince };
 
   const mutate = (ops: ListOp[], ok?: string) => {
     const result = store.mutate(ops);
@@ -90,10 +111,12 @@ function ListScreen({ content }: { content: ListContent }) {
           totalLabel="No carrinho"
           totalCents={cartTotal(items)}
           limitCents={list.limitCents}
-          estimateCents={estimateTotal(items)}
+          estimateCents={estimate.cents}
+          estimateNote={historyNote(estimate.fromHistory)}
         />
       }
     >
+      <PriceContext.Provider value={priceInfo}>
       <div className="stack">
         <SyncStatus />
         <QuickAdd listId={list.id} sections={sections.map((s) => s.section)} status={status} onStatus={setStatus} />
@@ -124,9 +147,16 @@ function ListScreen({ content }: { content: ListContent }) {
 
         <NewSection listId={list.id} mutate={mutate} />
 
+        <Link className="btn btn--secondary btn--block" to={comparePath(list.id)}>
+          Comparar mercados
+        </Link>
+
         <div className="card stack-sm">
+          <p className="meta" data-testid="list-market">
+            Onde vou comprar: <strong>{market ? market.name : 'sem mercado definido'}</strong>
+          </p>
           <Button variant="secondary" block aria-expanded={editingList} onClick={() => setEditingList((v) => !v)}>
-            {editingList ? 'Fechar edição da lista' : 'Editar nome e limite'}
+            {editingList ? 'Fechar edição da lista' : 'Editar nome, limite e mercado'}
           </Button>
           {editingList && (
             <ListSettings
@@ -147,6 +177,7 @@ function ListScreen({ content }: { content: ListContent }) {
           <FinalizePanel content={content} onCancel={() => setFinalizing(false)} />
         )}
       </div>
+      </PriceContext.Provider>
     </PageLayout>
   );
 }
@@ -224,14 +255,18 @@ function QuickAdd({
 
   return (
     <form className="card stack-sm quick-add" onSubmit={onSubmit} noValidate aria-label="Novo item">
-      <Field
+      <ItemNameCombobox
         inputRef={input}
         label="Adicionar item"
         placeholder="Ex.: Arroz 5 kg"
         value={name}
         maxLength={ITEM_NAME_MAX * 2}
-        autoComplete="off"
-        onChange={(e) => setName(e.target.value)}
+        onChange={setName}
+        onChoose={(suggestion) => {
+          setName(suggestion.name);
+          setUnit(suggestion.unit); // a quantidade fica como está (D7)
+          input.current?.focus();
+        }}
         error={error}
       />
       {sections.length > 0 && (
@@ -397,13 +432,17 @@ function ItemList({ items, sections, mutate }: { items: ListItem[]; sections: Li
   );
 }
 
-function describe(item: ListItem): string {
+function describe(item: ListItem, last: LastPrice | null): string {
   const qty = `${formatQuantity(item.quantity)} ${UNIT_LABEL[item.unit]}`;
-  return item.priceCents === null ? `${qty} · sem preço` : `${qty} × ${formatBRL(item.priceCents)}`;
+  if (item.priceCents !== null) return `${qty} × ${formatBRL(item.priceCents)}`;
+  // D4: sem preço digitado, mostra (discreto) o último preço pago.
+  return last ? `${qty} · sem preço · último ${formatUnitPrice(last.unitPriceCents, last.baseUnit)}` : `${qty} · sem preço`;
 }
 
 function ItemRow({ item, sections, mutate }: { item: ListItem; sections: ListSection[]; mutate: Mutate }) {
   const [editing, setEditing] = useState(false);
+  const prices = useContext(PriceContext);
+  const last = item.priceCents === null ? lastPriceFor(prices.index, item, prices.marketId) : null;
   return (
     <li className={item.checked ? 'item item--picked' : 'item'}>
       <Checkbox
@@ -411,7 +450,7 @@ function ItemRow({ item, sections, mutate }: { item: ListItem; sections: ListSec
         checked={item.checked}
         onChange={(e) => mutate([{ op: 'item.update', id: item.id, checked: e.target.checked }])}
         label={<span className="item__name">{item.name}</span>}
-        description={describe(item)}
+        description={describe(item, last)}
       />
       <div className="item__side">
         <span className="item__price">{item.priceCents === null ? '—' : formatBRL(lineCents(item.quantity, item.priceCents))}</span>
@@ -437,6 +476,9 @@ function ItemEditor({ item, sections, mutate, onClose }: { item: ListItem; secti
   const [price, setPrice] = useState(priceInputValue(item.priceCents));
   const [sectionId, setSectionId] = useState(item.sectionId ?? NO_SECTION);
   const [errors, setErrors] = useState<{ name?: string; quantity?: string; price?: string }>({});
+  const prices = useContext(PriceContext);
+  // Com o nome e a unidade do editor (mudar kg → un muda o preço que se compara — D8).
+  const last = lastPriceFor(prices.index, { name, unit }, prices.marketId);
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -477,6 +519,7 @@ function ItemEditor({ item, sections, mutate, onClose }: { item: ListItem; secti
         onChange={(e) => setPrice(e.target.value)}
         error={errors.price}
       />
+      {last && <LastPriceBox last={last} staleSince={prices.staleSince} onUse={() => setPrice(priceInputValue(priceForUnit(unit, last.unitPriceCents)))} />}
       {sections.length > 0 && (
         <SelectField
           label="Sublista"
@@ -500,6 +543,27 @@ function ItemEditor({ item, sections, mutate, onClose }: { item: ListItem; secti
   );
 }
 
+/** D3/D4: "Último: R$ 8,99 / kg · Mercado X · 12/12" + "Usar" (nunca preenche sozinho). */
+function LastPriceBox({ last, staleSince, onUse }: { last: LastPrice; staleSince: string | null; onUse: () => void }) {
+  const where = last.marketName ?? 'sem mercado';
+  return (
+    <div className="last-price" role="group" aria-label="Último preço pago">
+      <div>
+        <p>
+          Último: <strong>{formatUnitPrice(last.unitPriceCents, last.baseUnit)}</strong> · {where} · {formatDayMonth(last.boughtAt)}
+        </p>
+        <p className="meta">
+          {last.sameMarket ? 'No mercado desta lista.' : 'Em qualquer mercado.'}
+          {staleSince ? ` Preços de ${formatDayMonth(staleSince)}.` : ''}
+        </p>
+      </div>
+      <Button variant="secondary" onClick={onUse} aria-label={`Usar o último preço, ${formatUnitPrice(last.unitPriceCents, last.baseUnit)}`}>
+        Usar
+      </Button>
+    </div>
+  );
+}
+
 /* ---------- finalizar compra ---------- */
 
 function FinalizePanel({ content, onCancel }: { content: ListContent; onCancel: () => void }) {
@@ -507,6 +571,10 @@ function FinalizePanel({ content, onCancel }: { content: ListContent; onCancel: 
   const { online } = useListsState();
   const { navigate } = useRouter();
   const [reuse, setReuse] = useState(true);
+  const { view } = useListsState();
+  const markets = view ? sortedMarkets(view) : [];
+  const listMarket = view ? marketById(view, content.list.marketId) : null;
+  const [marketId, setMarketId] = useState(listMarket?.id ?? NO_MARKET);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const checked = content.items.filter((i) => i.checked);
@@ -515,7 +583,9 @@ function FinalizePanel({ content, onCancel }: { content: ListContent; onCancel: 
   const onConfirm = async () => {
     setBusy(true);
     setError(null);
-    const result = await store.finalize(content.list.id, reuse);
+    // D2: confirma ou troca o mercado (só nesta compra; a lista continua com o dela).
+    const chosen = markets.some((m) => m.id === marketId) ? marketId : null;
+    const result = await store.finalize(content.list.id, reuse, chosen);
     setBusy(false);
     if (!result.ok) {
       setError(result.message);
@@ -549,6 +619,13 @@ function FinalizePanel({ content, onCancel }: { content: ListContent; onCancel: 
               <p>Para finalizar a compra é preciso estar com internet.</p>
             </Alert>
           )}
+          <SelectField
+            label="Mercado desta compra"
+            value={markets.some((m) => m.id === marketId) ? marketId : NO_MARKET}
+            onChange={(e) => setMarketId(e.target.value)}
+            options={[{ value: NO_MARKET, label: 'Sem mercado' }, ...markets.map((m) => ({ value: m.id, label: m.name }))]}
+          />
+          <p className="meta">Os preços dos itens marcados ficam guardados com esse mercado, para comparar depois.</p>
           <fieldset className="choice">
             <legend className="field__label">E depois, o que fazer com a lista?</legend>
             <div className="choice__item">

@@ -1,4 +1,6 @@
-import type { AdminMessage, AdminUser, AuditEntry, AuditEvent, ListItem, ListsSnapshot, Unit } from './api-types';
+import type { AdminMessage, AdminUser, AuditEntry, AuditEvent, ListItem, ListsSnapshot, Market, PricePoint, Purchase, Unit } from './api-types';
+import { lineCents } from './lists/money';
+import { basePriceCents, baseUnit, itemKey } from './lists/prices';
 
 /*
  * "Banco" do modo SIMULADO (VITE_API_MOCK=true, só fora de produção). Guardado no
@@ -34,6 +36,71 @@ export interface MockDb {
 export const ANA_ID = '00000000-0000-4000-8000-000000000002';
 export const SAMPLE_LIST_ID = '30000000-0000-4000-8000-000000000001';
 
+export const SAMPLE_MARKET_ID = '34000000-0000-4000-8000-000000000001';
+
+type SampleLine = [name: string, section: string | null, quantity: number, unit: Unit, priceCents: number | null];
+
+/**
+ * Parte 3: mercados, compras do histórico e os preços pagos delas, para a "ana" ver o último
+ * preço, a estimativa e a comparação funcionando (nomes e preços fictícios).
+ */
+function seedAnaShopping(): Pick<ListsSnapshot, 'purchases' | 'markets' | 'pricePoints'> {
+  const at = '2026-11-01T10:00:00.000Z';
+  const markets: Market[] = [
+    { id: SAMPLE_MARKET_ID, name: 'Mercado Bom Preço', note: 'Centro', position: 0, createdAt: at, updatedAt: at },
+    { id: '34000000-0000-4000-8000-000000000002', name: 'Atacadão da Vila', note: 'Vila Nova', position: 1, createdAt: at, updatedAt: at },
+    { id: '34000000-0000-4000-8000-000000000003', name: 'Hortifrúti São José', note: null, position: 2, createdAt: at, updatedAt: at },
+  ];
+  const [bomPreco, atacadao, horti] = markets as [Market, Market, Market];
+  const purchases: Purchase[] = [];
+  const pricePoints: PricePoint[] = [];
+  const buy = (n: number, finishedAt: string, market: Market, listName: string, limitCents: number | null, lines: SampleLine[]) => {
+    const id = `33000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const items = lines.map(([name, section, quantity, unit, price]) => ({
+      name, section, quantity, unit, price_cents: price, line_cents: price === null ? 0 : lineCents(quantity, price),
+    }));
+    purchases.push({
+      id, listName, finishedAt, limitCents, marketId: market.id, marketName: market.name, items,
+      totalCents: items.reduce((sum, i) => sum + i.line_cents, 0),
+    });
+    items.forEach((i, k) => {
+      const key = itemKey(i.name);
+      if (i.price_cents === null || !key) return;
+      pricePoints.push({
+        id: `35000000-0000-4000-8000-${String(n * 100 + k).padStart(12, '0')}`,
+        purchaseId: id, marketId: market.id, marketName: market.name, name: i.name, nameKey: key,
+        unit: i.unit, baseUnit: baseUnit(i.unit), quantity: i.quantity,
+        unitPriceCents: basePriceCents(i.unit, i.price_cents), boughtAt: finishedAt,
+      });
+    });
+  };
+  buy(1, '2026-11-21T15:30:00.000Z', bomPreco, 'Compra do mês', 30000, [
+    ['Arroz 5 kg', null, 1, 'pacote', 2390],
+    ['Feijão carioca 1 kg', null, 2, 'pacote', 849],
+    ['Sabão líquido 3 L', 'Limpeza', 1, 'un', 4190],
+    ['Detergente 500 ml', 'Limpeza', 5, 'un', 239],
+    ['Esponja', 'Limpeza', 1, 'pacote', 399],
+    ['Pão francês', 'Padaria', 1, 'kg', 1598],
+    ['Ovos', 'Padaria', 1, 'duzia', 1190],
+  ]);
+  buy(2, '2026-12-05T11:00:00.000Z', atacadao, 'Compra do mês', 30000, [
+    ['Arroz 5 kg', null, 2, 'pacote', 2290],
+    ['Feijão carioca 1 kg', null, 2, 'pacote', 799],
+    ['Sabão líquido 3 L', 'Limpeza', 1, 'un', 3990],
+    ['Detergente 500 ml', 'Limpeza', 6, 'un', 229],
+    ['Esponja', 'Limpeza', 2, 'pacote', 349],
+    ['Pão francês', 'Padaria', 1, 'kg', 1690],
+    ['Ovos', 'Padaria', 2, 'duzia', 1090],
+  ]);
+  buy(3, '2026-12-12T09:15:00.000Z', horti, 'Feira de sábado', null, [
+    ['Tomate', null, 1.5, 'kg', 799],
+    ['Banana', null, 1, 'duzia', 690],
+    ['Pão francês', null, 500, 'g', 2],
+  ]);
+  purchases.reverse(); // do mais novo para o mais antigo (como o select ordenado)
+  return { purchases, markets, pricePoints };
+}
+
 /** Listas de exemplo da conta "ana" (dados fictícios). */
 export function seedAnaLists(): ListsSnapshot {
   const at = '2026-12-18T10:00:00.000Z';
@@ -49,7 +116,7 @@ export function seedAnaLists(): ListsSnapshot {
   };
   return {
     lists: [
-      { ...row, id: L1, name: 'Compra do mês', limitCents: 30000, position: 0 },
+      { ...row, id: L1, name: 'Compra do mês', limitCents: 30000, marketId: SAMPLE_MARKET_ID, position: 0 },
       { ...row, id: L2, name: 'Feira de sábado', limitCents: null, position: 1 },
     ],
     sections: [
@@ -67,20 +134,7 @@ export function seedAnaLists(): ListsSnapshot {
       item(L2, null, 'Tomate', 1.2, 'kg', 899),
       item(L2, null, 'Banana', 1, 'duzia', null),
     ],
-    purchases: [
-      {
-        id: '33000000-0000-4000-8000-000000000001',
-        listName: 'Compra do mês',
-        finishedAt: '2026-11-21T15:30:00.000Z',
-        totalCents: 8178,
-        limitCents: 30000,
-        items: [
-          { name: 'Arroz 5 kg', section: null, quantity: 1, unit: 'pacote', price_cents: 2390, line_cents: 2390 },
-          { name: 'Sabão líquido 3 L', section: 'Limpeza', quantity: 1, unit: 'un', price_cents: 4190, line_cents: 4190 },
-          { name: 'Pão francês', section: 'Padaria', quantity: 1, unit: 'kg', price_cents: 1598, line_cents: 1598 },
-        ],
-      },
-    ],
+    ...seedAnaShopping(),
   };
 }
 
@@ -123,6 +177,10 @@ export function loadDb(): MockDb {
     if (raw) {
       const db = JSON.parse(raw) as MockDb;
       db.lists ??= { [ANA_ID]: seedAnaLists() }; // banco salvo antes da Parte 2
+      for (const snapshot of Object.values(db.lists)) {
+        snapshot.markets ??= []; // banco salvo antes da Parte 3
+        snapshot.pricePoints ??= [];
+      }
       return db;
     }
   } catch {

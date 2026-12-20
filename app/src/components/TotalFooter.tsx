@@ -11,6 +11,8 @@ export interface TotalFooterProps {
   estimateCents?: number;
   /** Rótulo do total (padrão "Total"). */
   totalLabel?: string;
+  /** Parte 3: de onde vem parte da estimativa (ex.: "inclui 3 preços do histórico"). */
+  estimateNote?: string;
 }
 
 const LEVEL_ICON = { ok: IconCheck, warning: IconWarning, over: IconError } as const;
@@ -19,7 +21,7 @@ const LEVEL_ICON = { ok: IconCheck, warning: IconWarning, over: IconError } as c
  * Rodapé do total da compra. A cor nunca é a única pista: o texto diz o nível
  * ("perto do limite") e há um ícone diferente para cada faixa.
  */
-export function TotalFooter({ totalCents, limitCents, estimateCents, totalLabel = 'Total' }: TotalFooterProps) {
+export function TotalFooter({ totalCents, limitCents, estimateCents, totalLabel = 'Total', estimateNote }: TotalFooterProps) {
   const hasLimit = limitCents !== null && limitCents > 0;
   const percent = hasLimit ? limitPercent(totalCents, limitCents) : 0;
   const level = hasLimit ? limitLevel(percent) : 'ok';
@@ -57,6 +59,12 @@ export function TotalFooter({ totalCents, limitCents, estimateCents, totalLabel 
         {estimateCents !== undefined && (
           <p className="total-footer__estimate">
             Estimativa da lista: <strong data-testid="estimate-value">{formatBRL(estimateCents)}</strong>
+            {estimateNote && (
+              <span className="total-footer__estimate-note" data-testid="estimate-note">
+                {' '}
+                ({estimateNote})
+              </span>
+            )}
           </p>
         )}
       </div>

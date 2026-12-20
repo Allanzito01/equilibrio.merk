@@ -1,4 +1,4 @@
-import type { ListItem, ListSection, ListsSnapshot, ShoppingList } from '../api-types';
+import type { ListItem, ListSection, ListsSnapshot, Market, ShoppingList } from '../api-types';
 import { cartTotal, estimateTotal } from './money';
 import { isLiveItem } from './ops';
 
@@ -8,6 +8,16 @@ const byPosition = <T extends { position: number; createdAt: string }>(a: T, b: 
 /** Listas fora da lixeira, na ordem. */
 export function liveLists(s: ListsSnapshot): ShoppingList[] {
   return s.lists.filter((l) => !l.deletedAt).sort(byPosition);
+}
+
+/** Mercados da pessoa, na ordem (Parte 3). */
+export function sortedMarkets(s: ListsSnapshot): Market[] {
+  return [...(s.markets ?? [])].sort((a, b) => a.position - b.position || a.name.localeCompare(b.name, 'pt-BR'));
+}
+
+/** Mercado pelo id (null se não existe mais). */
+export function marketById(s: ListsSnapshot, id: string | null | undefined): Market | null {
+  return id ? ((s.markets ?? []).find((m) => m.id === id) ?? null) : null;
 }
 
 export interface ListSummary {

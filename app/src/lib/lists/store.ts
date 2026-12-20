@@ -1,7 +1,8 @@
-import type { ListOp, ListsSnapshot } from '../api-types';
+import type { ItemSuggestion, ListOp, ListsSnapshot, PriceSummaryRow } from '../api-types';
 import { friendlyError } from '../errors';
 import type { ListsBackend } from './backend';
-import { applyOps, applyOpsLenient, emptySnapshot, isLiveItem, OpError, withCleanNames } from './ops';
+import { applyOps, applyOpsLenient, emptySnapshot, isLiveItem, OpError, withCleanNames, withDefaults } from './ops';
+import { PRICE_SUMMARY_MAX_KEYS, SUGGESTION_PREFIX_MAX } from './prices';
 
 /*
  * Listas no aparelho + fila de alterações (modo sem internet).
@@ -28,10 +29,17 @@ import { applyOps, applyOpsLenient, emptySnapshot, isLiveItem, OpError, withClea
  *  - Sair pelo botão apaga cache e fila. Sessão que acaba sozinha (QA-20) apaga o cache e só
  *    guarda a fila se houver pendências, até o MESMO usuário entrar; outra conta apaga tudo.
  *    A fila guardada vale 30 dias (QA-25): depois disso é apagada ao abrir o app.
+ *  - Parte 3: o resumo de preços (price_summary) fica em cache POR LISTA, da mesma conta, e é
+ *    atualizado ao abrir a lista com internet; sem internet, a tela usa o cache e mostra a data.
+ *    Sugestões (item_suggestions) só com internet; qualquer falha = sem sugestões.
  */
 
 export const CACHE_KEY = 'equilibrio-merk-lists-cache';
 export const QUEUE_KEY = 'equilibrio-merk-lists-queue';
+/** Parte 3: resumo de preços por lista (sai junto com o cache das listas). */
+export const PRICES_KEY = 'equilibrio-merk-lists-prices';
+/** Listas com resumo de preços guardado no aparelho (as mais recentes ficam). */
+export const PRICE_CACHE_LISTS = 50;
 /** Lote máximo enviado ao servidor (o banco aceita 200; 50 reduz o peso de cada chamada — QA-18). */
 export const BATCH_SIZE = 50;
 /** Espera entre tentativas: 5 s, 15 s, 60 s e depois a cada 5 min. */
@@ -54,6 +62,13 @@ export interface Notice {
   text: string;
 }
 
+/** Resumo de preços de uma lista. `fresh` = veio do servidor nesta sessão (senão, é o cache). */
+export interface PriceCache {
+  at: string;
+  rows: PriceSummaryRow[];
+  fresh: boolean;
+}
+
 export interface ListsState {
   /** Retrato visível (null = ainda carregando, sem cache). */
   view: ListsSnapshot | null;
@@ -64,6 +79,8 @@ export interface ListsState {
   notices: Notice[];
   /** Falhou STUCK_AFTER vezes seguidas: mostrar que as alterações continuam guardadas. */
   stuck: boolean;
+  /** Parte 3: resumo de preços por lista (id da lista → resumo). */
+  prices: Record<string, PriceCache>;
 }
 
 export type MutateResult = { ok: true } | { ok: false; message: string };
@@ -109,7 +126,7 @@ const expired = (p: Persisted<unknown>, now: number) => typeof p.keptAt === 'num
  * antigo (dono = username) é migrado se for do mesmo usuário; fila guardada vencida sai.
  */
 function adoptStorage(userId: string, username: string | undefined, now: number): void {
-  for (const key of [CACHE_KEY, QUEUE_KEY]) {
+  for (const key of [CACHE_KEY, QUEUE_KEY, PRICES_KEY]) {
     const stored = parse(key);
     if (!stored) {
       localStorage.removeItem(key);
@@ -139,6 +156,7 @@ export function expireKeptQueue(now: number = Date.now()): void {
  */
 export function clearListsStorage(options: { keepPending?: boolean; now?: number } = {}): void {
   localStorage.removeItem(CACHE_KEY);
+  localStorage.removeItem(PRICES_KEY);
   const stored = options.keepPending && pendingInStorage() > 0 ? parse(QUEUE_KEY) : null;
   if (!stored) {
     localStorage.removeItem(QUEUE_KEY);
@@ -208,9 +226,14 @@ export class ListsStore {
     const { userId, username } = typeof account === 'string' ? { userId: account, username: undefined } : account;
     this.owner = userId;
     adoptStorage(userId, username, Date.now());
-    this.server = read<ListsSnapshot>(CACHE_KEY, userId);
+    const cached = read<ListsSnapshot>(CACHE_KEY, userId);
+    this.server = cached ? withDefaults(cached) : null; // cache salvo antes da Parte 3 não tem mercados
     this.queue = read<ListOp[]>(QUEUE_KEY, userId) ?? [];
-    this.state = { view: null, pending: 0, online: !isOffline(), loadError: null, notices: [], stuck: false };
+    const prices: Record<string, PriceCache> = {};
+    for (const [listId, entry] of Object.entries(read<Record<string, Omit<PriceCache, 'fresh'>>>(PRICES_KEY, userId) ?? {})) {
+      if (entry && typeof entry.at === 'string' && Array.isArray(entry.rows)) prices[listId] = { at: entry.at, rows: entry.rows, fresh: false };
+    }
+    this.state = { view: null, pending: 0, online: !isOffline(), loadError: null, notices: [], stuck: false, prices };
     this.recompute();
   }
 
@@ -298,7 +321,7 @@ export class ListsStore {
     const result = await this.backend.fetchAll();
     if (this.stopped) return;
     if (result.kind === 'ok') {
-      this.server = result.snapshot;
+      this.server = withDefaults(result.snapshot);
       this.persist();
       this.set({ online: true, loadError: null });
       this.recompute();
@@ -538,8 +561,53 @@ export class ListsStore {
     return { ok: true };
   }
 
-  /** Finaliza a compra (precisa de internet). Devolve o id da compra gravada no histórico. */
-  async finalize(listId: string, reuse: boolean): Promise<{ ok: true; purchaseId: string } | { ok: false; message: string }> {
+  /* ---------- Parte 3: preços e sugestões (leituras fora da fila) ---------- */
+
+  /**
+   * Atualiza o resumo de preços da lista (chaves de itemKey). Sem internet ou com falha, fica o
+   * cache (a tela mostra "preços de <data>"); nada aqui derruba a tela.
+   */
+  async loadPrices(listId: string, keys: readonly string[]): Promise<void> {
+    if (isOffline() || !this.backend.priceSummary) return;
+    const unique = [...new Set(keys)].slice(0, PRICE_SUMMARY_MAX_KEYS);
+    if (unique.length === 0) {
+      if (!this.state.prices[listId]?.fresh) this.storePrices(listId, []);
+      return;
+    }
+    const result = await this.backend.priceSummary(unique);
+    if (this.stopped) return;
+    if (result.kind === 'ok') this.storePrices(listId, result.data);
+    else if (result.kind === 'network') this.set({ online: false });
+  }
+
+  private storePrices(listId: string, rows: PriceSummaryRow[]): void {
+    const prices = { ...this.state.prices, [listId]: { at: new Date().toISOString(), rows, fresh: true } };
+    this.set({ prices });
+    if (this.stopped) return;
+    const kept = Object.entries(prices)
+      .sort(([, a], [, b]) => b.at.localeCompare(a.at))
+      .slice(0, PRICE_CACHE_LISTS)
+      .map(([id, { at, rows: r }]) => [id, { at, rows: r }]);
+    write(PRICES_KEY, this.owner, Object.fromEntries(kept));
+  }
+
+  /** Sugestões para o "Adicionar item" (D7): sem internet ou com falha → nenhuma. */
+  async suggest(prefix: string): Promise<ItemSuggestion[]> {
+    const length = Array.from(prefix.trim()).length;
+    if (isOffline() || !this.backend.itemSuggestions || length < 1 || length > SUGGESTION_PREFIX_MAX) return [];
+    const result = await this.backend.itemSuggestions(prefix.trim());
+    return result.kind === 'ok' ? result.data : [];
+  }
+
+  /**
+   * Finaliza a compra (precisa de internet). Devolve o id da compra gravada no histórico.
+   * `marketId` (Parte 3): ausente = o mercado da lista; null = sem mercado; um id = esse.
+   */
+  async finalize(
+    listId: string,
+    reuse: boolean,
+    marketId?: string | null,
+  ): Promise<{ ok: true; purchaseId: string } | { ok: false; message: string }> {
     if (isOffline()) return { ok: false, message: OFFLINE_FINALIZE };
     const view = this.state.view;
     if (!view) return { ok: false, message: 'Suas listas ainda estão carregando.' };
@@ -550,7 +618,8 @@ export class ListsStore {
     // Mesma compra até dar certo: se a resposta anterior se perdeu, o servidor reconhece o id (QA-22).
     if (this.finalizeAttempt?.listId !== listId) this.finalizeAttempt = { listId, purchaseId: newId() };
     const { purchaseId } = this.finalizeAttempt;
-    const op: ListOp = { op: 'list.finalize', id: listId, purchaseId, reuse };
+    const op: ListOp =
+      marketId === undefined ? { op: 'list.finalize', id: listId, purchaseId, reuse } : { op: 'list.finalize', id: listId, purchaseId, reuse, marketId };
     let result = await this.backend.send([op]);
     if (result.kind === 'auth' && this.backend.refreshAuth) {
       const refreshed = await this.backend.refreshAuth();

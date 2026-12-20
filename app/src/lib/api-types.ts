@@ -155,6 +155,8 @@ export interface ShoppingList {
   id: string;
   name: string;
   limitCents: number | null;
+  /** Parte 3: mercado onde vai comprar ("Onde vou comprar"); ausente/null = sem mercado. */
+  marketId?: string | null;
   position: number;
   deletedAt: string | null;
   createdAt: string;
@@ -203,7 +205,70 @@ export interface Purchase {
   finishedAt: string;
   totalCents: number;
   limitCents: number | null;
+  /** Parte 3: mercado da compra (null se foi sem mercado ou o mercado foi apagado). */
+  marketId?: string | null;
+  /** Retrato do nome do mercado na hora de finalizar (fica mesmo se ele for apagado). */
+  marketName?: string | null;
   items: PurchaseItem[];
+}
+
+/* ===== Parte 3 — mercados e preços (contrato: docs/plano-parte-3.md, docs/api.md) ===== */
+
+/** Mercado da própria pessoa (até 30; apagar é definitivo). */
+export interface Market {
+  id: string;
+  name: string;
+  /** Observação opcional (ex.: bairro), até 80 caracteres. */
+  note: string | null;
+  position: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * Preço pago (tabela price_points). Só o "servidor" (banco ou simulado) guarda e lê esses
+ * registros: o app nunca os baixa inteiros — usa price_summary e item_suggestions.
+ */
+export interface PricePoint {
+  id: string;
+  purchaseId: string;
+  marketId: string | null;
+  marketName: string | null;
+  name: string;
+  nameKey: string;
+  unit: Unit;
+  /** kg para kg/g, L para L/ml; as outras unidades ficam como estão. */
+  baseUnit: Unit;
+  quantity: number;
+  /** Preço por unidade-BASE em centavos (g/ml × 1000). Pode passar de 2³¹ (é seguro até 2⁵³). */
+  unitPriceCents: number;
+  boughtAt: string;
+}
+
+/** Último preço pago de um produto (num mercado ou em qualquer um). */
+export interface PaidPrice {
+  unitPriceCents: number;
+  marketId: string | null;
+  marketName: string | null;
+  boughtAt: string;
+}
+
+/** Uma linha de price_summary: um produto (chave) numa unidade-base. */
+export interface PriceSummaryRow {
+  nameKey: string;
+  baseUnit: Unit;
+  /** O mais recente em qualquer mercado (ou sem mercado); `unit` = unidade em que foi comprado. */
+  last: PaidPrice & { unit: Unit };
+  /** O mais recente em cada mercado que ainda existe, do mais novo para o mais antigo. */
+  markets: (PaidPrice & { marketId: string })[];
+}
+
+/** Uma sugestão de item_suggestions (nome e unidade da compra mais recente). */
+export interface ItemSuggestion {
+  name: string;
+  unit: Unit;
+  times: number;
+  lastBoughtAt: string;
 }
 
 /** Tudo o que o usuário tem (leitura com select nas 4 tabelas). */
@@ -212,12 +277,16 @@ export interface ListsSnapshot {
   sections: ListSection[];
   items: ListItem[];
   purchases: Purchase[];
+  /** Parte 3: mercados da pessoa. */
+  markets: Market[];
+  /** Só no "servidor" simulado/de teste (o app não baixa os preços pagos). */
+  pricePoints?: PricePoint[];
 }
 
 /** Operações da RPC apply_list_ops — todas idempotentes. */
 export type ListOp =
-  | { op: 'list.create'; id: string; name: string; limitCents?: number | null; position?: number }
-  | { op: 'list.update'; id: string; name?: string; limitCents?: number | null; position?: number }
+  | { op: 'list.create'; id: string; name: string; limitCents?: number | null; position?: number; marketId?: string | null }
+  | { op: 'list.update'; id: string; name?: string; limitCents?: number | null; position?: number; marketId?: string | null }
   | { op: 'list.delete'; id: string }
   | { op: 'list.restore'; id: string }
   | { op: 'section.create'; id: string; listId: string; name: string; position?: number }
@@ -248,7 +317,11 @@ export type ListOp =
     }
   | { op: 'item.delete'; id: string }
   | { op: 'item.restore'; id: string }
-  | { op: 'list.finalize'; id: string; purchaseId: string; reuse: boolean }
+  /** marketId ausente = o da lista; null = compra sem mercado; um id = esse, só na compra. */
+  | { op: 'list.finalize'; id: string; purchaseId: string; reuse: boolean; marketId?: string | null }
+  | { op: 'market.create'; id: string; name: string; note?: string | null; position?: number }
+  | { op: 'market.update'; id: string; name?: string; note?: string | null; position?: number }
+  | { op: 'market.delete'; id: string }
   | { op: 'purchase.delete'; id: string }
   | { op: 'trash.empty' };
 

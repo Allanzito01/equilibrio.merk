@@ -1,4 +1,4 @@
-import type { ApiErrorCode, ApiResult, ApplyOpsResponse, ListsSnapshot } from './api-types';
+import type { ApiErrorCode, ApiResult, ApplyOpsResponse, ItemSuggestion, ListsSnapshot, PriceSummaryRow } from './api-types';
 import type { FunctionName } from './api';
 import {
   MOCK_PASSWORD,
@@ -12,6 +12,7 @@ import {
   type MockUser,
 } from './mock-store';
 import { applyOps, emptySnapshot, MAX_ROWS_PER_BATCH, OpError } from './lists/ops';
+import { priceSummaryFrom, ReadInputError, suggestionsFrom } from './lists/prices';
 import { USERNAME_MAX, USERNAME_MIN, USERNAME_PATTERN } from './validation';
 
 /*
@@ -139,7 +140,7 @@ function handle(name: FunctionName, body: unknown, db: MockDb): unknown {
           account: { username: me.username, role: me.role, status: me.status, createdAt: me.createdAt, lastSeenAt: me.lastSeenAt, termsVersion: '1.1' },
           messages: db.messages.filter((m) => m.senderId === me.id).map(({ senderId: _s, senderUsername: _u, id: _i, ...m }) => m),
           securityEvents: db.audit.filter((e) => e.targetId === me.id).map((e) => ({ event: e.event, createdAt: e.createdAt })),
-          ...(db.lists[me.id] ?? emptySnapshot()), // listas, sublistas, itens (inclusive lixeira) e compras
+          ...exportLists(db.lists[me.id] ?? emptySnapshot()), // listas, sublistas, itens, compras, mercados e preços
         };
       }
       if (action === 'delete') {
@@ -273,12 +274,25 @@ export async function mockCall<T>(name: FunctionName, body: unknown): Promise<Ap
 
 /* ===== Parte 2 — listas (mesmas regras da RPC apply_list_ops; ver lists/ops.ts) ===== */
 
+/** "Baixar meus dados": as listas e, na Parte 3, mercados e preços pagos (sem a chave interna). */
+function exportLists(s: ListsSnapshot) {
+  const { pricePoints = [], ...rest } = s;
+  return {
+    ...rest,
+    pricePoints: [...pricePoints]
+      .sort((a, b) => b.boughtAt.localeCompare(a.boughtAt))
+      .map(({ nameKey: _k, ...p }) => p),
+  };
+}
+
 /** Leitura simulada: o que o select nas 4 tabelas devolveria (só as linhas do próprio usuário). */
 export function mockListsFetch(): ApiResult<ListsSnapshot> {
   const db = loadDb();
   try {
     const me = caller(db);
-    return { ok: true, data: structuredClone(db.lists[me.id] ?? emptySnapshot()) };
+    // O select nas tabelas não traz os preços pagos (o app usa price_summary/item_suggestions).
+    const { pricePoints: _p, ...snapshot } = db.lists[me.id] ?? emptySnapshot();
+    return { ok: true, data: structuredClone(snapshot) };
   } catch (err) {
     const code = err instanceof MockError ? err.code : 'internal';
     return { ok: false, error: { code, message: (err instanceof MockError && err.message) || 'Algo deu errado.' } };
@@ -297,7 +311,7 @@ export function mockApplyListOps(ops: unknown): ApplyOpsResponse {
   const others = new Set(
     Object.entries(db.lists)
       .filter(([owner]) => owner !== me.id)
-      .flatMap(([, s]) => [...s.lists, ...s.sections, ...s.items, ...s.purchases].map((r) => r.id)),
+      .flatMap(([, s]) => [...s.lists, ...s.sections, ...s.items, ...s.purchases, ...(s.markets ?? [])].map((r) => r.id)),
   );
   try {
     const next = applyOps(db.lists[me.id] ?? emptySnapshot(), ops as never, {
@@ -312,4 +326,27 @@ export function mockApplyListOps(ops: unknown): ApplyOpsResponse {
     if (err instanceof OpError) return { ok: false, error: { code: err.code, message: err.message, opIndex: err.opIndex } };
     return { ok: false, error: { code: 'internal', message: 'Não foi possível salvar agora. Tente de novo.', opIndex: null } };
   }
+}
+
+/* ===== Parte 3 — leituras de preços (mesmas regras de price_summary/item_suggestions) ===== */
+
+function readRpc<T>(run: (s: ListsSnapshot) => T): ApiResult<T> {
+  const db = loadDb();
+  try {
+    const me = caller(db);
+    if (me.role === 'admin' || me.mustChangePassword) return { ok: true, data: run(emptySnapshot()) }; // igual ao banco: []
+    return { ok: true, data: run(db.lists[me.id] ?? emptySnapshot()) };
+  } catch (err) {
+    // ReadInputError = o HTTP 400 (22023) do banco; a tela trata como "sem dados".
+    const message = err instanceof ReadInputError || err instanceof MockError ? err.message : 'Algo deu errado.';
+    return { ok: false, error: { code: 'invalid_input', message } };
+  }
+}
+
+export function mockPriceSummary(keys: unknown[] | null): ApiResult<PriceSummaryRow[]> {
+  return readRpc((s) => priceSummaryFrom(s.pricePoints ?? [], s.markets ?? [], keys));
+}
+
+export function mockItemSuggestions(prefix: string): ApiResult<ItemSuggestion[]> {
+  return readRpc((s) => suggestionsFrom(s.pricePoints ?? [], prefix));
 }

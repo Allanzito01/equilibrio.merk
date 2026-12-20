@@ -4,12 +4,15 @@ import type {
   ListOpErrorCode,
   ListSection,
   ListsSnapshot,
+  Market,
+  PricePoint,
   Purchase,
   PurchaseItem,
   ShoppingList,
   Unit,
 } from '../api-types';
 import { cartTotal, isUnit, LIMIT_MAX_CENTS, lineCents, PRICE_MAX_CENTS, quantityProblem } from './money';
+import { basePriceCents, baseUnit, itemKey } from './prices';
 
 /*
  * Regras da RPC apply_list_ops (docs/plano-parte-2.md), em TypeScript puro.
@@ -34,6 +37,10 @@ export const MAX_PURCHASES = 500;
 export const LIST_NAME_MAX = 60;
 export const ITEM_NAME_MAX = 80;
 export const TRASH_DAYS = 30;
+/** Parte 3 (D1): mercados por conta, nome e observação. */
+export const MAX_MARKETS = 30;
+export const MARKET_NAME_MAX = 40;
+export const MARKET_NOTE_MAX = 80;
 
 export class OpError extends Error {
   constructor(
@@ -54,7 +61,14 @@ export interface ApplyContext {
   rowBudget?: number;
 }
 
-export const emptySnapshot = (): ListsSnapshot => ({ lists: [], sections: [], items: [], purchases: [] });
+export const emptySnapshot = (): ListsSnapshot => ({ lists: [], sections: [], items: [], purchases: [], markets: [] });
+
+/** Completa um retrato salvo antes da Parte 3 (sem `markets`). */
+export function withDefaults(s: ListsSnapshot): ListsSnapshot {
+  return Array.isArray(s.markets) ? s : { ...s, markets: [] };
+}
+
+const marketsOf = (s: ListsSnapshot): Market[] => s.markets ?? [];
 
 /* ---------- validação ---------- */
 
@@ -114,6 +128,28 @@ function limitValue(v: unknown): number | null {
 function priceValue(v: unknown): number | null {
   if (v === null || v === undefined) return null;
   return intIn(v, 0, PRICE_MAX_CENTS, 'Preço inválido (máximo R$ 999.999,99).');
+}
+
+/** Observação do mercado: ausente/null/só espaços → null; mesma limpeza dos nomes. */
+function noteValue(v: unknown): string | null {
+  if (v === null || v === undefined) return null;
+  const message = `A observação pode ter até ${MARKET_NOTE_MAX} caracteres.`;
+  if (typeof v !== 'string') bad(message);
+  const clean = cleanName(v);
+  if (!clean) return null;
+  if (charLength(clean) > MARKET_NOTE_MAX) bad(message);
+  return clean;
+}
+
+const marketNotFound = (): never => {
+  throw new OpError('not_found', 'Mercado não encontrado.');
+};
+
+/** marketId de lista/compra: null/ausente = sem mercado; senão precisa existir (e ser seu). */
+function marketRef(s: ListsSnapshot, v: unknown): Market | null {
+  if (v === null || v === undefined) return null;
+  const id = uuid(v, 'mercado');
+  return marketsOf(s).find((m) => m.id === id) ?? marketNotFound();
 }
 
 function unitValue(v: unknown): Unit {
@@ -187,8 +223,8 @@ function hardDeleteList(s: ListsSnapshot, listId: string): ListsSnapshot {
 
 /** Campos aceitos em cada op (campo desconhecido → invalid_input, como no banco). */
 const FIELDS: Record<ListOp['op'], readonly string[]> = {
-  'list.create': ['id', 'name', 'limitCents', 'position'],
-  'list.update': ['id', 'name', 'limitCents', 'position'],
+  'list.create': ['id', 'name', 'limitCents', 'position', 'marketId'],
+  'list.update': ['id', 'name', 'limitCents', 'position', 'marketId'],
   'list.delete': ['id'],
   'list.restore': ['id'],
   'section.create': ['id', 'listId', 'name', 'position'],
@@ -199,7 +235,10 @@ const FIELDS: Record<ListOp['op'], readonly string[]> = {
   'item.update': ['id', 'sectionId', 'name', 'quantity', 'unit', 'priceCents', 'checked', 'position'],
   'item.delete': ['id'],
   'item.restore': ['id'],
-  'list.finalize': ['id', 'purchaseId', 'reuse'],
+  'list.finalize': ['id', 'purchaseId', 'reuse', 'marketId'],
+  'market.create': ['id', 'name', 'note', 'position'],
+  'market.update': ['id', 'name', 'note', 'position'],
+  'market.delete': ['id'],
   'purchase.delete': ['id'],
   'trash.empty': [],
 };
@@ -227,6 +266,7 @@ function applyOne(s: ListsSnapshot, raw: ListOp, ctx: ApplyContext): ListsSnapsh
       const name = text(op.name, LIST_NAME_MAX, 'da lista');
       const limitCents = limitValue(op.limitCents);
       const position = optionalPosition(op.position) ?? nextPosition(s.lists);
+      const market = marketRef(s, op.marketId);
       if (s.lists.filter((l) => !l.deletedAt).length >= MAX_LISTS) {
         throw new OpError('limit_reached', `Você pode ter no máximo ${MAX_LISTS} listas. Apague uma para criar outra.`);
       }
@@ -236,7 +276,7 @@ function applyOne(s: ListsSnapshot, raw: ListOp, ctx: ApplyContext): ListsSnapsh
           `Você chegou a ${MAX_LISTS_TOTAL} listas, contando a lixeira. Esvazie a lixeira para criar mais.`,
         );
       }
-      const list: ShoppingList = { id, name, limitCents, position, deletedAt: null, createdAt: now, updatedAt: now };
+      const list: ShoppingList = { id, name, limitCents, marketId: market?.id ?? null, position, deletedAt: null, createdAt: now, updatedAt: now };
       return { ...s, lists: [...s.lists, list] };
     }
     case 'list.update': {
@@ -246,6 +286,7 @@ function applyOne(s: ListsSnapshot, raw: ListOp, ctx: ApplyContext): ListsSnapsh
       if (op.name !== undefined) patch.name = text(op.name, LIST_NAME_MAX, 'da lista');
       if (op.limitCents !== undefined) patch.limitCents = limitValue(op.limitCents);
       if (op.position !== undefined) patch.position = optionalPosition(op.position);
+      if (op.marketId !== undefined) patch.marketId = marketRef(s, op.marketId)?.id ?? null;
       return { ...s, lists: s.lists.map((l) => (l === list ? { ...l, ...patch, updatedAt: now } : l)) };
     }
     case 'list.delete': {
@@ -374,6 +415,8 @@ function applyOne(s: ListsSnapshot, raw: ListOp, ctx: ApplyContext): ListsSnapsh
       if (s.purchases.some((p) => p.id === purchaseId)) return s; // já finalizada (reenvio)
       guardNew(purchaseId);
       const list = liveList(s, listId);
+      // marketId ausente = o da lista; null = sem mercado; um id = esse (só na compra).
+      const market = 'marketId' in op ? marketRef(s, op.marketId) : marketRef(s, list.marketId ?? null);
       const live = s.items.filter((i) => i.listId === listId && isLiveItem(s, i));
       // Retrato: itens sem sublista primeiro; depois na ordem das sublistas e dos itens.
       const sectionPos = (sid: string | null) => (sid ? (s.sections.find((x) => x.id === sid)?.position ?? 0) : -Infinity);
@@ -396,16 +439,37 @@ function applyOne(s: ListsSnapshot, raw: ListOp, ctx: ApplyContext): ListsSnapsh
         finishedAt: now,
         totalCents: cartTotal(checked),
         limitCents: list.limitCents,
+        marketId: market?.id ?? null,
+        marketName: market?.name ?? null,
         items,
       };
+      // D3: um preço pago por item marcado COM preço (e com chave), no preço por unidade-base.
+      const paid: PricePoint[] = checked
+        .filter((i) => i.priceCents !== null && itemKey(i.name) !== null)
+        .map((i, n) => ({
+          id: `${purchaseId.slice(0, 24)}${(n + 1).toString(16).padStart(12, '0')}`,
+          purchaseId,
+          marketId: market?.id ?? null,
+          marketName: market?.name ?? null,
+          name: i.name,
+          nameKey: itemKey(i.name) as string,
+          unit: i.unit,
+          baseUnit: baseUnit(i.unit),
+          quantity: i.quantity,
+          unitPriceCents: basePriceCents(i.unit, i.priceCents as number),
+          boughtAt: now,
+        }));
       let purchases = [...s.purchases, purchase];
       if (purchases.length > MAX_PURCHASES) {
         purchases = [...purchases].sort((a, b) => a.finishedAt.localeCompare(b.finishedAt)).slice(purchases.length - MAX_PURCHASES);
       }
-      if (!op.reuse) return { ...hardDeleteList(s, listId), purchases };
+      const kept = new Set(purchases.map((p) => p.id));
+      const pricePoints = [...(s.pricePoints ?? []), ...paid].filter((p) => kept.has(p.purchaseId)); // saem com a compra
+      if (!op.reuse) return { ...hardDeleteList(s, listId), purchases, pricePoints };
       return {
         ...s,
         purchases,
+        pricePoints,
         items: s.items.map((i) =>
           i.listId === listId && !i.deletedAt ? { ...i, checked: false, priceCents: null, updatedAt: now } : i,
         ),
@@ -413,7 +477,47 @@ function applyOne(s: ListsSnapshot, raw: ListOp, ctx: ApplyContext): ListsSnapsh
     }
     case 'purchase.delete': {
       const id = uuid(op.id);
-      return { ...s, purchases: s.purchases.filter((p) => p.id !== id) };
+      if (!s.purchases.some((p) => p.id === id)) return s;
+      return {
+        ...s,
+        purchases: s.purchases.filter((p) => p.id !== id),
+        ...(s.pricePoints ? { pricePoints: s.pricePoints.filter((p) => p.purchaseId !== id) } : {}),
+      };
+    }
+
+    case 'market.create': {
+      const id = uuid(op.id);
+      guardNew(id);
+      const name = text(op.name, MARKET_NAME_MAX, 'do mercado');
+      const note = noteValue(op.note);
+      const position = optionalPosition(op.position) ?? nextPosition(marketsOf(s));
+      if (marketsOf(s).some((m) => m.id === id)) return s; // idempotente
+      if (marketsOf(s).length >= MAX_MARKETS) throw new OpError('limit_reached', `Você chegou ao limite de ${MAX_MARKETS} mercados.`);
+      const market: Market = { id, name, note, position, createdAt: now, updatedAt: now };
+      return { ...s, markets: [...marketsOf(s), market] };
+    }
+    case 'market.update': {
+      const id = uuid(op.id);
+      const patch: Partial<Market> = {};
+      if (op.name !== undefined) patch.name = text(op.name, MARKET_NAME_MAX, 'do mercado');
+      if ('note' in op) patch.note = noteValue(op.note);
+      if (op.position !== undefined) patch.position = optionalPosition(op.position);
+      const market = marketsOf(s).find((m) => m.id === id) ?? marketNotFound();
+      return { ...s, markets: marketsOf(s).map((m) => (m === market ? { ...m, ...patch, updatedAt: now } : m)) };
+    }
+    case 'market.delete': {
+      // Definitivo (sem lixeira): listas, compras e preços ficam sem o mercado (o nome do retrato fica).
+      const id = uuid(op.id);
+      if (!marketsOf(s).some((m) => m.id === id)) return s;
+      const clear = <T extends { marketId?: string | null }>(rows: T[]): T[] =>
+        rows.map((r) => (r.marketId === id ? { ...r, marketId: null } : r));
+      return {
+        ...s,
+        markets: marketsOf(s).filter((m) => m.id !== id),
+        lists: clear(s.lists),
+        purchases: clear(s.purchases),
+        ...(s.pricePoints ? { pricePoints: clear(s.pricePoints) } : {}),
+      };
     }
     case 'trash.empty': {
       let next = s;
@@ -448,7 +552,8 @@ export function applyOps(snapshot: ListsSnapshot, ops: readonly ListOp[], ctx: A
       const next = applyOne(state, op, ctx);
       // trash.empty não conta no orçamento (igual ao banco); todas as outras contam o que alteram.
       if (ctx.rowBudget !== undefined && op.op !== 'trash.empty') {
-        rows += rowsChanged(state, next);
+        // market.delete conta 1: zerar o mercado de listas/compras/preços (a FK) fica fora (igual ao banco).
+        rows += op.op === 'market.delete' ? (next === state ? 0 : 1) : rowsChanged(state, next);
         if (rows > ctx.rowBudget) throw new OpError('batch_too_large', 'Alterações demais de uma vez. Tente de novo em partes.');
       }
       state = next;
@@ -464,9 +569,9 @@ export function applyOps(snapshot: ListsSnapshot, ops: readonly ListOp[], ctx: A
 export function rowsChanged(before: ListsSnapshot, after: ListsSnapshot): number {
   if (before === after) return 0;
   let count = 0;
-  for (const key of ['lists', 'sections', 'items', 'purchases'] as const) {
-    const prev: readonly { id: string }[] = before[key];
-    const next: readonly { id: string }[] = after[key];
+  for (const key of ['lists', 'sections', 'items', 'purchases', 'markets', 'pricePoints'] as const) {
+    const prev: readonly { id: string }[] = before[key] ?? [];
+    const next: readonly { id: string }[] = after[key] ?? [];
     if (prev === next) continue;
     const old = new Map(prev.map((r) => [r.id, r]));
     for (const row of next) {

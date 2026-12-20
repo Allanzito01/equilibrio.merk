@@ -42,6 +42,7 @@ export function HistoryPage() {
                   <span className="list-card__name">{p.listName}</span>
                   <span className="meta">
                     {formatDateTime(p.finishedAt)} · {p.items.length === 1 ? '1 item' : `${p.items.length} itens`}
+                    {p.marketName ? ` · ${p.marketName}` : ''}
                   </span>
                   <span className="list-card__total">
                     {formatBRL(p.totalCents)} {isOver(p) && <Badge variant="danger">acima do limite</Badge>}
@@ -89,7 +90,10 @@ export function PurchasePage() {
         {purchase && (
           <>
             <div className="card stack-sm">
-              <p className="meta">Finalizada em {formatDateTime(purchase.finishedAt)}</p>
+              <p className="meta">
+                Finalizada em {formatDateTime(purchase.finishedAt)}
+                {purchase.marketName ? ` · ${purchase.marketName}` : ''}
+              </p>
               <p className="purchase__total">
                 Total <strong>{formatBRL(purchase.totalCents)}</strong>
               </p>

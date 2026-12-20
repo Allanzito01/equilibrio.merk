@@ -40,6 +40,7 @@ export default defineConfig({
     { name: 'a11y', testMatch: /a11y\.spec\.ts/, use: { ...phone, baseURL: `http://localhost:${MOCK_PORT}` } },
     { name: 'screenshots-p1', testMatch: /screens-p1\.spec\.ts/, use: { ...capture, baseURL: `http://localhost:${MOCK_PORT}` } },
     { name: 'screenshots-p2', testMatch: /screens-p2\.spec\.ts/, use: { ...capture, baseURL: `http://localhost:${MOCK_PORT}` } },
+    { name: 'screenshots-p3', testMatch: /screens-p3\.spec\.ts/, use: { ...capture, baseURL: `http://localhost:${MOCK_PORT}` } },
   ],
   webServer: [
     {
