@@ -433,3 +433,48 @@ describe('LST-4 · integridade', () => {
     assert.deepEqual((await row('purchases', p)).items.map((/** @type {any} */ i) => i.name), ['Alface']);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Re-verificação v0.6.1 (0013/0014): a ponte SECURITY DEFINER do limite de lotes não pode
+// ser usada contra outra conta nem trancar a própria por mais de 1 minuto.
+/** Igual a apply, mas SEM zerar o contador de lotes (para testar o limite). @param {string} who @param {unknown} ops */
+async function rawApply(who, ops) {
+  const [r] = await asUser(db, who, (d) => rows(d, 'select public.apply_list_ops($1::jsonb) as r', [JSON.stringify(ops)]));
+  return r.r;
+}
+/** @param {string} who @param {unknown[]} ops */
+async function rawOk(who, ops) {
+  const r = await rawApply(who, ops);
+  assert.deepEqual(r, { ok: true, applied: ops.length }, JSON.stringify(r));
+}
+
+describe('LST-5 · re-verificação: limite de lotes (app_private.list_ops_rate_hit)', () => {
+  it('a ponte só conta a PRÓPRIA conta: chamá-la direto não afeta outra pessoa; anon nem alcança', async () => {
+    const x = await createUser(db, 'rv.rate.x', { status: 'active' });
+    const y = await createUser(db, 'rv.rate.y', { status: 'active' });
+    await assert.rejects(as(db, { role: 'anon' }, (d) => d.query('select app_private.list_ops_rate_hit()')), /permission denied/);
+    // Com SQL cru (o PostgREST não expõe app_private), x gasta o próprio limite…
+    for (let i = 0; i < 61; i++) await asUser(db, x, (d) => d.query('select app_private.list_ops_rate_hit()'));
+    err(await rawApply(x, [{ op: 'trash.empty' }]), 'rate_limited');
+    // …e y segue normal: a chave é o auth.uid() de quem chama, não um parâmetro.
+    await rawOk(y, [{ op: 'list.create', id: randomUUID(), name: 'livre' }]);
+    const keys = await rows(db, `select key, hits from public.rate_limits where bucket = 'list_ops' and key = any($1)`, [[x, y]]);
+    assert.deepEqual(keys.map((k) => k.key).sort(), [x, y].sort());
+    assert.equal(keys.find((k) => k.key === y).hits, 1);
+    const [{ n }] = await rows(db, `select pronargs as n from pg_proc where proname = 'list_ops_rate_hit'`);
+    assert.equal(n, 0, 'sem parâmetros: não dá para escolher outra chave');
+  });
+
+  it('recusas não estendem a espera: passado 1 minuto do início da janela, o envio volta (fila offline não fica presa)', async () => {
+    const z = await createUser(db, 'rv.rate.z', { status: 'active' });
+    for (let i = 0; i < 60; i++) await rawOk(z, [{ op: 'trash.empty' }]);
+    for (let i = 0; i < 10; i++) err(await rawApply(z, [{ op: 'trash.empty' }]), 'rate_limited'); // a fila tentando de novo
+    await db.query(`update public.rate_limits set window_start = window_start - interval '61 seconds' where bucket = 'list_ops' and key = $1`, [z]);
+    await rawOk(z, [{ op: 'list.create', id: randomUUID(), name: 'voltou' }]);
+  });
+
+  it('[QA-26, lado do banco] \\u0000 num nome é recusado pelo jsonb ANTES da RPC (22P05): não há envelope {ok:false}', async () => {
+    const body = JSON.stringify([{ op: 'list.create', id: randomUUID(), name: 'Colado\u0000do app' }]);
+    await assert.rejects(db.query('select $1::jsonb', [body]), (e) => /** @type {any} */ (e).code === '22P05');
+  });
+});

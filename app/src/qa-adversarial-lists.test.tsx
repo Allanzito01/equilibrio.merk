@@ -204,3 +204,177 @@ describe('ADV-L3 · leitura completa e fila offline sem perda', () => {
     expect(server.snapshot.lists.map((l) => l.name)).toEqual(['A', 'B']);
   });
 });
+
+/*
+ * Re-verificação v0.6.1 (docs/reviews/p2.md, "Re-verificação das correções"): as correções
+ * de QA-17/QA-18 não podem criar laço infinito nem perder ops; achado novo QA-26.
+ */
+describe('ADV-L4 · re-verificação: sem laço e sem perda nos caminhos novos da fila', () => {
+  /** Sublista com 300 itens no servidor falso (cada apagar/restaurar mexe em 301 linhas). */
+  function bigSection(): { server: FakeListsBackend; S: string } {
+    const L = id(40);
+    const S = id(41);
+    const ops: ListOp[] = [
+      { op: 'list.create', id: L, name: 'Grande' },
+      { op: 'section.create', id: S, listId: L, name: 'S' },
+      ...Array.from({ length: 300 }, (_, n): ListOp => ({
+        op: 'item.create', id: `72000000-0000-4000-8000-${String(n).padStart(12, '0')}`, listId: L, sectionId: S,
+        name: `i${n}`, quantity: 1, unit: 'un',
+      })),
+    ];
+    const snap = applyOps(applyOps(emptySnapshot(), ops.slice(0, 200), { now: NOW }), ops.slice(200), { now: NOW });
+    return { server: new FakeListsBackend(snap), S };
+  }
+
+  it('batch_too_large: 50 ops pesadas dividem o lote, TODAS chegam ao servidor e o número de chamadas é pequeno', async () => {
+    const { server, S } = bigSection();
+    const store = new ListsStore('ana', server);
+    await store.refresh();
+    server.offline = true; // enfileira sem enviar
+    const toggles: ListOp[] = [];
+    for (let i = 0; i < 25; i++) toggles.push({ op: 'section.delete', id: S }, { op: 'section.restore', id: S });
+    for (const op of toggles) expect(store.mutate([op])).toEqual({ ok: true });
+    await store.flush(); // termina o envio que falhou por rede
+    server.offline = false;
+    server.sent = [];
+    await store.flush();
+    expect(store.getState().pending).toBe(0);
+    expect(store.getState().notices).toEqual([]); // nada descartado
+    // Cada lote aceito tem no máximo 9 ops de 301 linhas (≤ 3000); as recusas reenviam o prefixo.
+    const accepted = server.sent.filter((b) => b.length <= 9);
+    expect(accepted.flat()).toHaveLength(50);
+    expect(server.sent.length).toBeLessThan(20);
+    expect(server.snapshot.sections.find((x) => x.id === S)?.deletedAt).toBeNull();
+    store.stop();
+  });
+
+  it('batch_too_large com opIndex fora do lote (resposta incoerente) não apaga nada nem entra em laço', async () => {
+    let calls = 0;
+    const weird: ListsBackend = {
+      fetchAll: async () => ({ kind: 'ok', snapshot: emptySnapshot() }),
+      async send(ops) {
+        calls += 1;
+        return interpretRpc({ ok: false, error: { code: 'batch_too_large', message: 'x', opIndex: ops.length + 5 } }, null, 200);
+      },
+    };
+    const store = new ListsStore('ana', weird);
+    store.mutate([{ op: 'list.create', id: id(50), name: 'A' }]);
+    await store.flush();
+    await store.flush();
+    store.stop();
+    expect(calls).toBeLessThanOrEqual(3); // 1 do mutate + 1 por flush, sem repetir dentro do mesmo flush
+    expect(store.getState().pending).toBe(1);
+  });
+
+  it('rate_limited (60 lotes/min): a fila fica, nada é descartado e vai quando o limite libera', async () => {
+    let limited = true;
+    let calls = 0;
+    const server = new FakeListsBackend();
+    const limiter: ListsBackend = {
+      fetchAll: () => server.fetchAll(),
+      async send(ops) {
+        calls += 1;
+        if (limited) return interpretRpc({ ok: false, error: { code: 'rate_limited', message: 'Muitas alterações seguidas. Aguarde um minuto.', opIndex: null } }, null, 200);
+        return server.send(ops);
+      },
+    };
+    const store = new ListsStore('ana', limiter);
+    for (let n = 0; n < 12; n++) store.mutate([{ op: 'list.create', id: id(60 + n), name: `L${n}` }]);
+    await store.flush();
+    const whileLimited = calls;
+    expect(store.getState().pending).toBe(12);
+    expect(store.getState().notices).toEqual([]);
+    expect(whileLimited).toBeLessThanOrEqual(13); // no máximo 1 chamada por alteração: sem laço apertado
+    limited = false;
+    await store.sync();
+    store.stop();
+    expect(store.getState().pending).toBe(0);
+    expect(server.snapshot.lists).toHaveLength(12);
+  });
+
+  it('401 para sempre com refresh "ok": no máximo 2 envios por flush e a fila fica (sem laço de refresh)', async () => {
+    let sends = 0;
+    let refreshes = 0;
+    const broken: ListsBackend = {
+      fetchAll: async () => ({ kind: 'ok', snapshot: emptySnapshot() }),
+      async send() {
+        sends += 1;
+        return interpretRpc(null, { message: 'JWT expired' }, 401);
+      },
+      async refreshAuth() {
+        refreshes += 1;
+        return 'ok';
+      },
+    };
+    const store = new ListsStore('ana', broken);
+    store.mutate([{ op: 'list.create', id: id(80), name: 'A' }]);
+    await store.flush();
+    store.stop();
+    expect(sends).toBe(2);
+    expect(refreshes).toBe(1);
+    expect(store.getState().pending).toBe(1);
+  });
+
+  it.fails('[QA-26] uma op que o PostgREST recusa ANTES da RPC (400: \\u0000 no nome) não trava as outras alterações da fila', async () => {
+    // O banco recusa \u0000 em jsonb (22P05) antes de a RPC rodar: a resposta é HTTP 400, fora do
+    // envelope. Desde o QA-17 isso é "tentar de novo", e a mesma op volta no início de todo lote.
+    const server = new FakeListsBackend();
+    const postgrest400: ListsBackend = {
+      fetchAll: () => server.fetchAll(),
+      async send(ops) {
+        if (JSON.stringify(ops).includes('\\u0000')) {
+          return interpretRpc(null, { code: '22P05', message: 'unsupported Unicode escape sequence' }, 400);
+        }
+        return server.send(ops);
+      },
+    };
+    const store = new ListsStore('ana', postgrest400);
+    store.mutate([{ op: 'list.create', id: id(90), name: 'Antes' }]);
+    // O nome vai para a fila como foi digitado/colado (as telas só fazem trim()).
+    expect(store.mutate([{ op: 'list.create', id: id(91), name: 'Colado\u0000do app' }])).toEqual({ ok: true });
+    store.mutate([{ op: 'list.create', id: id(92), name: 'Depois' }]);
+    for (let i = 0; i < 5; i++) await store.sync();
+    store.stop();
+    expect(server.snapshot.lists.map((l) => l.name)).toEqual(expect.arrayContaining(['Antes', 'Depois']));
+  });
+});
+
+describe('ADV-L5 · re-verificação: fila guardada depois que a sessão acaba (QA-20)', () => {
+  it.fails('[QA-25] a fila guardada é da CONTA, não do nome de usuário: conta excluída e nome reusado não recebem a fila antiga', async () => {
+    // A conta "ana" fica sem sessão com 1 alteração pendente (a fila fica, QA-20). O admin
+    // exclui a conta; o username volta a ficar livre (profiles_username_key) e uma pessoa nova
+    // se cadastra como "ana" no mesmo aparelho. O dono da fila é só o username.
+    localStorage.setItem(QUEUE_KEY, JSON.stringify({ owner: 'ana', data: [{ op: 'list.create', id: id(95), name: 'Remédios da Ana' }] }));
+    const newAccount = new FakeListsBackend();
+    const store = new ListsStore('ana', newAccount);
+    store.start();
+    await store.flush();
+    store.stop();
+    expect(newAccount.sent.flat()).toEqual([]);
+  });
+});
+
+describe('ADV-L6 · re-verificação: limite de 60 lotes/min × uso normal', () => {
+  it.fails('[QA-27] marcar 90 itens no mercado em 1 minuto (1,5 por segundo) não passa de 60 envios', async () => {
+    // Cada mutate chama flush() na hora; só junta ops se um envio já estiver em andamento.
+    // Com a resposta mais rápida que o intervalo entre toques, cada toque vira 1 lote.
+    const L = id(96);
+    const itemIds = Array.from({ length: 90 }, (_, n) => `73000000-0000-4000-8000-${String(n).padStart(12, '0')}`);
+    const server = new FakeListsBackend(
+      applyOps(
+        emptySnapshot(),
+        [{ op: 'list.create', id: L, name: 'Mercado' }, ...itemIds.map((iid): ListOp => ({ op: 'item.create', id: iid, listId: L, sectionId: null, name: iid.slice(-3), quantity: 1, unit: 'un' }))],
+        { now: NOW },
+      ),
+    );
+    const store = new ListsStore('ana', server);
+    await store.refresh();
+    server.sent = [];
+    for (const iid of itemIds) {
+      store.mutate([{ op: 'item.update', id: iid, checked: true }]);
+      await store.flush(); // a resposta chega antes do próximo toque
+    }
+    store.stop();
+    expect(server.sent.length).toBeLessThanOrEqual(60);
+  });
+});
