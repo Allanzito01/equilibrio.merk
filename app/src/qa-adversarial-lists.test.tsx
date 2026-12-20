@@ -315,7 +315,7 @@ describe('ADV-L4 · re-verificação: sem laço e sem perda nos caminhos novos d
     expect(store.getState().pending).toBe(1);
   });
 
-  it.fails('[QA-26] uma op que o PostgREST recusa ANTES da RPC (400: \\u0000 no nome) não trava as outras alterações da fila', async () => {
+  it('[QA-26] uma op que o PostgREST recusa ANTES da RPC (400: \\u0000 no nome) não trava as outras alterações da fila', async () => {
     // O banco recusa \u0000 em jsonb (22P05) antes de a RPC rodar: a resposta é HTTP 400, fora do
     // envelope. Desde o QA-17 isso é "tentar de novo", e a mesma op volta no início de todo lote.
     const server = new FakeListsBackend();
@@ -340,7 +340,7 @@ describe('ADV-L4 · re-verificação: sem laço e sem perda nos caminhos novos d
 });
 
 describe('ADV-L5 · re-verificação: fila guardada depois que a sessão acaba (QA-20)', () => {
-  it.fails('[QA-25] a fila guardada é da CONTA, não do nome de usuário: conta excluída e nome reusado não recebem a fila antiga', async () => {
+  it('[QA-25] a fila guardada é da CONTA, não do nome de usuário: conta excluída e nome reusado não recebem a fila antiga', async () => {
     // A conta "ana" fica sem sessão com 1 alteração pendente (a fila fica, QA-20). O admin
     // exclui a conta; o username volta a ficar livre (profiles_username_key) e uma pessoa nova
     // se cadastra como "ana" no mesmo aparelho. O dono da fila é só o username.
@@ -355,7 +355,7 @@ describe('ADV-L5 · re-verificação: fila guardada depois que a sessão acaba (
 });
 
 describe('ADV-L6 · re-verificação: limite de 60 lotes/min × uso normal', () => {
-  it.fails('[QA-27] marcar 90 itens no mercado em 1 minuto (1,5 por segundo) não passa de 60 envios', async () => {
+  it('[QA-27] marcar 90 itens no mercado em 1 minuto (1,5 por segundo) não passa de 60 envios', async () => {
     // Cada mutate chama flush() na hora; só junta ops se um envio já estiver em andamento.
     // Com a resposta mais rápida que o intervalo entre toques, cada toque vira 1 lote.
     const L = id(96);

@@ -3,7 +3,20 @@ import type { ListOp } from '../api-types';
 import { FakeListsBackend } from '../../test/render';
 import { interpretRpc, type SendResult } from './backend';
 import { emptySnapshot } from './ops';
-import { BATCH_SIZE, CACHE_KEY, clearListsStorage, ListsStore, OFFLINE_FINALIZE, pendingInStorage, QUEUE_KEY } from './store';
+import {
+  BATCH_SIZE,
+  CACHE_KEY,
+  clearListsStorage,
+  DEBOUNCE_MS,
+  expireKeptQueue,
+  KEPT_QUEUE_MS,
+  ListsStore,
+  MIN_INTERVAL_MS,
+  OFFLINE_FINALIZE,
+  pendingInStorage,
+  QUEUE_KEY,
+  RATE_WINDOW_MS,
+} from './store';
 
 const id = (n: number) => `50000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const L = id(1);
@@ -97,7 +110,7 @@ describe('fila offline', () => {
     store.mutate([createList(2, 'Outra')]);
     await settle(store);
     backend.offline = false;
-    await store.flush();
+    await store.sync();
     expect(backend.snapshot.lists.map((l) => l.name)).toEqual(['Outra']);
     expect(store.getState().pending).toBe(0);
     expect(store.getState().notices).toHaveLength(1);
@@ -177,7 +190,7 @@ describe('fila offline', () => {
     store.start();
     await vi.advanceTimersByTimeAsync(0);
     store.mutate([createList()]);
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS); // 1º envio: depois de juntar os toques
     let tries = 1;
     const count = vi.spyOn(backend, 'send');
     for (const wait of [5_000, 15_000, 60_000, 300_000, 300_000]) {
@@ -310,19 +323,161 @@ describe('QA-20 · sessão que acaba sozinha', () => {
   });
 
   it('o mesmo usuário entra: a fila guardada é enviada; outra conta: é apagada', async () => {
-    localStorage.setItem(QUEUE_KEY, JSON.stringify({ owner: 'ana', data: [createList(1, 'Guardada')] }));
-    const bia = new ListsStore('bia', new FakeListsBackend());
+    const queued = (owner: string) => JSON.stringify({ v: 2, owner, keptAt: Date.now(), data: [createList(1, 'Guardada')] });
+    localStorage.setItem(QUEUE_KEY, queued('id-ana'));
+    const bia = new ListsStore({ userId: 'id-bia', username: 'bia' }, new FakeListsBackend());
     expect(bia.getState().pending).toBe(0);
     expect(localStorage.getItem(QUEUE_KEY)).toBeNull(); // de outro dono: sai do aparelho
 
-    localStorage.setItem(QUEUE_KEY, JSON.stringify({ owner: 'ana', data: [createList(1, 'Guardada')] }));
+    localStorage.setItem(QUEUE_KEY, queued('id-ana'));
     const backend = new FakeListsBackend();
-    const ana = new ListsStore('ana', backend);
+    const ana = new ListsStore({ userId: 'id-ana', username: 'ana' }, backend);
     expect(ana.getState().pending).toBe(1);
     ana.start();
     await settle(ana);
     expect(backend.snapshot.lists.map((l) => l.name)).toEqual(['Guardada']);
     ana.stop();
+  });
+});
+
+describe('QA-25 · o dono dos dados no aparelho é a conta (user.id)', () => {
+  const legacy = (owner: string) => JSON.stringify({ owner, data: [createList(1, 'Do formato antigo')] });
+
+  it('migra a chave antiga (dono = username) para o id da mesma pessoa, sem perder a fila', () => {
+    localStorage.setItem(QUEUE_KEY, legacy('ana'));
+    const store = new ListsStore({ userId: 'id-ana', username: 'ana' }, new FakeListsBackend());
+    expect(store.getState().pending).toBe(1);
+    expect(JSON.parse(localStorage.getItem(QUEUE_KEY) ?? '{}')).toMatchObject({ v: 2, owner: 'id-ana' });
+  });
+
+  it('a mesma conta com outro id (nome reusado depois de excluir a conta) não recebe a fila', async () => {
+    localStorage.setItem(QUEUE_KEY, JSON.stringify({ v: 2, owner: 'id-ana-antiga', data: [createList(1, 'Remédios')] }));
+    const backend = new FakeListsBackend();
+    const store = new ListsStore({ userId: 'id-ana-nova', username: 'ana' }, backend);
+    expect(store.getState().pending).toBe(0);
+    await store.sync();
+    expect(backend.sent.flat()).toEqual([]);
+    expect(localStorage.getItem(QUEUE_KEY)).not.toContain('Remédios');
+  });
+
+  it('a fila guardada vale 30 dias: depois disso é apagada ao abrir o app', () => {
+    const now = Date.parse('2026-12-19T12:00:00Z');
+    localStorage.setItem(QUEUE_KEY, JSON.stringify({ v: 2, owner: 'id-ana', data: [createList()] }));
+    clearListsStorage({ keepPending: true, now }); // sessão acabou sozinha: marca a data
+    expect(JSON.parse(localStorage.getItem(QUEUE_KEY) ?? '{}').keptAt).toBe(now);
+    expireKeptQueue(now + KEPT_QUEUE_MS); // no limite: ainda vale
+    expect(pendingInStorage()).toBe(1);
+    expireKeptQueue(now + KEPT_QUEUE_MS + 1);
+    expect(localStorage.getItem(QUEUE_KEY)).toBeNull();
+  });
+
+  it('fila do formato antigo, sem data, passa a contar os 30 dias ao abrir o app', () => {
+    const now = Date.parse('2026-12-19T12:00:00Z');
+    localStorage.setItem(QUEUE_KEY, legacy('ana'));
+    expireKeptQueue(now);
+    expect(JSON.parse(localStorage.getItem(QUEUE_KEY) ?? '{}').keptAt).toBe(now);
+    expireKeptQueue(now + KEPT_QUEUE_MS + 1);
+    expect(localStorage.getItem(QUEUE_KEY)).toBeNull();
+  });
+});
+
+describe('QA-27 · juntar toques e respeitar o limite de 60 lotes/min', () => {
+  it('toques seguidos viram 1 envio (700 ms depois do último, no máximo 1 s depois do primeiro)', async () => {
+    vi.useFakeTimers();
+    const backend = new FakeListsBackend();
+    const store = new ListsStore('ana', backend);
+    store.mutate([createList(1, 'A')]);
+    await vi.advanceTimersByTimeAsync(400);
+    store.mutate([createList(2, 'B')]);
+    await vi.advanceTimersByTimeAsync(400);
+    store.mutate([createList(3, 'C')]); // 800 ms desde o 1º: o teto de 1 s manda às 1000 ms
+    expect(backend.sent).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(199);
+    expect(backend.sent).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(backend.sent).toEqual([[createList(1, 'A'), createList(2, 'B'), createList(3, 'C')]]);
+    store.stop();
+  });
+
+  it(`no máximo 1 envio por segundo: 90 toques em 60 s geram ≤ 60 chamadas e nenhum aviso`, async () => {
+    vi.useFakeTimers();
+    const backend = new FakeListsBackend();
+    const store = new ListsStore('ana', backend);
+    for (let n = 0; n < 90; n++) {
+      store.mutate([n === 0 ? createList() : { op: 'list.update', id: L, name: `N${n}` }]);
+      await vi.advanceTimersByTimeAsync(667);
+    }
+    await vi.advanceTimersByTimeAsync(MIN_INTERVAL_MS);
+    expect(backend.sent.length).toBeLessThanOrEqual(60);
+    expect(backend.sent.flat()).toHaveLength(90);
+    expect(backend.snapshot.lists[0]?.name).toBe('N89');
+    expect(store.getState()).toMatchObject({ pending: 0, stuck: false, notices: [] });
+    store.stop();
+  });
+
+  it('rate_limited espera a janela de 60 s e não conta para o aviso de envio atrasado', async () => {
+    vi.useFakeTimers();
+    const backend = new FakeListsBackend();
+    const real = backend.send.bind(backend);
+    let limited = true;
+    let calls = 0;
+    backend.send = async (ops) => {
+      calls += 1;
+      return limited ? interpretRpc({ ok: false, error: { code: 'rate_limited', message: 'x', opIndex: null } }, null, 200) : real(ops);
+    };
+    const store = new ListsStore('ana', backend);
+    store.start();
+    await vi.advanceTimersByTimeAsync(0);
+    store.mutate([createList()]);
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    expect(calls).toBe(1);
+    for (let n = 0; n < 20; n++) {
+      store.mutate([{ op: 'list.update', id: L, name: `N${n}` }]); // tocar de novo não reenvia
+      window.dispatchEvent(new Event('online')); // nem a volta da conexão, dentro da janela
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect(calls).toBe(1);
+    expect(store.getState().stuck).toBe(false);
+    limited = false;
+    await vi.advanceTimersByTimeAsync(RATE_WINDOW_MS);
+    expect(calls).toBe(2);
+    expect(store.getState().pending).toBe(0);
+    expect(store.getState().notices).toEqual([]);
+    store.stop();
+  });
+});
+
+describe('QA-26 · op que o PostgREST recusa antes da RPC', () => {
+  it('o nome vai limpo para a fila (sem \\u0000 nem surrogate solto)', () => {
+    const store = new ListsStore('ana', new FakeListsBackend());
+    store.mutate([createList(1, '  Colado\u0000do\ud800app  ')]);
+    store.stop();
+    const queued = JSON.parse(localStorage.getItem(QUEUE_KEY) ?? '{}').data as { name: string }[];
+    expect(queued[0]?.name).toBe('Colado do app');
+  });
+
+  it('400 fora do envelope: divide o lote até isolar; a op sozinha sai com aviso e as outras chegam', async () => {
+    const backend = new FakeListsBackend();
+    const real = backend.send.bind(backend);
+    let calls = 0;
+    backend.send = async (ops) => {
+      calls += 1;
+      return ops.some((op) => (op as { name?: string }).name === 'Ruim') ? interpretRpc(null, { message: 'bad' }, 400) : real(ops);
+    };
+    backend.offline = true;
+    const store = new ListsStore('ana', backend);
+    store.mutate(Array.from({ length: 8 }, (_, n) => createList(n + 1, n === 5 ? 'Ruim' : `L${n}`)));
+    await settle(store);
+    backend.offline = false;
+    await store.sync();
+    expect(backend.snapshot.lists.map((l) => l.name)).toEqual(['L0', 'L1', 'L2', 'L3', 'L4', 'L6', 'L7']);
+    expect(store.getState().pending).toBe(0);
+    expect(store.getState().notices).toHaveLength(1);
+    expect(calls).toBeLessThan(12);
+  });
+
+  it.each([413, 422])('%i fora do envelope também divide', (status) => {
+    expect(interpretRpc(null, { message: 'x' }, status)).toEqual({ kind: 'bad_request', status });
   });
 });
 

@@ -313,6 +313,9 @@ describe('QA-22 · nomes iguais ao banco', () => {
     expect(cleanName('  a\u0085b\u009fc\td\n\re  ')).toBe('a b c d e');
     expect(cleanName('a\u00a0\u00a0b')).toBe('a\u00a0\u00a0b'); // NBSP fica, como no banco
     expect(cleanName('a\u0000\u007f b')).toBe('a b');
+    // QA-26: surrogate solto (o jsonb recusa a requisição inteira) vira espaço; emoji inteiro fica
+    expect(cleanName('a\ud800b\udc00c')).toBe('a b c');
+    expect(cleanName('🛒 ok')).toBe('🛒 ok');
   });
 
   it('item em sublista que está na lixeira: not_found, como o banco', () => {

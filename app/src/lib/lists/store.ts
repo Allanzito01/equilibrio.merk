@@ -1,16 +1,21 @@
 import type { ListOp, ListsSnapshot } from '../api-types';
 import { friendlyError } from '../errors';
 import type { ListsBackend } from './backend';
-import { applyOps, applyOpsLenient, emptySnapshot, isLiveItem, OpError } from './ops';
+import { applyOps, applyOpsLenient, emptySnapshot, isLiveItem, OpError, withCleanNames } from './ops';
 
 /*
  * Listas no aparelho + fila de alterações (modo sem internet).
- *  - O último retrato do servidor e a fila ficam no localStorage, ligados ao usuário.
+ *  - O último retrato do servidor e a fila ficam no localStorage, ligados à CONTA (user.id, o
+ *    `sub` do JWT — QA-25; a chave antiga, por username, é migrada para o mesmo usuário).
  *  - A tela mostra: retrato do servidor + fila aplicada por cima (atualização otimista).
- *  - A fila é enviada em lotes de até 50 ops a cada alteração, ao voltar a conexão (online),
- *    ao voltar para a aba (visibilitychange) e, enquanto falhar, com espera crescente
- *    (5 s, 15 s, 60 s e depois a cada 5 min). As ops são idempotentes: reenviar um lote que
- *    talvez tenha chegado não repete efeitos.
+ *  - Toda op entra na fila com o nome já limpo (cleanName, igual ao banco — QA-26).
+ *  - Envio (QA-27): as alterações são juntadas — 700 ms depois do último toque, no máximo 1 s
+ *    depois da primeira pendente, e no máximo 1 envio por segundo. Também ao voltar a conexão
+ *    (online) ou a aba (visibilitychange) e, enquanto falhar, com espera crescente (5 s, 15 s,
+ *    60 s e depois a cada 5 min). `rate_limited` espera a janela de 60 s e não conta como falha.
+ *    Lotes de até 50 ops; as ops são idempotentes (reenviar não repete efeitos).
+ *  - HTTP 400/413/422 fora do envelope (o PostgREST recusou o corpo antes da RPC — QA-26):
+ *    lote > 1 → envia a metade da frente até isolar; 1 op → ela sai com aviso de op inválida.
  *  - QA-17: só sai da fila a op que o servidor apontou como inválida (ok:false + opIndex +
  *    invalid_input/not_found/limit_reached/nothing_checked), com aviso; as outras são reenviadas.
  *    batch_too_large (orçamento de linhas do lote) com opIndex k > 0 divide o lote em ops[0..k-1]
@@ -22,6 +27,7 @@ import { applyOps, applyOpsLenient, emptySnapshot, isLiveItem, OpError } from '.
  *  - Finalizar exige internet (não entra na fila) e reusa o mesmo purchaseId até dar certo.
  *  - Sair pelo botão apaga cache e fila. Sessão que acaba sozinha (QA-20) apaga o cache e só
  *    guarda a fila se houver pendências, até o MESMO usuário entrar; outra conta apaga tudo.
+ *    A fila guardada vale 30 dias (QA-25): depois disso é apagada ao abrir o app.
  */
 
 export const CACHE_KEY = 'equilibrio-merk-lists-cache';
@@ -32,6 +38,14 @@ export const BATCH_SIZE = 50;
 export const BACKOFF_MS = [5_000, 15_000, 60_000, 300_000] as const;
 /** Falhas seguidas até o aviso fixo de "não foi possível enviar". */
 export const STUCK_AFTER = 10;
+/** Juntar toques (QA-27): espera depois do último, teto desde o primeiro e intervalo mínimo entre envios. */
+export const DEBOUNCE_MS = 700;
+export const MAX_WAIT_MS = 1_000;
+export const MIN_INTERVAL_MS = 1_000;
+/** Janela do limite de 60 lotes/min do banco: com `rate_limited`, espera ela acabar. */
+export const RATE_WINDOW_MS = 60_000;
+/** Validade da fila guardada depois que a sessão acaba sozinha (QA-25). */
+export const KEPT_QUEUE_MS = 30 * 24 * 60 * 60 * 1000;
 
 export interface Notice {
   id: number;
@@ -52,47 +66,84 @@ export interface ListsState {
 
 export type MutateResult = { ok: true } | { ok: false; message: string };
 
+/** Formato gravado. `v: 2` = dono é o user.id; sem `v` = formato antigo (dono = username). */
 interface Persisted<T> {
+  v?: 2;
   owner: string;
+  /** Quando a sessão acabou com a fila guardada (QA-25: vale 30 dias). */
+  keptAt?: number;
   data: T;
 }
 
-function read<T>(key: string, owner: string): T | null {
+function parse(key: string): Persisted<unknown> | null {
   try {
     const raw = localStorage.getItem(key);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Persisted<T>;
-    return parsed.owner === owner ? parsed.data : null; // cache de outra conta: ignora
+    const parsed = JSON.parse(raw) as Persisted<unknown> | null;
+    return parsed && typeof parsed === 'object' && typeof parsed.owner === 'string' ? parsed : null;
   } catch {
     return null;
   }
 }
 
-function write<T>(key: string, owner: string, data: T): void {
+function read<T>(key: string, owner: string): T | null {
+  const parsed = parse(key);
+  return parsed?.v === 2 && parsed.owner === owner ? (parsed.data as T) : null; // de outra conta: ignora
+}
+
+function write<T>(key: string, owner: string, data: T, keptAt?: number): void {
   try {
-    localStorage.setItem(key, JSON.stringify({ owner, data } satisfies Persisted<T>));
+    const value: Persisted<T> = keptAt === undefined ? { v: 2, owner, data } : { v: 2, owner, keptAt, data };
+    localStorage.setItem(key, JSON.stringify(value));
   } catch {
     /* armazenamento cheio/indisponível: segue só em memória */
   }
 }
 
+const expired = (p: Persisted<unknown>, now: number) => typeof p.keptAt === 'number' && now - p.keptAt > KEPT_QUEUE_MS;
+
 /**
- * Apaga o cache e a fila das listas. `keepPending`: sessão que acabou sozinha (QA-20) — se a
- * fila tiver alterações não enviadas, ela fica (só ela) até o mesmo usuário entrar de novo.
+ * Ao abrir a loja de uma conta: o que for de OUTRA conta sai do aparelho (QA-20/25); o formato
+ * antigo (dono = username) é migrado se for do mesmo usuário; fila guardada vencida sai.
  */
-export function clearListsStorage(options: { keepPending?: boolean } = {}): void {
-  localStorage.removeItem(CACHE_KEY);
-  if (options.keepPending && pendingInStorage() > 0) return;
-  localStorage.removeItem(QUEUE_KEY);
+function adoptStorage(userId: string, username: string | undefined, now: number): void {
+  for (const key of [CACHE_KEY, QUEUE_KEY]) {
+    const stored = parse(key);
+    if (!stored) {
+      localStorage.removeItem(key);
+      continue;
+    }
+    const legacy = stored.v !== 2;
+    const mine = legacy ? username !== undefined && stored.owner === username : stored.owner === userId;
+    if (!mine || expired(stored, now)) localStorage.removeItem(key);
+    else if (legacy) write(key, userId, stored.data, stored.keptAt);
+  }
 }
 
-/** Dono gravado numa chave (null = vazia ou ilegível). */
-function storedOwner(key: string): string | null {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? ((JSON.parse(raw) as Persisted<unknown>).owner ?? null) : null;
-  } catch {
-    return null;
+/** Ao abrir o app: a fila guardada há mais de 30 dias é apagada (QA-25). */
+export function expireKeptQueue(now: number = Date.now()): void {
+  const stored = parse(QUEUE_KEY);
+  if (!stored) return;
+  if (expired(stored, now)) localStorage.removeItem(QUEUE_KEY);
+  else if (stored.v !== 2 && stored.keptAt === undefined) {
+    // Fila do formato antigo, sem data: passa a contar os 30 dias a partir de agora.
+    localStorage.setItem(QUEUE_KEY, JSON.stringify({ ...stored, keptAt: now }));
+  }
+}
+
+/**
+ * Apaga o cache e a fila das listas. `keepPending`: sessão que acabou sozinha (QA-20) — se a
+ * fila tiver alterações não enviadas, ela fica (só ela, por 30 dias) até o mesmo usuário entrar.
+ */
+export function clearListsStorage(options: { keepPending?: boolean; now?: number } = {}): void {
+  localStorage.removeItem(CACHE_KEY);
+  const stored = options.keepPending && pendingInStorage() > 0 ? parse(QUEUE_KEY) : null;
+  if (!stored) {
+    localStorage.removeItem(QUEUE_KEY);
+    return;
+  }
+  if (stored.keptAt === undefined) {
+    localStorage.setItem(QUEUE_KEY, JSON.stringify({ ...stored, keptAt: options.now ?? Date.now() }));
   }
 }
 
@@ -128,6 +179,12 @@ export class ListsStore {
   private listeners = new Set<() => void>();
   private flushing: Promise<void> | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Envio agendado (juntar toques, intervalo mínimo, janela do rate_limited). */
+  private sendTimer: ReturnType<typeof setTimeout> | null = null;
+  private firstPendingAt: number | null = null;
+  private lastOkAt = Number.NEGATIVE_INFINITY;
+  private rateLimitedUntil = 0;
+  private owner: string;
   private stopped = false;
   private noticeSeq = 0;
   private detach: (() => void) | null = null;
@@ -137,18 +194,20 @@ export class ListsStore {
   /** Chamado quando a sessão acabou de vez (401 e o refresh recusado). */
   private onSessionEnded: (() => void) | null = null;
 
+  /**
+   * `account`: o user.id (texto) ou `{ userId, username }` — o username só serve para migrar a
+   * chave antiga (QA-25).
+   */
   constructor(
-    private owner: string,
+    account: string | { userId: string; username?: string },
     private backend: ListsBackend,
     private now: () => string = () => new Date().toISOString(),
   ) {
-    // O que for de outra conta neste aparelho é apagado (QA-20).
-    for (const key of [CACHE_KEY, QUEUE_KEY]) {
-      const other = storedOwner(key);
-      if (other !== null && other !== owner) localStorage.removeItem(key);
-    }
-    this.server = read<ListsSnapshot>(CACHE_KEY, owner);
-    this.queue = read<ListOp[]>(QUEUE_KEY, owner) ?? [];
+    const { userId, username } = typeof account === 'string' ? { userId: account, username: undefined } : account;
+    this.owner = userId;
+    adoptStorage(userId, username, Date.now());
+    this.server = read<ListsSnapshot>(CACHE_KEY, userId);
+    this.queue = read<ListOp[]>(QUEUE_KEY, userId) ?? [];
     this.state = { view: null, pending: 0, online: !isOffline(), loadError: null, notices: [], stuck: false };
     this.recompute();
   }
@@ -224,11 +283,12 @@ export class ListsStore {
     this.detach = null;
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
+    this.clearSendTimer();
   }
 
-  /** Envia a fila (se houver) e relê o servidor. */
+  /** Envia a fila agora (se houver) e relê o servidor. */
   async sync(): Promise<void> {
-    if (this.queue.length) await this.flush();
+    if (this.queue.length) await this.sendNow();
     else await this.refresh();
   }
 
@@ -248,11 +308,38 @@ export class ListsStore {
     }
   }
 
-  /** Conexão voltou / aba visível: tenta já, sem esperar o próximo intervalo. */
+  /** Conexão voltou / aba visível: tenta já (respeitando a janela do rate_limited). */
   private retryNow(): void {
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
-    void this.sync();
+    if (this.queue.length && Date.now() < this.rateLimitedUntil) this.scheduleSend();
+    else void this.sync();
+  }
+
+  /** Antes disso não se envia: 1 s depois do último envio aceito e fim da janela do rate_limited. */
+  private earliestSend(): number {
+    return Math.max(this.lastOkAt + MIN_INTERVAL_MS, this.rateLimitedUntil);
+  }
+
+  private clearSendTimer(): void {
+    if (this.sendTimer) clearTimeout(this.sendTimer);
+    this.sendTimer = null;
+  }
+
+  /** Agenda o envio juntando os toques (QA-27). */
+  private scheduleSend(): void {
+    if (this.stopped || !this.queue.length) return;
+    const now = Date.now();
+    if (this.firstPendingAt === null) this.firstPendingAt = now;
+    const due = Math.max(Math.min(now + DEBOUNCE_MS, this.firstPendingAt + MAX_WAIT_MS), this.earliestSend());
+    this.clearSendTimer();
+    this.sendTimer = setTimeout(
+      () => {
+        this.sendTimer = null;
+        void this.flush();
+      },
+      Math.max(0, due - now),
+    );
   }
 
   private scheduleRetry(): void {
@@ -264,11 +351,14 @@ export class ListsStore {
     }, delay);
   }
 
-  /** Mais uma falha seguida ao enviar: espera crescente e, depois de 10, o aviso fixo. */
+  /**
+   * Mais uma falha seguida ao enviar: espera crescente e, depois de 10, o aviso fixo — que só
+   * aparece se houver mesmo uma nova tentativa agendada (QA-26).
+   */
   private failed(patch: Partial<ListsState> = {}): void {
     this.failStreak += 1;
-    this.set({ ...patch, stuck: this.failStreak >= STUCK_AFTER });
     this.scheduleRetry();
+    this.set({ ...patch, stuck: this.failStreak >= STUCK_AFTER && this.retryTimer !== null });
   }
 
   private succeeded(): void {
@@ -278,10 +368,26 @@ export class ListsStore {
 
   /* ---------- fila ---------- */
 
+  /**
+   * Envia a fila, respeitando o ritmo (no máximo 1 envio por segundo e a janela do
+   * rate_limited — QA-27): se ainda não pode, agenda e volta.
+   */
   flush(): Promise<void> {
+    if (this.flushing) return this.flushing;
+    if (this.queue.length && Date.now() < this.earliestSend()) {
+      this.scheduleSend();
+      return Promise.resolve();
+    }
+    return this.sendNow();
+  }
+
+  /** Envia já, sem esperar o ritmo (pedido explícito: sync, finalizar). */
+  private sendNow(): Promise<void> {
     if (!this.flushing) {
+      this.clearSendTimer();
       this.flushing = this.runFlush().finally(() => {
         this.flushing = null;
+        if (!this.queue.length) this.firstPendingAt = null;
       });
     }
     return this.flushing;
@@ -312,9 +418,20 @@ export class ListsStore {
         this.failed();
         break;
       }
+      if (result.kind === 'retry' && result.code === 'rate_limited') {
+        // 60 lotes/min: espera a janela acabar; não é falha (sem aviso de envio atrasado — QA-27).
+        this.rateLimitedUntil = Date.now() + RATE_WINDOW_MS;
+        this.scheduleSend();
+        break;
+      }
       if (result.kind === 'retry') {
         this.failed();
         break;
+      }
+      if (result.kind === 'bad_request' && batch.length > 1) {
+        // O PostgREST recusou o corpo (QA-26): manda a metade da frente até isolar a op.
+        size = Math.floor(batch.length / 2);
+        continue;
       }
 
       if (result.kind === 'rejected' && result.code === 'batch_too_large' && result.opIndex > 0 && result.opIndex < batch.length) {
@@ -328,9 +445,14 @@ export class ListsStore {
       this.succeeded();
       size = BATCH_SIZE;
       if (result.kind === 'ok') {
+        this.lastOkAt = Date.now();
         this.queue = this.queue.slice(batch.length);
         // Até a releitura chegar, o retrato local já inclui o que o servidor aceitou (sem "piscar").
         this.server = applyOpsLenient(this.server ?? emptySnapshot(), batch, this.now());
+      } else if (result.kind === 'bad_request') {
+        // Uma op sozinha ainda recusada pelo PostgREST: sai, com o aviso de op inválida.
+        this.queue = this.queue.slice(1);
+        this.notify(`Uma alteração não pôde ser salva e foi desfeita: ${friendlyError({ code: 'invalid_input', message: '' })}`);
       } else if (result.opIndex < batch.length) {
         // O servidor apontou UMA op inválida: só ela sai; as outras (nada foi aplicado) voltam a ir.
         this.queue = this.queue.filter((_, i) => i !== result.opIndex);
@@ -350,8 +472,9 @@ export class ListsStore {
    * Aplica alterações: confere as regras na hora (mesmas do servidor), mostra o resultado,
    * guarda na fila e tenta enviar. Funciona sem internet.
    */
-  mutate(ops: ListOp[]): MutateResult {
+  mutate(input: ListOp[]): MutateResult {
     const view = this.state.view ?? emptySnapshot();
+    const ops = withCleanNames(input); // o nome vai limpo, igual ao que foi validado (QA-26)
     try {
       applyOps(view, ops, { now: this.now() });
     } catch (error) {
@@ -361,7 +484,8 @@ export class ListsStore {
     this.queue = [...this.queue, ...ops];
     this.persist();
     this.recompute();
-    void this.flush();
+    // Junta os toques (QA-27). Em espera de nova tentativa, o temporizador dela é que envia.
+    if (!this.retryTimer) this.scheduleSend();
     return { ok: true };
   }
 
@@ -372,7 +496,7 @@ export class ListsStore {
     if (!view) return { ok: false, message: 'Suas listas ainda estão carregando.' };
     const hasChecked = view.items.some((i) => i.listId === listId && i.checked && isLiveItem(view, i));
     if (!hasChecked) return { ok: false, message: 'Marque pelo menos 1 item antes de finalizar a compra.' };
-    await this.flush();
+    if (this.queue.length) await this.sendNow();
     if (this.queue.length) return { ok: false, message: OFFLINE_FINALIZE };
     // Mesma compra até dar certo: se a resposta anterior se perdeu, o servidor reconhece o id (QA-22).
     if (this.finalizeAttempt?.listId !== listId) this.finalizeAttempt = { listId, purchaseId: newId() };
@@ -394,6 +518,10 @@ export class ListsStore {
     if (result.kind === 'rejected') {
       this.finalizeAttempt = null; // recusada de verdade: nada foi gravado
       return { ok: false, message: friendlyError({ code: result.code as never, message: result.message }) };
+    }
+    if (result.kind === 'bad_request') {
+      this.finalizeAttempt = null;
+      return { ok: false, message: friendlyError({ code: 'invalid_input', message: '' }) };
     }
     if (result.kind !== 'ok') {
       return { ok: false, message: 'Não foi possível finalizar a compra agora. Tente de novo em instantes; nada se perde.' };

@@ -63,6 +63,8 @@ export interface SessionTokens {
 }
 
 export interface ProfileSummary {
+  /** id da conta (auth.users.id, o `sub` do JWT). Dono do cache/fila das listas (QA-25). */
+  userId?: string;
   username: string;
   role: Role;
   status: AccountStatus;

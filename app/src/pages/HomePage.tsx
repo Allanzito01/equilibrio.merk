@@ -10,7 +10,7 @@ import { listPath, PATHS } from '../lib/access';
 import { useProfile } from '../lib/auth-context';
 import { formatBRL } from '../lib/format';
 import { useListsState, useListsStore } from '../lib/lists/context';
-import { LIST_NAME_MAX, MAX_LISTS } from '../lib/lists/ops';
+import { cleanName, LIST_NAME_MAX, MAX_LISTS } from '../lib/lists/ops';
 import { listItems, liveLists, summarize } from '../lib/lists/selectors';
 import { newId } from '../lib/lists/store';
 import { Link } from '../lib/router';
@@ -74,18 +74,18 @@ function MyLists() {
   const onCreate = (event: FormEvent) => {
     event.preventDefault();
     setStatus(null);
-    if (!name.trim()) {
+    if (!cleanName(name)) {
       setError('Dê um nome para a lista, por exemplo "Compra do mês".');
       return;
     }
-    const result = store.mutate([{ op: 'list.create', id: newId(), name: name.trim() }]);
+    const result = store.mutate([{ op: 'list.create', id: newId(), name: cleanName(name) }]);
     if (!result.ok) {
       setError(result.message);
       return;
     }
     setError(null);
     setName('');
-    setStatus(`Lista "${name.trim()}" criada.`);
+    setStatus(`Lista "${cleanName(name)}" criada.`);
   };
 
   const onDelete = (id: string, listName: string) => {

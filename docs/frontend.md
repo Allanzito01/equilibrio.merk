@@ -142,32 +142,43 @@ Contrato: `docs/plano-parte-2.md` e `docs/api.md` ("Listas (Parte 2)").
   - O simulado também recusa lote que alteraria mais de 3000 linhas (`batch_too_large`,
     "Alterações demais de uma vez") — `trash.empty` não conta — e devolve `internal`/`forbidden` com `opIndex: null`.
 - **Sem internet (`lists/store.ts`):** o último retrato do servidor e a fila ficam no `localStorage`
-  (`equilibrio-merk-lists-cache`, `equilibrio-merk-lists-queue`), ligados ao usuário (cache de outra
-  conta é apagado ao abrir). A tela mostra o retrato com a fila aplicada por cima. A fila é enviada
-  em lotes de até **50 ops** a cada alteração, no evento `online`, ao voltar para a aba
-  (`visibilitychange`) e, enquanto falhar, depois de 5 s, 15 s, 60 s e então a cada 5 min.
-  Reenviar é seguro (ops idempotentes).
+  (`equilibrio-merk-lists-cache`, `equilibrio-merk-lists-queue`, formato `{ v: 2, owner, keptAt?,
+  data }`). O dono é a **conta** (`user.id`, o `sub` do JWT — QA-25), não o username; a chave antiga
+  (dono = username, sem `v`) é migrada para o mesmo usuário. O que for de outra conta é apagado ao
+  abrir. A tela mostra o retrato com a fila aplicada por cima. Toda op entra na fila com o nome já
+  limpo (`cleanName`, que também tira `\u0000` e surrogates soltos — QA-26).
+  - **Ritmo (QA-27):** as alterações são juntadas — o envio sai 700 ms depois do último toque, no
+    máximo 1 s depois da primeira pendente, e nunca mais de 1 vez por segundo. Também sai no
+    evento `online` e ao voltar para a aba (`visibilitychange`); enquanto falhar, depois de 5 s,
+    15 s, 60 s e então a cada 5 min. Lotes de até **50 ops**; reenviar é seguro (idempotente).
   - **Só sai da fila** a op que o servidor apontou: `ok:false` com `opIndex` numérico e código
     `invalid_input`, `not_found`, `limit_reached` ou `nothing_checked` — com aviso; as outras são
     reenviadas (QA-17). `limit_reached` é só teto (listas, itens, sublistas).
   - **`batch_too_large`** (o lote passaria de 3000 linhas alteradas — QA-18) com `opIndex` = k > 0:
     reenvia `ops[0..k-1]` num lote e continua da op k em outro, sem descartar nada. Com k = 0 (uma
     op sozinha estoura), descarta essa op com aviso.
+  - **HTTP 400/413/422 fora do envelope** (o PostgREST recusou o corpo antes da RPC, ex.: `\u0000`
+    no jsonb — QA-26): lote > 1 → envia a metade da frente até isolar; com 1 op, ela sai com o
+    aviso de op inválida. Assim uma op recusada nunca trava a fila.
+  - **`rate_limited`** (60 lotes/min): a fila fica e o próximo envio espera a janela de 60 s
+    acabar; não conta como falha (sem aviso de envio atrasado — QA-27).
   - **Todo o resto mantém a fila** e tenta de novo: sem rede (status 0), 403/408/429/5xx do
-    gateway, `internal`, `rate_limited` (60 lotes/min), `forbidden` sem `opIndex`, resposta fora do
-    envelope (com `console.warn` em dev).
+    gateway, `internal`, `forbidden` sem `opIndex`, resposta fora do envelope (com `console.warn`
+    em dev).
   - **401:** `auth.refreshSession()` e reenvia. Se o refresh for recusado (sessão acabou de vez),
     o app sai guardando a fila e avisa na tela de entrada.
-  - Depois de 10 falhas seguidas: "Não foi possível enviar X alterações. Elas continuam guardadas
-    neste aparelho." Nada é apagado.
+  - Depois de 10 falhas seguidas (com nova tentativa agendada): "Não foi possível enviar X
+    alterações. Elas continuam guardadas neste aparelho. O envio é tentado de novo sozinho." Nada
+    é apagado.
   - Indicador: "Sem internet — X alterações aguardando envio".
   - **Finalizar exige internet:** primeiro envia a fila; só então manda `list.finalize`. O
     `purchaseId` da tentativa é reusado até dar certo (resposta perdida não grava outra compra).
   - **Sair da conta** (início, Minha conta, Trocar senha): se houver fila, avisa antes ("Sair
     mesmo assim"); depois o `AuthProvider` apaga cache e fila (`clearListsStorage`).
   - **Sessão que acaba sozinha** (restore sem sessão, conta desativada, 401 sem refresh — QA-20):
-    apaga o cache; a fila só fica se tiver alterações pendentes, até o MESMO usuário entrar (aí é
-    enviada). Ao entrar outra conta, o que for de outro dono é apagado.
+    apaga o cache; a fila só fica se tiver alterações pendentes, até a MESMA conta entrar (aí é
+    enviada), por no máximo **30 dias** (`keptAt`; depois é apagada ao abrir o app — QA-25). Ao
+    entrar outra conta, o que for de outro dono é apagado; o aviso na tela de entrada diz isso.
 - **Telas:** Minhas listas (criar, renomear, limite, apagar → lixeira; "X de 50"); Lista (adicionar
   rápido no topo, sublistas recolhíveis, caixa de marcar de 48 × 48 px, quantidade/unidade/preço,
   rodapé fixo com carrinho, limite e estimativa, finalizar com reaproveitar/encerrar); Lixeira

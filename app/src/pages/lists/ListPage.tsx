@@ -26,7 +26,7 @@ import {
   quantityProblem,
   UNIT_LABEL,
 } from '../../lib/lists/money';
-import { ITEM_NAME_MAX, LIST_NAME_MAX } from '../../lib/lists/ops';
+import { cleanName, ITEM_NAME_MAX, LIST_NAME_MAX } from '../../lib/lists/ops';
 import { listContent, summarize, type ListContent } from '../../lib/lists/selectors';
 import { newId } from '../../lib/lists/store';
 import { useRouter, useSearchParam } from '../../lib/navigation';
@@ -184,7 +184,7 @@ function QuickAdd({
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
-    const clean = name.trim();
+    const clean = cleanName(name);
     if (!clean) {
       setError('Digite o nome do item, por exemplo "Arroz".');
       return;
@@ -255,11 +255,11 @@ function SectionBlock({
 
   const onRename = (event: FormEvent) => {
     event.preventDefault();
-    if (!name.trim()) {
+    if (!cleanName(name)) {
       setError('Informe o nome da sublista.');
       return;
     }
-    if (mutate([{ op: 'section.update', id: section.id, name: name.trim() }], 'Sublista renomeada.')) {
+    if (mutate([{ op: 'section.update', id: section.id, name: cleanName(name) }], 'Sublista renomeada.')) {
       setRenaming(false);
       setError(null);
     }
@@ -318,7 +318,7 @@ function NewSection({ listId, mutate }: { listId: string; mutate: Mutate }) {
   const [error, setError] = useState<string | null>(null);
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
-    const clean = name.trim();
+    const clean = cleanName(name);
     if (!clean) {
       setError('Dê um nome para a sublista, por exemplo "Limpeza".');
       return;
@@ -397,13 +397,13 @@ function ItemEditor({ item, sections, mutate, onClose }: { item: ListItem; secti
     const q = parseQuantity(quantity);
     const p = parsePriceCents(price);
     const next: typeof errors = {};
-    if (!name.trim()) next.name = 'Informe o nome do item.';
+    if (!cleanName(name)) next.name = 'Informe o nome do item.';
     next.quantity = Number.isNaN(q) ? 'Digite um número, por exemplo 2 ou 1,5.' : (quantityProblem(q, unit) ?? undefined);
     if (Number.isNaN(p) || (p !== null && p > PRICE_MAX_CENTS)) next.price = 'Digite o preço em reais, por exemplo 12,99 (ou deixe vazio).';
     setErrors(next);
     if (next.name || next.quantity || next.price) return;
     const ok = mutate(
-      [{ op: 'item.update', id: item.id, name: name.trim(), quantity: q, unit, priceCents: p, sectionId: sectionId || null }],
+      [{ op: 'item.update', id: item.id, name: cleanName(name), quantity: q, unit, priceCents: p, sectionId: sectionId || null }],
       'Item salvo.',
     );
     if (ok) onClose();

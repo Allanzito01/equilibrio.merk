@@ -20,6 +20,11 @@ export type SendResult =
   /** 401: o token venceu ou foi revogado. Renovar a sessão e reenviar. */
   | { kind: 'auth' }
   /**
+   * 400/413/422 FORA do envelope: o PostgREST recusou o corpo antes da RPC (ex.: \u0000 no
+   * jsonb). Dividir o lote até isolar; com 1 op, ela é inválida (QA-26).
+   */
+  | { kind: 'bad_request'; status: number }
+  /**
    * O servidor apontou uma op (DROP_CODES + opIndex): nada foi aplicado. Só ela sai — exceto
    * `batch_too_large` com opIndex > 0, que divide o lote sem descartar nada (QA-18).
    */
@@ -121,6 +126,7 @@ export function mapPurchase(r: Row): Purchase {
 export function interpretRpc(data: unknown, error: { message?: string; code?: string } | null, status: number): SendResult {
   if (status === 0 || (typeof navigator !== 'undefined' && navigator.onLine === false)) return { kind: 'network' };
   if (status === 401) return { kind: 'auth' };
+  if (status === 400 || status === 413 || status === 422) return { kind: 'bad_request', status };
   if (!error && status >= 200 && status < 300 && data && typeof data === 'object') {
     const body = data as ApplyOpsResponse;
     if (body.ok === true) return { kind: 'ok' };

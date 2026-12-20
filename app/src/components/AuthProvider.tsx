@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { api } from '../lib/api';
 import type { ApiError, LoginInput, ProfileSummary } from '../lib/api-types';
 import { AuthContext, type AuthContextValue, type AuthState, type SignInResult } from '../lib/auth-context';
-import { clearActivity, defaultAuthBackend, isInactiveTooLong, touchActivity, type AuthBackend } from '../lib/auth-backend';
+import { clearActivity, defaultAuthBackend, isInactiveTooLong, jwtSubject, touchActivity, type AuthBackend } from '../lib/auth-backend';
 import { ERROR_TEXT } from '../lib/errors';
-import { clearListsStorage, pendingInStorage } from '../lib/lists/store';
+import { clearListsStorage, expireKeptQueue, pendingInStorage } from '../lib/lists/store';
 
 const INACTIVE_NOTICE = 'Por segurança, sua sessão terminou depois de muito tempo sem uso. Entre de novo.';
 export const SESSION_ENDED_NOTICE = 'Sua sessão terminou. Entre de novo.';
@@ -15,8 +15,8 @@ function withPendingNote(notice: string | undefined): string | undefined {
   if (!pending) return notice;
   const note =
     pending === 1
-      ? '1 alteração das suas listas ainda não foi enviada: ela fica guardada neste aparelho e vai quando você entrar de novo com a mesma conta.'
-      : `${pending} alterações das suas listas ainda não foram enviadas: elas ficam guardadas neste aparelho e vão quando você entrar de novo com a mesma conta.`;
+      ? '1 alteração das suas listas ainda não foi enviada: ela fica guardada neste aparelho (por até 30 dias) e vai quando você entrar de novo com a mesma conta. Se entrar com outra conta neste aparelho, ela será apagada.'
+      : `${pending} alterações das suas listas ainda não foram enviadas: elas ficam guardadas neste aparelho (por até 30 dias) e vão quando você entrar de novo com a mesma conta. Se entrar com outra conta neste aparelho, elas serão apagadas.`;
   return notice ? `${notice} ${note}` : note;
 }
 
@@ -63,6 +63,7 @@ export function AuthProvider({ children, backend }: { children: ReactNode; backe
 
   useEffect(() => {
     let cancelled = false;
+    expireKeptQueue(); // fila guardada há mais de 30 dias sai ao abrir o app (QA-25)
     (async () => {
       try {
         if (isInactiveTooLong()) {
@@ -91,8 +92,15 @@ export function AuthProvider({ children, backend }: { children: ReactNode; backe
       } catch {
         return { ok: false, error: { code: 'internal', message: ERROR_TEXT.internal } };
       }
-      await accept(result.data.profile);
-      return { ok: true, profile: result.data.profile };
+      // Dono dos dados das listas no aparelho = id da conta (QA-25): o `sub` do JWT ou, se o
+      // token não for JWT (modo simulado), o perfil lido da sessão — o mesmo que o restore usa.
+      const userId =
+        result.data.profile.userId ??
+        jwtSubject(result.data.session.access_token) ??
+        (await backendRef.current.refreshProfile().catch(() => null))?.userId;
+      const profile = userId ? { ...result.data.profile, userId } : result.data.profile;
+      await accept(profile);
+      return { ok: true, profile };
     },
     [accept],
   );

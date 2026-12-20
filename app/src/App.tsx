@@ -32,7 +32,11 @@ export function App() {
   // Quem está logado tem as listas carregadas (e a fila offline) em qualquer tela.
   if (state.status === 'signed_in') {
     return (
-      <ListsProvider key={state.profile.username} username={state.profile.username}>
+      <ListsProvider
+        key={state.profile.userId ?? state.profile.username}
+        userId={state.profile.userId}
+        username={state.profile.username}
+      >
         {content}
       </ListsProvider>
     );

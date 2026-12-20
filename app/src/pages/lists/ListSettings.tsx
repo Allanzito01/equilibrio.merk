@@ -5,7 +5,7 @@ import type { ShoppingList } from '../../lib/api-types';
 import { parsePriceCents, priceInputValue } from '../../lib/lists/money';
 import { useListsStore } from '../../lib/lists/context';
 import { LIMIT_MAX_CENTS } from '../../lib/lists/money';
-import { LIST_NAME_MAX } from '../../lib/lists/ops';
+import { cleanName, LIST_NAME_MAX } from '../../lib/lists/ops';
 
 /** Renomear a lista e definir/limpar o limite de gasto. */
 export function ListSettings({ list, onDone }: { list: ShoppingList; onDone: (message: string) => void }) {
@@ -18,13 +18,13 @@ export function ListSettings({ list, onDone }: { list: ShoppingList; onDone: (me
     event.preventDefault();
     const limitCents = parsePriceCents(limit);
     const errors: typeof error = {};
-    if (!name.trim()) errors.name = 'Informe o nome da lista.';
+    if (!cleanName(name)) errors.name = 'Informe o nome da lista.';
     if (Number.isNaN(limitCents) || (limitCents !== null && limitCents > LIMIT_MAX_CENTS)) {
       errors.limit = 'Digite um valor em reais, por exemplo 300 ou 299,90 (ou deixe vazio).';
     }
     setError(errors);
     if (errors.name || errors.limit) return;
-    const result = store.mutate([{ op: 'list.update', id: list.id, name: name.trim(), limitCents }]);
+    const result = store.mutate([{ op: 'list.update', id: list.id, name: cleanName(name), limitCents }]);
     if (!result.ok) {
       setError({ form: result.message });
       return;

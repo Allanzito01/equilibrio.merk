@@ -74,10 +74,17 @@ export function cleanName(value: string): string {
   return (
     value
       // eslint-disable-next-line no-control-regex
-      .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ') // [[:cntrl:]] do banco
+      .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ') // [[:cntrl:]] do banco (inclui o \u0000)
+      // Surrogate solto (metade de emoji): o jsonb do Postgres recusa a requisição inteira (QA-26).
+      .replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, ' ')
       .replace(/[ \t\n\r]+/g, ' ') // só espaço/tab/quebra ASCII (o NBSP fica, como no banco)
       .replace(/^ +| +$/g, '')
   );
+}
+
+/** As ops com `name` levam o nome já limpo (o mesmo que a validação usa — QA-26). */
+export function withCleanNames(ops: readonly ListOp[]): ListOp[] {
+  return ops.map((op) => (typeof (op as { name?: unknown }).name === 'string' ? ({ ...op, name: cleanName((op as { name: string }).name) } as ListOp) : op));
 }
 
 /** Tamanho em caracteres (code points), como o banco conta — um emoji vale 1. */

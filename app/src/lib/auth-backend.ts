@@ -61,7 +61,19 @@ async function readOwnProfile(): Promise<ProfileSummary | null> {
     .eq('id', userId)
     .maybeSingle<ProfileRow>();
   if (error || !data) return null;
-  return { username: data.username, role: data.role, status: data.status, mustChangePassword: data.must_change_password };
+  return { userId, username: data.username, role: data.role, status: data.status, mustChangePassword: data.must_change_password };
+}
+
+/** `sub` (id da conta) de um JWT, sem validar (só para identificar o dono dos dados no aparelho). */
+export function jwtSubject(token: string): string | undefined {
+  try {
+    const payload = token.split('.')[1];
+    if (!payload) return undefined;
+    const json = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/'))) as { sub?: unknown };
+    return typeof json.sub === 'string' && json.sub ? json.sub : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export const supabaseAuthBackend: AuthBackend = {
@@ -87,7 +99,7 @@ async function mockProfile(): Promise<ProfileSummary | null> {
   const { getMockSessionUserId, loadDb } = await import('./mock-store');
   const id = getMockSessionUserId();
   const user = loadDb().users.find((u) => u.id === id);
-  return user ? { username: user.username, role: user.role, status: user.status, mustChangePassword: user.mustChangePassword } : null;
+  return user ? { userId: user.id, username: user.username, role: user.role, status: user.status, mustChangePassword: user.mustChangePassword } : null;
 }
 
 export const mockAuthBackend: AuthBackend = {

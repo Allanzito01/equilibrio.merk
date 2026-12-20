@@ -120,7 +120,7 @@ describe('Minhas listas (início)', () => {
     await screen.findByRole('list', { name: 'Minhas listas' });
     await userEvent.type(screen.getByLabelText('Nova lista'), 'Feira');
     await userEvent.click(screen.getByRole('button', { name: 'Criar lista' }));
-    for (let n = 0; n < 9; n += 1) {
+    for (let n = 0; n < 10; n += 1) {
       await act(async () => {
         window.dispatchEvent(new Event('online')); // cada volta da conexão tenta de novo na hora
         await new Promise((r) => setTimeout(r, 0));
