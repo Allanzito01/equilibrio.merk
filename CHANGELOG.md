@@ -4,6 +4,17 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 0.6.1 — 20/12/2026
+
+- Correções da revisão de segurança da Parte 2: todos os itens aparecem mesmo
+  em contas com muitas listas; alterações feitas sem internet não se perdem
+  em erros de conexão ou sessão vencida (o app guarda e tenta de novo); o
+  aparelho é limpo quando a sessão termina sozinha; "Sair" avisa de
+  alterações ainda não enviadas.
+- Proteção contra abuso: limite de alterações por envio e de envios por
+  minuto; até 100 listas e 5.000 itens por conta (contando a lixeira).
+- Trava extra no banco para funções futuras.
+
 ## V 0.6.0 — 20/12/2026
 
 - Parte 2, telas das listas: "Minhas listas" (criar, renomear, limite de
