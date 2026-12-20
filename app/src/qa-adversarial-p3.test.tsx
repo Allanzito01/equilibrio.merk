@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -7,9 +7,9 @@ import { comparePath, listPath, PATHS, purchasePath } from './lib/access';
 import type { ListOp, ListsSnapshot } from './lib/api-types';
 import { mockApplyListOps, mockPriceSummary } from './lib/api-mock';
 import { interpretRpc, type ListsBackend } from './lib/lists/backend';
-import { lineCents } from './lib/lists/money';
+import { lineCents, quantityProblem } from './lib/lists/money';
 import { applyOps, emptySnapshot } from './lib/lists/ops';
-import { compareMarkets, indexPrices, itemKey, lastPriceUse, lineFromBase, priceForUnit, priceSummaryFrom } from './lib/lists/prices';
+import { compareMarkets, indexPrices, itemKey, lastPriceUse, lineFromBase, priceForUnit, priceSummaryFrom, suggestionsFrom } from './lib/lists/prices';
 import { clearListsStorage, ListsStore, PRICES_KEY, QUEUE_KEY } from './lib/lists/store';
 import { ANA_ID, loadDb, saveDb, setMockSessionUserId } from './lib/mock-store';
 import { ANA, FakeListsBackend, renderApp } from './test/render';
@@ -576,5 +576,115 @@ describe('ADV-P6 · mock ≡ banco nas regras novas', () => {
     asUser(TROCAR);
     expect(mockPriceSummary(['arroz'])).toEqual({ ok: true, data: [] });
     expect(mockApplyListOps([{ op: 'market.create', id: id(41), name: 'X' }])).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe('ADV-P7 · re-verificação final (v0.7.5): "Usar em kg" com item marcado, sublista e fila offline', () => {
+  const L = id(70);
+  const S = id(71);
+  const Q = id(72);
+  const M = id(73);
+  const setOnline = (v: boolean) => Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => v });
+
+  function snap() {
+    return build([
+      { op: 'market.create', id: M, name: 'Laticínios' },
+      ...purchaseOps(7, M, [['Queijo', 1, 'kg', 4590]]),
+      { op: 'list.create', id: L, name: 'Frios', marketId: M, limitCents: 1400 },
+      { op: 'section.create', id: S, listId: L, name: 'Padaria' },
+      { op: 'item.create', id: Q, listId: L, sectionId: S, name: 'Queijo', quantity: 300, unit: 'g' },
+      { op: 'item.update', id: Q, checked: true },
+    ]);
+  }
+
+  it('sem internet: troca 300 g → 0,3 kg a R$ 45,90, o carrinho vai a R$ 13,77 (não 15,00), a fila guarda UMA op e ela chega igual ao voltar', async () => {
+    const lists = new FakeListsBackend(snap());
+    renderApp(listPath(L), { profile: ANA, lists });
+    await screen.findByRole('heading', { name: 'Frios', level: 1 });
+    await screen.findByText(/último R\$ 45,90 \/ kg/, {}, { timeout: 3000 });
+    lists.offline = true;
+    setOnline(false);
+    try {
+      await userEvent.click(screen.getByRole('button', { name: 'Editar Queijo' }));
+      const editor = within(screen.getByRole('form', { name: 'Editar o item Queijo' }));
+      const box = within(editor.getByRole('group', { name: 'Último preço pago' }));
+      await userEvent.click(box.getByRole('button', { name: 'Usar o último preço em kg, R$ 45,90 / kg' }));
+      expect(editor.getByLabelText('Quantidade')).toHaveValue('0,3');
+      await userEvent.click(editor.getByRole('button', { name: 'Salvar item' }));
+      await waitFor(() => expect(screen.getByTestId('total-value')).toHaveTextContent('13,77'));
+      expect(document.querySelector('.total-footer')).toHaveClass('total-footer--warning'); // 13,77 de 14,00: perto do limite, sem estourar
+      const queued = (JSON.parse(localStorage.getItem(QUEUE_KEY) ?? '{}').data ?? []) as ListOp[];
+      expect(queued).toEqual([expect.objectContaining({ op: 'item.update', id: Q, unit: 'kg', quantity: 0.3, priceCents: 4590 })]);
+      expect(lists.snapshot.items.find((i) => i.id === Q)).toMatchObject({ unit: 'g', quantity: 300 }); // nada saiu ainda
+    } finally {
+      lists.offline = false;
+      setOnline(true);
+    }
+    await act(async () => {
+      window.dispatchEvent(new Event('online'));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await waitFor(() =>
+      expect(lists.snapshot.items.find((i) => i.id === Q)).toMatchObject({ unit: 'kg', quantity: 0.3, priceCents: 4590, checked: true, sectionId: S }),
+      { timeout: 3000 },
+    );
+    expect(lineCents(0.3, 4590)).toBe(lineFromBase(300, 'g', 4590)); // = 1377, a mesma conta da estimativa
+  });
+
+  it('"Usar em kg" e depois fechar o editor sem salvar: nada muda e nada entra na fila', async () => {
+    const lists = new FakeListsBackend(snap());
+    renderApp(listPath(L), { profile: ANA, lists });
+    await screen.findByText(/último R\$ 45,90 \/ kg/, {}, { timeout: 3000 });
+    await userEvent.click(screen.getByRole('button', { name: 'Editar Queijo' }));
+    const editor = within(screen.getByRole('form', { name: 'Editar o item Queijo' }));
+    await userEvent.click(within(editor.getByRole('group', { name: 'Último preço pago' })).getByRole('button', { name: /em kg/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Fechar Queijo' })); // fecha o editor sem salvar
+    expect(screen.queryByRole('form', { name: 'Editar o item Queijo' })).toBeNull();
+    expect(lists.sent.flat().filter((op) => op.op === 'item.update' && 'unit' in op)).toEqual([]);
+    expect(lists.snapshot.items.find((i) => i.id === Q)).toMatchObject({ unit: 'g', quantity: 300, priceCents: null });
+  });
+
+  it('lastPriceUse: nunca preenche 0 nem um preço diferente do lido, em 30 mil casos (g e ml, qualquer quantidade válida)', () => {
+    let seed = 9;
+    const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    for (let n = 0; n < 30000; n++) {
+      const unit = n % 2 ? 'g' : 'ml';
+      const base = 1 + Math.floor(rnd() * 99_999_999);
+      const q = n % 3 ? 1 + Math.floor(rnd() * 99_999) : Math.round(rnd() * 99_999_000) / 1000 || 0.001;
+      const use = lastPriceUse(unit, q, base);
+      const want = lineFromBase(q, unit, base);
+      if (use.kind === 'fill') expect(lineCents(q, use.priceCents), `${q} ${unit} × ${base}`).toBe(want);
+      else if (use.kind === 'convert') {
+        expect(use.priceCents).toBe(base);
+        expect(quantityProblem(use.quantity, use.unit)).toBeNull();
+        expect(lineCents(use.quantity, use.priceCents), `${q} ${unit} × ${base}`).toBe(want);
+      } else expect(Number.isInteger(q)).toBe(false);
+    }
+  });
+});
+
+describe('ADV-P8 · QA-36: os outros três detalhes do simulado', () => {
+  it('admin ativo lê os preços das próprias listas (o banco também); desempate das sugestões pela chave; position no int4 inteiro', () => {
+    loadDb();
+    const ADMIN_ID = '00000000-0000-4000-8000-000000000001';
+    setMockSessionUserId(ADMIN_ID);
+    const L = id(80);
+    const I = id(81);
+    expect(
+      mockApplyListOps([
+        { op: 'list.create', id: L, name: 'Do admin', position: 2_147_483_647 },
+        { op: 'item.create', id: I, listId: L, sectionId: null, name: 'Café', quantity: 1, unit: 'un', priceCents: 1500 },
+        { op: 'item.update', id: I, checked: true },
+        { op: 'list.finalize', id: L, purchaseId: id(82), reuse: false, marketId: null },
+      ]),
+    ).toEqual({ ok: true, applied: 4 });
+    expect(mockPriceSummary(['cafe'])).toMatchObject({ ok: true, data: [{ nameKey: 'cafe', last: { unitPriceCents: 1500 } }] });
+    const L2 = id(83);
+    expect(mockApplyListOps([{ op: 'list.create', id: L2, name: 'Posições', position: -2_147_483_648 }])).toEqual({ ok: true, applied: 1 });
+    expect(mockApplyListOps([{ op: 'list.update', id: L2, position: 2_147_483_648 }])).toMatchObject({ ok: false, error: { code: 'invalid_input', opIndex: 0 } });
+    // Mesma compra (mesmo times e mesma data): ordem pela chave, como o banco (collation "C").
+    const snap = build(purchaseOps(8, null, [['Arroz integral', 1, 'un', 100], ['Arroz', 1, 'un', 100], ['Arroz branco', 1, 'un', 100]]));
+    expect(suggestionsFrom(snap.pricePoints ?? [], 'arr').map((s) => s.name)).toEqual(['Arroz', 'Arroz branco', 'Arroz integral']);
   });
 });
