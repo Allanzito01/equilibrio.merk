@@ -4,6 +4,18 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 0.6.0 — 20/12/2026
+
+- Parte 2, telas das listas: "Minhas listas" (criar, renomear, limite de
+  gasto, apagar), tela da lista com sublistas, itens com quantidade, unidade e
+  preço, caixa grande para marcar, total do carrinho com barra verde/amarela/
+  vermelha e estimativa; "Finalizar compra" (reaproveitar ou encerrar a lista);
+  lixeira de 30 dias; histórico de compras.
+- Funciona sem internet: as alterações ficam guardadas no aparelho e são
+  enviadas sozinhas quando a conexão volta. Ao sair da conta, tudo é apagado
+  do aparelho.
+- Revisão de segurança da Parte 2 em andamento.
+
 ## V 0.5.0 — 19/12/2026
 
 - Parte 2 começou: o banco de dados das listas está pronto (listas, sublistas,
