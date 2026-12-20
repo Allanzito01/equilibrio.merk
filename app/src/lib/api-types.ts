@@ -17,6 +17,7 @@ export type ApiErrorCode =
   | 'not_found'
   | 'limit_reached'
   | 'nothing_checked'
+  | 'batch_too_large'
   | 'internal';
 
 export interface ApiError {
@@ -249,9 +250,19 @@ export type ListOp =
   | { op: 'purchase.delete'; id: string }
   | { op: 'trash.empty' };
 
-export type ListOpErrorCode = 'invalid_input' | 'forbidden' | 'not_found' | 'limit_reached' | 'nothing_checked';
+export type ListOpErrorCode =
+  | 'invalid_input'
+  | 'forbidden'
+  | 'not_found'
+  | 'limit_reached'
+  | 'nothing_checked'
+  /** O lote passaria de 3000 linhas alteradas; opIndex = op que estourou (QA-18). */
+  | 'batch_too_large'
+  /** Mais de 60 lotes/min (opIndex null, nada aplicado): tentar de novo depois. */
+  | 'rate_limited'
+  | 'internal';
 
 /** Envelope devolvido pela RPC (sempre como dado, status 200). */
 export type ApplyOpsResponse =
   | { ok: true; applied: number }
-  | { ok: false; error: { code: ListOpErrorCode; message: string; opIndex: number } };
+  | { ok: false; error: { code: ListOpErrorCode; message: string; opIndex: number | null } };

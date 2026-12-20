@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 import { listPath, PATHS, purchasePath } from '../../lib/access';
@@ -89,6 +89,45 @@ describe('Minhas listas (início)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Sair mesmo assim' }));
     await waitFor(() => expect(backend.signOutCalls).toBe(1));
     expect(localStorage.getItem(QUEUE_KEY)).toBeNull();
+  });
+
+  it('"Sair da conta" em Minha conta também avisa das alterações pendentes', async () => {
+    localStorage.setItem(QUEUE_KEY, JSON.stringify({ owner: ANA.username, data: [{ op: 'list.create', id: id(70), name: 'X' }] }));
+    const lists = new FakeListsBackend(sample());
+    lists.offline = true;
+    const { backend } = renderApp(PATHS.account, { profile: ANA, lists });
+    await userEvent.click(await screen.findByRole('button', { name: 'Sair da conta' }));
+    expect(screen.getByText(/ainda não foram enviadas/)).toBeInTheDocument();
+    expect(backend.signOutCalls).toBe(0);
+  });
+
+  it('QA-17 · 401 sem renovação possível: volta para a entrada guardando a fila e avisando', async () => {
+    const lists = Object.assign(new FakeListsBackend(sample()), { refreshAuth: async () => 'ended' as const });
+    lists.send = async () => ({ kind: 'auth' });
+    const { backend } = renderApp(PATHS.home, { profile: ANA, lists });
+    await screen.findByRole('list', { name: 'Minhas listas' });
+    await userEvent.type(screen.getByLabelText('Nova lista'), 'Feira');
+    await userEvent.click(screen.getByRole('button', { name: 'Criar lista' }));
+    await waitFor(() => expect(backend.signOutCalls).toBe(1));
+    expect(await screen.findByText(/Sua sessão terminou.*1 alteração das suas listas ainda não foi enviada/)).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem(QUEUE_KEY) ?? '{}').data).toHaveLength(1);
+  });
+
+  it('QA-17 · depois de 10 falhas seguidas mostra que as alterações continuam guardadas', async () => {
+    const lists = new FakeListsBackend(sample());
+    lists.send = async () => ({ kind: 'retry', code: 'internal', message: '' });
+    renderApp(PATHS.home, { profile: ANA, lists });
+    await screen.findByRole('list', { name: 'Minhas listas' });
+    await userEvent.type(screen.getByLabelText('Nova lista'), 'Feira');
+    await userEvent.click(screen.getByRole('button', { name: 'Criar lista' }));
+    for (let n = 0; n < 9; n += 1) {
+      await act(async () => {
+        window.dispatchEvent(new Event('online')); // cada volta da conexão tenta de novo na hora
+        await new Promise((r) => setTimeout(r, 0));
+      });
+    }
+    expect(await screen.findByText(/Não foi possível enviar 1 alteração. Ela continua guardada neste aparelho./)).toBeInTheDocument();
+    expect(screen.queryByText(/foi desfeita/)).toBeNull();
   });
 });
 

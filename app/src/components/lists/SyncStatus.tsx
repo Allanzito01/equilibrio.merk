@@ -7,7 +7,7 @@ import { Alert } from '../Alert';
  */
 export function SyncStatus() {
   const store = useListsStore();
-  const { online, pending, notices } = useListsState();
+  const { online, pending, notices, stuck } = useListsState();
   const plural = pending === 1 ? '1 alteração aguardando envio' : `${pending} alterações aguardando envio`;
 
   return (
@@ -21,7 +21,17 @@ export function SyncStatus() {
           </p>
         </Alert>
       )}
-      {online && pending > 0 && <p className="meta sync-status" role="status">Salvando {plural.replace(' aguardando envio', '')}…</p>}
+      {stuck && pending > 0 && (
+        <Alert variant="warning" title="Envio atrasado">
+          <p>
+            {pending === 1
+              ? 'Não foi possível enviar 1 alteração. Ela continua guardada neste aparelho.'
+              : `Não foi possível enviar ${pending} alterações. Elas continuam guardadas neste aparelho.`}{' '}
+            O envio é tentado de novo sozinho.
+          </p>
+        </Alert>
+      )}
+      {online && !stuck && pending > 0 && <p className="meta sync-status" role="status">Salvando {plural.replace(' aguardando envio', '')}…</p>}
       {notices.map((n) => (
         <div key={n.id} className="stack-sm">
           <Alert variant="error" title="Alteração não salva">

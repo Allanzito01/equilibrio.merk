@@ -112,7 +112,7 @@ function MyLists() {
           label="Nova lista"
           placeholder="Ex.: Compra do mês"
           value={name}
-          maxLength={LIST_NAME_MAX}
+          maxLength={LIST_NAME_MAX * 2}
           onChange={(e) => setName(e.target.value)}
           error={error}
         />

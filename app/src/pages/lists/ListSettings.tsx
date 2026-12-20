@@ -34,7 +34,7 @@ export function ListSettings({ list, onDone }: { list: ShoppingList; onDone: (me
 
   return (
     <form className="stack-sm list-settings" onSubmit={onSubmit} noValidate aria-label={`Editar a lista ${list.name}`}>
-      <Field label="Nome da lista" value={name} maxLength={LIST_NAME_MAX} onChange={(e) => setName(e.target.value)} error={error.name} />
+      <Field label="Nome da lista" value={name} maxLength={LIST_NAME_MAX * 2} onChange={(e) => setName(e.target.value)} error={error.name} />
       <Field
         label="Limite de gasto (R$)"
         hint="Opcional. Deixe vazio para não usar limite."

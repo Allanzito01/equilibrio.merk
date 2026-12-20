@@ -1,8 +1,20 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { mockApplyListOps, mockCall, mockListsFetch } from '../api-mock';
 import type { ListOp, ListsSnapshot } from '../api-types';
-import { ANA_ID, loadDb, resetMockDb, setMockSessionUserId } from '../mock-store';
-import { applyOps, daysLeftInTrash, emptySnapshot, MAX_ITEMS_PER_LIST, MAX_LISTS, OpError } from './ops';
+import { ANA_ID, loadDb, resetMockDb, saveDb, setMockSessionUserId } from '../mock-store';
+import {
+  applyOps,
+  charLength,
+  cleanName,
+  daysLeftInTrash,
+  emptySnapshot,
+  MAX_ITEMS_PER_LIST,
+  MAX_ITEMS_TOTAL,
+  MAX_LISTS,
+  MAX_LISTS_TOTAL,
+  MAX_ROWS_PER_BATCH,
+  OpError,
+} from './ops';
 import { trashEntries } from './selectors';
 
 // Regras da RPC apply_list_ops (docs/plano-parte-2.md), testadas no aplicador puro e no mock.
@@ -212,6 +224,102 @@ describe('apply_list_ops · finalizar compra', () => {
     expect(s.items).toHaveLength(0);
     expect(s.purchases).toHaveLength(1);
     expect(run(s, [{ op: 'purchase.delete', id: id(50) }]).purchases).toHaveLength(0);
+  });
+});
+
+/** Retrato montado direto (sem passar pelos tetos por lista), para os tetos por conta. */
+function bulk(lists: number, itemsPerList: number, opts: { listsDeleted?: boolean; itemsDeleted?: boolean; sectioned?: boolean } = {}): ListsSnapshot {
+  const s = emptySnapshot();
+  for (let l = 0; l < lists; l += 1) {
+    const listId = `41000000-0000-4000-8000-${String(l).padStart(12, '0')}`;
+    s.lists.push({ id: listId, name: `L${l}`, limitCents: null, position: l, deletedAt: opts.listsDeleted ? NOW : null, createdAt: NOW, updatedAt: NOW });
+    const sectionId = opts.sectioned ? `43000000-0000-4000-8000-${String(l).padStart(12, '0')}` : null;
+    if (sectionId) s.sections.push({ id: sectionId, listId, name: `S${l}`, position: 0, deletedAt: null, createdAt: NOW, updatedAt: NOW });
+    for (let i = 0; i < itemsPerList; i += 1) {
+      s.items.push({
+        id: `42000000-0000-4000-${String(l).padStart(4, '0')}-${String(i).padStart(12, '0')}`,
+        listId, sectionId, name: `i${i}`, quantity: 1, unit: 'un', priceCents: null, checked: false,
+        position: i, deletedAt: opts.itemsDeleted ? NOW : null, createdAt: NOW, updatedAt: NOW,
+      });
+    }
+  }
+  return s;
+}
+
+describe('QA-19 · tetos por conta contando a lixeira', () => {
+  it(`${MAX_LISTS_TOTAL} listas somando vivas e lixeira: a seguinte é recusada com a mensagem do banco`, () => {
+    const trashed = bulk(MAX_LISTS_TOTAL - 10, 0, { listsDeleted: true });
+    const s = run(trashed, Array.from({ length: 10 }, (_, n) => ({ op: 'list.create', id: id(700 + n), name: `V${n}` }) as ListOp));
+    const err = errorOf(() => run(s, [{ op: 'list.create', id: id(799), name: 'Mais' }]));
+    expect(err.code).toBe('limit_reached');
+    expect(err.message).toBe('Você chegou a 100 listas, contando a lixeira. Esvazie a lixeira para criar mais.');
+    const emptied = run(s, [{ op: 'trash.empty' }, { op: 'list.create', id: id(799), name: 'Mais' }]);
+    expect(emptied.lists).toHaveLength(11);
+  });
+
+  it(`${MAX_ITEMS_TOTAL} itens por conta somando a lixeira`, () => {
+    const s = bulk(MAX_ITEMS_TOTAL / 250, 250);
+    const withTrash = run(s, [{ op: 'item.delete', id: s.items[0]?.id ?? '' }, { op: 'list.create', id: L, name: 'Nova' }]);
+    const err = errorOf(() => run(withTrash, [{ op: 'item.create', id: id(800), listId: L, name: 'x', quantity: 1, unit: 'un' }]));
+    expect(err.code).toBe('limit_reached');
+    expect(err.message).toBe('Você chegou a 5000 itens, contando a lixeira. Esvazie a lixeira para adicionar mais.');
+  });
+});
+
+describe('QA-18 · orçamento de linhas por lote (simulado)', () => {
+  const budget = (s: ListsSnapshot, ops: ListOp[]) => applyOps(s, ops, { now: NOW, rowBudget: MAX_ROWS_PER_BATCH });
+
+  it(`um lote que mudaria mais de ${MAX_ROWS_PER_BATCH} linhas é recusado inteiro`, () => {
+    const s = bulk(11, 290, { sectioned: true }); // apagar cada sublista leva junto 290 itens: 291 linhas
+    const ops = s.sections.map((x) => ({ op: 'section.delete', id: x.id }) as ListOp);
+    const err = errorOf(() => budget(s, ops));
+    expect(err).toMatchObject({ code: 'batch_too_large', message: 'Alterações demais de uma vez. Tente de novo em partes.', opIndex: 10 });
+    expect(() => budget(s, ops.slice(0, 10))).not.toThrow(); // 2910 linhas
+  });
+
+  it('esvaziar a lixeira não conta no orçamento', () => {
+    const s = bulk(14, 290, { listsDeleted: true, itemsDeleted: true }); // 4074 linhas na lixeira
+    expect(budget(s, [{ op: 'trash.empty' }]).items).toHaveLength(0);
+  });
+
+  it('o simulado aplica o orçamento (e esvaziar a lixeira passa)', () => {
+    resetMockDb();
+    setMockSessionUserId(ANA_ID);
+    const db = loadDb();
+    const heavy = bulk(11, 290, { sectioned: true });
+    db.lists[ANA_ID] = heavy;
+    saveDb(db);
+    const ops = heavy.sections.map((x) => ({ op: 'section.delete', id: x.id }) as ListOp);
+    expect(mockApplyListOps(ops)).toEqual({
+      ok: false,
+      error: { code: 'batch_too_large', message: 'Alterações demais de uma vez. Tente de novo em partes.', opIndex: 10 },
+    });
+    expect(mockApplyListOps(ops.slice(0, 10))).toMatchObject({ ok: true });
+    expect(mockApplyListOps([ops[10] as ListOp])).toMatchObject({ ok: true });
+    expect(mockApplyListOps([{ op: 'trash.empty' }])).toMatchObject({ ok: true }); // 3190 linhas, fora do orçamento
+  });
+});
+
+describe('QA-22 · nomes iguais ao banco', () => {
+  it('conta caracteres (code points), não unidades UTF-16', () => {
+    const emojis = '🛒'.repeat(60);
+    expect(emojis.length).toBe(120);
+    expect(charLength(emojis)).toBe(60);
+    expect(run(emptySnapshot(), [{ op: 'list.create', id: L, name: emojis }]).lists[0]?.name).toBe(emojis);
+    expect(errorOf(() => run(emptySnapshot(), [{ op: 'list.create', id: L, name: `${emojis}🛒` }])).code).toBe('invalid_input');
+  });
+
+  it('troca controles (inclusive U+0080–U+009F) por espaço e junta só espaço/tab/quebra ASCII', () => {
+    expect(cleanName('  a\u0085b\u009fc\td\n\re  ')).toBe('a b c d e');
+    expect(cleanName('a\u00a0\u00a0b')).toBe('a\u00a0\u00a0b'); // NBSP fica, como no banco
+    expect(cleanName('a\u0000\u007f b')).toBe('a b');
+  });
+
+  it('item em sublista que está na lixeira: not_found, como o banco', () => {
+    const s = run(base(), [{ op: 'section.delete', id: S }]);
+    expect(errorOf(() => run(s, [{ op: 'item.create', id: id(60), listId: L, sectionId: S, name: 'x', quantity: 1, unit: 'un' }])).code).toBe('not_found');
+    const loose = run(s, [{ op: 'item.create', id: id(61), listId: L, name: 'y', quantity: 1, unit: 'un' }]);
+    expect(errorOf(() => run(loose, [{ op: 'item.update', id: id(61), sectionId: S }])).code).toBe('not_found');
   });
 });
 

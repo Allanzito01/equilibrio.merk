@@ -3,6 +3,7 @@ import { Alert } from '../../components/Alert';
 import { Button } from '../../components/Button';
 import { Field } from '../../components/Field';
 import { Header } from '../../components/Header';
+import { SignOutButton } from '../../components/lists/SignOutButton';
 import { PageLayout } from '../../components/PageLayout';
 import { PasswordChecks } from '../../components/PasswordChecks';
 import { PATHS } from '../../lib/access';
@@ -18,7 +19,7 @@ type Errors = Partial<Record<'current' | 'next' | 'confirm' | 'form', string>>;
 
 export function ChangePasswordPage() {
   const profile = useProfile();
-  const { refreshProfile, signOut } = useAuth();
+  const { refreshProfile } = useAuth();
   const { navigate } = useRouter();
   const call = useApiCall();
   const checksId = useId();
@@ -66,9 +67,7 @@ export function ChangePasswordPage() {
     <Header
       title="Criar senha nova"
       actions={
-        <button type="button" className="app-header__action" onClick={() => signOut()}>
-          Sair
-        </button>
+        <SignOutButton variant="header" />
       }
     />
   ) : (

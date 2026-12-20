@@ -209,7 +209,7 @@ function QuickAdd({
         label="Adicionar item"
         placeholder="Ex.: Arroz 5 kg"
         value={name}
-        maxLength={ITEM_NAME_MAX}
+        maxLength={ITEM_NAME_MAX * 2}
         autoComplete="off"
         onChange={(e) => setName(e.target.value)}
         error={error}
@@ -284,7 +284,7 @@ function SectionBlock({
         <div className="sublist__actions">
           {renaming ? (
             <form className="stack-sm" onSubmit={onRename} noValidate aria-label={`Renomear sublista ${section.name}`}>
-              <Field label="Nome da sublista" value={name} maxLength={LIST_NAME_MAX} onChange={(e) => setName(e.target.value)} error={error} />
+              <Field label="Nome da sublista" value={name} maxLength={LIST_NAME_MAX * 2} onChange={(e) => setName(e.target.value)} error={error} />
               <Button type="submit" block>
                 Salvar nome
               </Button>
@@ -330,7 +330,7 @@ function NewSection({ listId, mutate }: { listId: string; mutate: Mutate }) {
   };
   return (
     <form className="card stack-sm" onSubmit={onSubmit} noValidate aria-label="Criar sublista">
-      <Field label="Nova sublista" placeholder="Ex.: Limpeza" value={name} maxLength={LIST_NAME_MAX} onChange={(e) => setName(e.target.value)} error={error} />
+      <Field label="Nova sublista" placeholder="Ex.: Limpeza" value={name} maxLength={LIST_NAME_MAX * 2} onChange={(e) => setName(e.target.value)} error={error} />
       <Button type="submit" variant="secondary" block>
         Criar sublista
       </Button>
@@ -411,7 +411,7 @@ function ItemEditor({ item, sections, mutate, onClose }: { item: ListItem; secti
 
   return (
     <form className="item__editor stack-sm" onSubmit={onSubmit} noValidate aria-label={`Editar o item ${item.name}`}>
-      <Field label="Nome" value={name} maxLength={ITEM_NAME_MAX} onChange={(e) => setName(e.target.value)} error={errors.name} />
+      <Field label="Nome" value={name} maxLength={ITEM_NAME_MAX * 2} onChange={(e) => setName(e.target.value)} error={errors.name} />
       <div className="item__editor-row">
         <Field
           label="Quantidade"

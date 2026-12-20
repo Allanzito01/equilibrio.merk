@@ -13,7 +13,7 @@ export function useListsStore(): ListsStore {
   return store;
 }
 
-const NO_STATE: ListsState = { view: null, pending: 0, online: true, loadError: null, notices: [] };
+const NO_STATE: ListsState = { view: null, pending: 0, online: true, loadError: null, notices: [], stuck: false };
 const noop = () => () => {};
 
 /** Estado das listas; fora do provider (ex.: deslogado) devolve um estado vazio. */

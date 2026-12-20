@@ -22,6 +22,12 @@ import { cartTotal, isUnit, LIMIT_MAX_CENTS, lineCents, PRICE_MAX_CENTS, quantit
 
 export const MAX_OPS = 200;
 export const MAX_LISTS = 50;
+/** QA-19: listas por conta somando as vivas e as da lixeira. */
+export const MAX_LISTS_TOTAL = 100;
+/** QA-19: itens por conta somando todas as listas e a lixeira. */
+export const MAX_ITEMS_TOTAL = 5000;
+/** QA-18: linhas que um lote pode alterar (o simulado confere; o banco também). */
+export const MAX_ROWS_PER_BATCH = 3000;
 export const MAX_SECTIONS_PER_LIST = 30;
 export const MAX_ITEMS_PER_LIST = 300;
 export const MAX_PURCHASES = 500;
@@ -44,6 +50,8 @@ export interface ApplyContext {
   now: string;
   /** Diz se o id já pertence a OUTRO dono (só o simulado sabe; a tela não usa). */
   ownedByOther?: (id: string) => boolean;
+  /** Orçamento de linhas alteradas no lote (QA-18). Omitido = sem conferência. */
+  rowBudget?: number;
 }
 
 export const emptySnapshot = (): ListsSnapshot => ({ lists: [], sections: [], items: [], purchases: [] });
@@ -63,15 +71,23 @@ function uuid(value: unknown, what = 'id'): string {
 
 /** Mesma limpeza do banco: controle vira espaço, espaços repetidos viram um, pontas aparadas. */
 export function cleanName(value: string): string {
-  // eslint-disable-next-line no-control-regex
-  return value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  return (
+    value
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ') // [[:cntrl:]] do banco
+      .replace(/[ \t\n\r]+/g, ' ') // só espaço/tab/quebra ASCII (o NBSP fica, como no banco)
+      .replace(/^ +| +$/g, '')
+  );
 }
+
+/** Tamanho em caracteres (code points), como o banco conta — um emoji vale 1. */
+export const charLength = (value: string): number => [...value].length;
 
 function text(value: unknown, max: number, what: string): string {
   if (typeof value !== 'string') bad(`Informe o nome ${what}.`);
   const clean = cleanName(value);
-  if (clean.length < 1) bad(`Informe o nome ${what}.`);
-  if (clean.length > max) bad(`O nome ${what} pode ter no máximo ${max} caracteres.`);
+  if (charLength(clean) < 1) bad(`Informe o nome ${what}.`);
+  if (charLength(clean) > max) bad(`O nome ${what} pode ter no máximo ${max} caracteres.`);
   return clean;
 }
 
@@ -139,6 +155,7 @@ function sectionOfList(s: ListsSnapshot, sectionId: unknown, listId: string): st
   const section = s.sections.find((x) => x.id === id);
   if (!section) return notFound('A sublista');
   if (section.listId !== listId) throw new OpError('forbidden', 'A sublista é de outra lista.');
+  if (section.deletedAt) return notFound('A sublista'); // na lixeira: igual ao banco (QA-22)
   return id;
 }
 
@@ -205,6 +222,12 @@ function applyOne(s: ListsSnapshot, raw: ListOp, ctx: ApplyContext): ListsSnapsh
       const position = optionalPosition(op.position) ?? nextPosition(s.lists);
       if (s.lists.filter((l) => !l.deletedAt).length >= MAX_LISTS) {
         throw new OpError('limit_reached', `Você pode ter no máximo ${MAX_LISTS} listas. Apague uma para criar outra.`);
+      }
+      if (s.lists.length >= MAX_LISTS_TOTAL) {
+        throw new OpError(
+          'limit_reached',
+          `Você chegou a ${MAX_LISTS_TOTAL} listas, contando a lixeira. Esvazie a lixeira para criar mais.`,
+        );
       }
       const list: ShoppingList = { id, name, limitCents, position, deletedAt: null, createdAt: now, updatedAt: now };
       return { ...s, lists: [...s.lists, list] };
@@ -293,6 +316,12 @@ function applyOne(s: ListsSnapshot, raw: ListOp, ctx: ApplyContext): ListsSnapsh
       const siblings = s.items.filter((x) => x.listId === listId);
       if (siblings.length >= MAX_ITEMS_PER_LIST) {
         throw new OpError('limit_reached', `Uma lista pode ter no máximo ${MAX_ITEMS_PER_LIST} itens (contando a lixeira).`);
+      }
+      if (s.items.length >= MAX_ITEMS_TOTAL) {
+        throw new OpError(
+          'limit_reached',
+          `Você chegou a ${MAX_ITEMS_TOTAL} itens, contando a lixeira. Esvazie a lixeira para adicionar mais.`,
+        );
       }
       const position = optionalPosition(op.position) ?? nextPosition(siblings);
       const item: ListItem = {
@@ -405,16 +434,41 @@ export function applyOps(snapshot: ListsSnapshot, ops: readonly ListOp[], ctx: A
     throw new OpError('invalid_input', `Envie de 1 a ${MAX_OPS} alterações por vez.`, 0);
   }
   let state = snapshot;
+  let rows = 0;
   ops.forEach((op, index) => {
     try {
       if (typeof op !== 'object' || op === null) bad('Operação inválida.');
-      state = applyOne(state, op, ctx);
+      const next = applyOne(state, op, ctx);
+      // trash.empty não conta no orçamento (igual ao banco); todas as outras contam o que alteram.
+      if (ctx.rowBudget !== undefined && op.op !== 'trash.empty') {
+        rows += rowsChanged(state, next);
+        if (rows > ctx.rowBudget) throw new OpError('batch_too_large', 'Alterações demais de uma vez. Tente de novo em partes.');
+      }
+      state = next;
     } catch (error) {
       if (error instanceof OpError) throw new OpError(error.code, error.message, index);
       throw new OpError('invalid_input', 'Operação inválida.', index);
     }
   });
   return state;
+}
+
+/** Linhas criadas, alteradas ou apagadas entre dois retratos (as funções acima copiam só o que muda). */
+export function rowsChanged(before: ListsSnapshot, after: ListsSnapshot): number {
+  if (before === after) return 0;
+  let count = 0;
+  for (const key of ['lists', 'sections', 'items', 'purchases'] as const) {
+    const prev: readonly { id: string }[] = before[key];
+    const next: readonly { id: string }[] = after[key];
+    if (prev === next) continue;
+    const old = new Map(prev.map((r) => [r.id, r]));
+    for (const row of next) {
+      if (old.get(row.id) !== row) count += 1; // nova ou alterada
+      old.delete(row.id);
+    }
+    count += old.size; // apagadas
+  }
+  return count;
 }
 
 /** Aplica o que der (para a tela): uma op que falhe é pulada, sem derrubar as outras. */

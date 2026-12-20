@@ -607,8 +607,8 @@ exportação). Contrato: [`docs/api.md`](api.md#listas-parte-2) e
 - "Encerrar" uma compra (`reuse: false`) apaga a lista **de vez**, sem lixeira:
   o retrato fica no histórico.
 - `account.export` inclui listas, sublistas e itens (também os da lixeira, com
-  `deletedAt`) e compras, numa chamada só (`export_lists`), sem o teto de 1000
-  linhas do PostgREST e sem `owner_id`.
+  `deletedAt`) e compras, numa chamada só (`export_lists`), sem o teto de linhas
+  por select do PostgREST (`max_rows`: 500 no `config.toml`) e sem `owner_id`.
 - `account.delete`, `admin.delete_user` e a exclusão de pendentes (30 dias)
   apagam tudo pela cascata das FKs.
 

@@ -11,8 +11,10 @@ export type SignInResult = { ok: true; profile: ProfileSummary } | { ok: false; 
 export interface AuthContextValue {
   state: AuthState;
   signIn(input: LoginInput): Promise<SignInResult>;
-  /** Sai e (opcionalmente) mostra um aviso na tela de entrada. */
+  /** "Sair" pedido pela pessoa: apaga também o cache e a fila das listas. */
   signOut(notice?: string): Promise<void>;
+  /** A sessão acabou sozinha (ex.: 401 sem refresh): sai guardando as alterações pendentes. */
+  expireSession(): Promise<void>;
   refreshProfile(): Promise<void>;
   /**
    * Reage a erros de sessão vindos da API em qualquer tela: conta desativada/pendente → sai;

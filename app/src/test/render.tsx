@@ -5,10 +5,10 @@ import { COOKIE_NOTICE_KEY } from '../components/CookieNotice';
 import { NOTICE_VERSION } from '../lib/legal';
 import type { LoginOutput, ProfileSummary } from '../lib/api-types';
 import type { AuthBackend } from '../lib/auth-backend';
-import type { FetchResult, ListsBackend, SendResult } from '../lib/lists/backend';
+import { interpretRpc, type FetchResult, type ListsBackend, type SendResult } from '../lib/lists/backend';
 import { ListsBackendContext } from '../lib/lists/context';
 import type { ListOp, ListsSnapshot } from '../lib/api-types';
-import { applyOps, emptySnapshot, OpError } from '../lib/lists/ops';
+import { applyOps, emptySnapshot, MAX_ROWS_PER_BATCH, type OpError } from '../lib/lists/ops';
 import { RouterProvider } from '../lib/router';
 
 export const ANA: ProfileSummary = { username: 'ana', role: 'user', status: 'active', mustChangePassword: false };
@@ -50,11 +50,12 @@ export class FakeListsBackend implements ListsBackend {
     if (this.offline) return { kind: 'network' as const };
     this.sent.push(ops);
     try {
-      this.snapshot = applyOps(this.snapshot, ops, { now: new Date().toISOString() });
+      this.snapshot = applyOps(this.snapshot, ops, { now: new Date().toISOString(), rowBudget: MAX_ROWS_PER_BATCH });
       return { kind: 'ok' as const };
     } catch (e) {
       const err = e as OpError;
-      return { kind: 'rejected' as const, code: err.code, message: err.message, opIndex: err.opIndex };
+      // Mesmo caminho do servidor real: envelope ok:false interpretado pela regra do QA-17.
+      return interpretRpc({ ok: false, error: { code: err.code, message: err.message, opIndex: err.opIndex } }, null, 200);
     }
   }
 }

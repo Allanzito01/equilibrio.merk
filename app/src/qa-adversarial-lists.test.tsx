@@ -124,18 +124,30 @@ describe('ADV-L2 · cache e fila offline não vazam entre contas no mesmo aparel
     b.stop();
   });
 
-  it.fails('[QA-20] sessão que termina sozinha (sem sessão ao abrir o app) também apaga o cache e a fila das listas', async () => {
+  it('[QA-20] sessão que termina sozinha (sem sessão ao abrir o app) também apaga o cache e a fila das listas', async () => {
     localStorage.setItem(CACHE_KEY, JSON.stringify({ owner: 'ana', data: { lists: [{ name: 'Remédios da Ana' }] } }));
-    localStorage.setItem(QUEUE_KEY, JSON.stringify({ owner: 'ana', data: [{ op: 'list.create' }] }));
+    localStorage.setItem(QUEUE_KEY, JSON.stringify({ owner: 'ana', data: [] }));
     renderApp(PATHS.home, { backend: new FakeBackend(null) }); // refresh revogado / conta excluída pelo admin
     await screen.findByRole('heading', { level: 1 });
     expect(localStorage.getItem(CACHE_KEY)).toBeNull();
     expect(localStorage.getItem(QUEUE_KEY)).toBeNull();
   });
+
+  it('[QA-20] com alterações não enviadas: apaga o cache, guarda só a fila (até o mesmo usuário entrar) e avisa', async () => {
+    // Decisão do líder (card 01a290e4): a fila pendente de uma sessão que só expirou fica no
+    // aparelho; o ListsStore de OUTRA conta a apaga ao abrir (ver store.test.ts).
+    localStorage.setItem(CACHE_KEY, JSON.stringify({ owner: 'ana', data: { lists: [{ name: 'Remédios da Ana' }] } }));
+    localStorage.setItem(QUEUE_KEY, JSON.stringify({ owner: 'ana', data: [{ op: 'list.create' }] }));
+    renderApp(PATHS.home, { backend: new FakeBackend(null) });
+    await screen.findByRole('heading', { level: 1 });
+    expect(localStorage.getItem(CACHE_KEY)).toBeNull();
+    expect(JSON.parse(localStorage.getItem(QUEUE_KEY) ?? '{}').owner).toBe('ana');
+    expect(await screen.findByText(/1 alteração das suas listas ainda não foi enviada/)).toBeInTheDocument();
+  });
 });
 
 describe('ADV-L3 · leitura completa e fila offline sem perda', () => {
-  it.fails('[QA-16] lê TODAS as linhas mesmo com o max_rows do PostgREST (500) menor que a página do front (1000)', async () => {
+  it('[QA-16] lê TODAS as linhas mesmo com o max_rows do PostgREST (500) menor que a página do front (1000)', async () => {
     const L = id(20);
     const items = Array.from({ length: 1200 }, (_, n) => ({
       id: `71000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
@@ -151,7 +163,7 @@ describe('ADV-L3 · leitura completa e fila offline sem perda', () => {
     expect(result.kind === 'ok' && result.snapshot.items.length).toBe(1200);
   });
 
-  it.fails('[QA-17] erro do servidor que não é da op (401 JWT expirado, 500, timeout) não apaga as alterações feitas sem internet', async () => {
+  it('[QA-17] erro do servidor que não é da op (401 JWT expirado, 500, timeout) não apaga as alterações feitas sem internet', async () => {
     let calls = 0;
     const server = new FakeListsBackend();
     const flaky: ListsBackend = {
@@ -172,7 +184,7 @@ describe('ADV-L3 · leitura completa e fila offline sem perda', () => {
     expect(server.snapshot.lists.map((l) => l.name)).toEqual(['Feita sem internet']);
   });
 
-  it.fails('[QA-17] resposta "internal" ou de lote inteiro (opIndex null) não descarta ops válidas da fila', async () => {
+  it('[QA-17] resposta "internal" ou de lote inteiro (opIndex null) não descarta ops válidas da fila', async () => {
     let calls = 0;
     const server = new FakeListsBackend();
     const flaky: ListsBackend = {

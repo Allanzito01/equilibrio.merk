@@ -5,6 +5,7 @@ import { Button } from '../components/Button';
 import { Checkbox } from '../components/Checkbox';
 import { Field } from '../components/Field';
 import { Header } from '../components/Header';
+import { SignOutButton } from '../components/lists/SignOutButton';
 import { PageLayout } from '../components/PageLayout';
 import { PATHS } from '../lib/access';
 import { api } from '../lib/api';
@@ -127,7 +128,6 @@ function DeleteSection() {
 
 export function AccountPage() {
   const profile = useProfile();
-  const { signOut } = useAuth();
   return (
     <PageLayout header={<Header title="Minha conta" backTo={PATHS.home} />}>
       <div className="stack">
@@ -161,9 +161,7 @@ export function AccountPage() {
           <DeleteSection />
         )}
 
-        <Button variant="ghost" block onClick={() => signOut()}>
-          Sair da conta
-        </Button>
+        <SignOutButton label="Sair da conta" />
       </div>
     </PageLayout>
   );

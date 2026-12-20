@@ -11,7 +11,7 @@ import {
   type MockDb,
   type MockUser,
 } from './mock-store';
-import { applyOps, emptySnapshot, OpError } from './lists/ops';
+import { applyOps, emptySnapshot, MAX_ROWS_PER_BATCH, OpError } from './lists/ops';
 import { USERNAME_MAX, USERNAME_MIN, USERNAME_PATTERN } from './validation';
 
 /*
@@ -292,7 +292,7 @@ export function mockApplyListOps(ops: unknown): ApplyOpsResponse {
   try {
     me = caller(db);
   } catch {
-    return { ok: false, error: { code: 'forbidden', message: 'Sua sessão expirou. Entre de novo.', opIndex: 0 } };
+    return { ok: false, error: { code: 'forbidden', message: 'Sua sessão expirou. Entre de novo.', opIndex: null } };
   }
   const others = new Set(
     Object.entries(db.lists)
@@ -303,12 +303,13 @@ export function mockApplyListOps(ops: unknown): ApplyOpsResponse {
     const next = applyOps(db.lists[me.id] ?? emptySnapshot(), ops as never, {
       now: new Date().toISOString(),
       ownedByOther: (id) => others.has(id),
+      rowBudget: MAX_ROWS_PER_BATCH, // QA-18
     });
     db.lists[me.id] = next;
     saveDb(db);
     return { ok: true, applied: Array.isArray(ops) ? ops.length : 0 };
   } catch (err) {
     if (err instanceof OpError) return { ok: false, error: { code: err.code, message: err.message, opIndex: err.opIndex } };
-    return { ok: false, error: { code: 'invalid_input', message: 'Operação inválida.', opIndex: 0 } };
+    return { ok: false, error: { code: 'internal', message: 'Não foi possível salvar agora. Tente de novo.', opIndex: null } };
   }
 }

@@ -10,18 +10,36 @@ import { getSupabase } from '../supabase';
 
 export type FetchResult = { kind: 'ok'; snapshot: ListsSnapshot } | { kind: 'network' } | { kind: 'error'; message: string };
 
+/** Códigos em que o servidor aponta UMA op inválida (com opIndex): só essa op sai da fila. */
+export const DROP_CODES: ReadonlySet<string> = new Set(['invalid_input', 'not_found', 'limit_reached', 'nothing_checked', 'batch_too_large']);
+
 export type SendResult =
   | { kind: 'ok' }
-  /** Sem conexão/servidor fora: nada foi aplicado; tentar de novo depois. */
+  /** Sem conexão (status 0 / aparelho offline): nada foi aplicado; tentar de novo depois. */
   | { kind: 'network' }
-  /** O servidor recusou uma op do lote (envelope ok:false): nada foi aplicado. */
+  /** 401: o token venceu ou foi revogado. Renovar a sessão e reenviar. */
+  | { kind: 'auth' }
+  /**
+   * O servidor apontou uma op (DROP_CODES + opIndex): nada foi aplicado. Só ela sai — exceto
+   * `batch_too_large` com opIndex > 0, que divide o lote sem descartar nada (QA-18).
+   */
   | { kind: 'rejected'; code: string; message: string; opIndex: number }
-  /** Resposta fora do envelope (erro do PostgREST etc.): nada foi aplicado. */
-  | { kind: 'failed'; message: string };
+  /**
+   * Qualquer outra falha (403/408/429/5xx do gateway, `internal`, `rate_limited`, `forbidden`
+   * sem opIndex, resposta fora do envelope): nada foi aplicado e NADA sai da fila.
+   */
+  | { kind: 'retry'; code: string; message: string };
+
+export type RefreshResult = 'ok' | 'ended' | 'retry';
 
 export interface ListsBackend {
   fetchAll(): Promise<FetchResult>;
   send(ops: ListOp[]): Promise<SendResult>;
+  /**
+   * Renova a sessão depois de um 401: 'ok' = pode reenviar; 'ended' = o servidor recusou o
+   * refresh (sessão acabou de vez); 'retry' = não deu para saber agora (ex.: sem rede).
+   */
+  refreshAuth?(): Promise<RefreshResult>;
 }
 
 /* ---------- conversão das linhas (snake_case → camelCase) ---------- */
@@ -96,25 +114,27 @@ export function mapPurchase(r: Row): Purchase {
   };
 }
 
-/** Interpreta a resposta da RPC. `status` 0 ou 5xx de gateway = rede. */
-export function interpretRpc(data: unknown, error: { message?: string } | null, status: number): SendResult {
-  if (status === 0 || status === 502 || status === 503 || status === 504 || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
-    return { kind: 'network' };
-  }
-  if (!error && data && typeof data === 'object') {
+/**
+ * Interpreta a resposta da RPC (QA-17). Só descarta o que o servidor apontou como inválido;
+ * todo o resto mantém a fila para tentar de novo.
+ */
+export function interpretRpc(data: unknown, error: { message?: string; code?: string } | null, status: number): SendResult {
+  if (status === 0 || (typeof navigator !== 'undefined' && navigator.onLine === false)) return { kind: 'network' };
+  if (status === 401) return { kind: 'auth' };
+  if (!error && status >= 200 && status < 300 && data && typeof data === 'object') {
     const body = data as ApplyOpsResponse;
     if (body.ok === true) return { kind: 'ok' };
     if (body.ok === false && body.error && typeof body.error.code === 'string') {
-      return {
-        kind: 'rejected',
-        code: body.error.code,
-        message: typeof body.error.message === 'string' ? body.error.message : '',
-        opIndex: typeof body.error.opIndex === 'number' ? body.error.opIndex : -1,
-      };
+      const message = typeof body.error.message === 'string' ? body.error.message : '';
+      const opIndex = body.error.opIndex as unknown;
+      if (DROP_CODES.has(body.error.code) && typeof opIndex === 'number' && Number.isInteger(opIndex) && opIndex >= 0) {
+        return { kind: 'rejected', code: body.error.code, message, opIndex };
+      }
+      return { kind: 'retry', code: body.error.code, message };
     }
   }
   if (import.meta.env.DEV) console.warn('apply_list_ops: resposta fora do envelope', status, error?.message);
-  return { kind: 'failed', message: 'O servidor não aceitou as alterações.' };
+  return { kind: 'retry', code: `http_${status}`, message: 'O servidor não respondeu como esperado.' };
 }
 
 const COLUMNS = {
@@ -124,14 +144,18 @@ const COLUMNS = {
   purchases: 'id, list_name, finished_at, total_cents, limit_cents, items',
 } as const;
 
-/** O Supabase limita cada select (padrão 1000 linhas): lê em páginas, ordenado por id. */
+/**
+ * O PostgREST corta cada select em `max_rows` (config.toml: 500; painel: 1000). O front pede
+ * páginas de PAGE_SIZE, mas NÃO usa esse tamanho como sinal de fim (QA-16): avança pelo que
+ * veio e só para numa página vazia.
+ */
 export const PAGE_SIZE = 1000;
 
 type PageResult = { data: unknown[] | null; error: unknown; status: number };
 
 async function selectAll(table: keyof typeof COLUMNS): Promise<{ rows: Row[] } | { network: true } | { failed: true }> {
   const rows: Row[] = [];
-  for (let from = 0; ; from += PAGE_SIZE) {
+  for (let from = 0; ; ) {
     const page = (await getSupabase()
       .from(table)
       .select(COLUMNS[table])
@@ -139,8 +163,9 @@ async function selectAll(table: keyof typeof COLUMNS): Promise<{ rows: Row[] } |
       .range(from, from + PAGE_SIZE - 1)) as PageResult;
     if (page.status === 0 || navigator.onLine === false) return { network: true };
     if (page.error || !Array.isArray(page.data)) return { failed: true };
+    if (page.data.length === 0) return { rows };
     rows.push(...(page.data as Row[]));
-    if (page.data.length < PAGE_SIZE) return { rows };
+    from += page.data.length;
   }
 }
 
@@ -175,6 +200,18 @@ export const supabaseListsBackend: ListsBackend = {
       return interpretRpc(data, error, status);
     } catch {
       return { kind: 'network' };
+    }
+  },
+  async refreshAuth() {
+    try {
+      const { data, error } = await getSupabase().auth.refreshSession();
+      if (!error && data.session) return 'ok';
+      // 4xx do GoTrue (refresh token inválido/revogado, sem sessão) = acabou; rede/5xx = tentar depois.
+      const status = (error as { status?: number } | null)?.status ?? 0;
+      if (!error || (status >= 400 && status < 500) || error.name === 'AuthSessionMissingError') return 'ended';
+      return 'retry';
+    } catch {
+      return 'retry';
     }
   },
 };

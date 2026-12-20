@@ -119,7 +119,10 @@ internet (`navigator.onLine` falso) elas falham como rede, para o E2E offline va
 Contrato: `docs/plano-parte-2.md` e `docs/api.md` ("Listas (Parte 2)").
 
 - **Leitura:** `select` direto nas 4 tabelas (`shopping_lists`, `list_sections`, `list_items`,
-  `purchases`), com RLS. Lê em páginas de 1000 linhas (limite padrão do Supabase), ordenado por id.
+  `purchases`), com RLS, em páginas ordenadas por id. O PostgREST corta cada select em `max_rows`
+  (500 no `supabase/config.toml`; o painel do hospedado vem com 1000), então o tamanho pedido NÃO
+  serve de sinal de fim: o front avança pelo que veio (`from += linhas recebidas`) e só para numa
+  página vazia (QA-16).
   Colunas em snake_case viram camelCase (`lists/backend.ts`); `quantity` pode chegar como texto.
 - **Escrita:** só `supabase.rpc('apply_list_ops', { ops })`. Ids uuid gerados no aparelho
   (`newId`). A resposta é sempre o envelope `{ ok, applied }` ou `{ ok:false, error:{ code, message, opIndex } }`.
@@ -130,17 +133,41 @@ Contrato: `docs/plano-parte-2.md` e `docs/api.md` ("Listas (Parte 2)").
 - **Regras no aparelho:** `lists/ops.ts` reproduz a RPC (validação, tetos, idempotência, lixeira,
   finalizar). A tela recusa na hora o que o servidor recusaria, mesmo sem internet. O modo simulado
   usa o mesmo código como "servidor", em transação (tudo ou nada).
+  - Tetos: 50 listas vivas e **100 contando a lixeira**; 30 sublistas e 300 itens por lista e
+    **5000 itens por conta**, contando a lixeira (QA-19); 500 compras.
+  - Nomes como o banco (QA-22): controles `\u0000-\u001f` e `\u007f-\u009f` viram espaço; só
+    espaço/tab/quebra ASCII são juntados; o tamanho conta caracteres (`[...s].length`, emoji = 1).
+    O `maxLength` dos campos é o dobro do teto, para não cortar emoji. Sublista na lixeira não
+    recebe item (`not_found`) e não aparece nas opções da tela.
+  - O simulado também recusa lote que alteraria mais de 3000 linhas (`batch_too_large`,
+    "Alterações demais de uma vez") — `trash.empty` não conta — e devolve `internal`/`forbidden` com `opIndex: null`.
 - **Sem internet (`lists/store.ts`):** o último retrato do servidor e a fila ficam no `localStorage`
   (`equilibrio-merk-lists-cache`, `equilibrio-merk-lists-queue`), ligados ao usuário (cache de outra
-  conta é ignorado). A tela mostra o retrato com a fila aplicada por cima. A fila é enviada em lotes
-  de até 200 ops a cada alteração, no evento `online`, ao voltar para a aba (`visibilitychange`) e a
-  cada 20 s enquanto falhar por rede. Reenviar é seguro (ops idempotentes).
-  - Lote recusado (`ok:false`): sai só a op do `opIndex`, com aviso; as outras são reenviadas.
-  - Resposta fora do envelope: sai o lote inteiro, com aviso (e `console.warn` em dev).
+  conta é apagado ao abrir). A tela mostra o retrato com a fila aplicada por cima. A fila é enviada
+  em lotes de até **50 ops** a cada alteração, no evento `online`, ao voltar para a aba
+  (`visibilitychange`) e, enquanto falhar, depois de 5 s, 15 s, 60 s e então a cada 5 min.
+  Reenviar é seguro (ops idempotentes).
+  - **Só sai da fila** a op que o servidor apontou: `ok:false` com `opIndex` numérico e código
+    `invalid_input`, `not_found`, `limit_reached` ou `nothing_checked` — com aviso; as outras são
+    reenviadas (QA-17). `limit_reached` é só teto (listas, itens, sublistas).
+  - **`batch_too_large`** (o lote passaria de 3000 linhas alteradas — QA-18) com `opIndex` = k > 0:
+    reenvia `ops[0..k-1]` num lote e continua da op k em outro, sem descartar nada. Com k = 0 (uma
+    op sozinha estoura), descarta essa op com aviso.
+  - **Todo o resto mantém a fila** e tenta de novo: sem rede (status 0), 403/408/429/5xx do
+    gateway, `internal`, `rate_limited` (60 lotes/min), `forbidden` sem `opIndex`, resposta fora do
+    envelope (com `console.warn` em dev).
+  - **401:** `auth.refreshSession()` e reenvia. Se o refresh for recusado (sessão acabou de vez),
+    o app sai guardando a fila e avisa na tela de entrada.
+  - Depois de 10 falhas seguidas: "Não foi possível enviar X alterações. Elas continuam guardadas
+    neste aparelho." Nada é apagado.
   - Indicador: "Sem internet — X alterações aguardando envio".
-  - **Finalizar exige internet:** primeiro envia a fila; só então manda `list.finalize`.
-  - **Sair da conta:** se houver fila, avisa antes ("Sair mesmo assim"); depois o `AuthProvider`
-    apaga cache e fila (`clearListsStorage`).
+  - **Finalizar exige internet:** primeiro envia a fila; só então manda `list.finalize`. O
+    `purchaseId` da tentativa é reusado até dar certo (resposta perdida não grava outra compra).
+  - **Sair da conta** (início, Minha conta, Trocar senha): se houver fila, avisa antes ("Sair
+    mesmo assim"); depois o `AuthProvider` apaga cache e fila (`clearListsStorage`).
+  - **Sessão que acaba sozinha** (restore sem sessão, conta desativada, 401 sem refresh — QA-20):
+    apaga o cache; a fila só fica se tiver alterações pendentes, até o MESMO usuário entrar (aí é
+    enviada). Ao entrar outra conta, o que for de outro dono é apagado.
 - **Telas:** Minhas listas (criar, renomear, limite, apagar → lixeira; "X de 50"); Lista (adicionar
   rápido no topo, sublistas recolhíveis, caixa de marcar de 48 × 48 px, quantidade/unidade/preço,
   rodapé fixo com carrinho, limite e estimativa, finalizar com reaproveitar/encerrar); Lixeira
