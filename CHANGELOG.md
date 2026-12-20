@@ -4,6 +4,13 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 0.7.5 — 20/12/2026
+
+- "Usar" o último preço em item de gramas ou ml não arredonda mais errado:
+  quando o preço não cabe exato, aparece "Usar em kg" (ou "Usar em L"),
+  que troca a unidade e converte a quantidade, avisando a troca.
+- Modo de teste (simulado) segue o banco real em mais detalhes.
+
 ## V 0.7.4 — 20/12/2026
 
 - Correções da revisão de segurança do banco da Parte 3: apagar um mercado
