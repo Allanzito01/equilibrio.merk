@@ -4,7 +4,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { createDb, createUser, rows, asUser, asService } from './support/db.mjs';
+import { createDb, createUser, rows, asUser, asService, resetListOpsRate } from './support/db.mjs';
 
 /** @type {import('@electric-sql/pglite').PGlite} */
 let db;
@@ -14,6 +14,7 @@ await (async () => {
 
 /** @param {string} who @param {unknown[]} ops */
 async function ok(who, ops) {
+  await resetListOpsRate(db);
   const [r] = await asUser(db, who, (d) => rows(d, 'select public.apply_list_ops($1::jsonb) as r', [JSON.stringify(ops)]));
   assert.deepEqual(r.r, { ok: true, applied: ops.length }, JSON.stringify(r.r));
 }

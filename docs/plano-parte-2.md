@@ -40,7 +40,7 @@ Todos os ids são uuid **gerados no cliente**, para permitir criação offline. 
 - `list_items`: id, owner_id, list_id → shopping_lists cascade, section_id → list_sections **on delete set null**, name (1–80), quantity numeric(10,3) > 0 e ≤ 9999, unit (enum/check da lista P2; inteiro quando a unidade não for de peso/volume), price_cents int null (0–99 999 999, preço **por unidade**), checked bool default false, position, deleted_at.
 - `purchases`: id, owner_id, list_name, finished_at, total_cents, limit_cents null, items jsonb (retrato: name, section, quantity, unit, price_cents, line_cents). Imutável: sem UPDATE.
 - Valor da linha = round(quantity × price_cents), arredondamento meio-para-cima, em centavos. Banco e front calculam igual; o teste confere casos como 0,333 kg × 1299.
-- Tetos por usuário: 50 listas não apagadas, 30 sublistas por lista, 300 itens por lista (contando os que estão na lixeira), 500 compras no histórico (a mais antiga sai quando passar disso).
+- Tetos por usuário: 50 listas não apagadas, 30 sublistas por lista, 300 itens por lista (contando os que estão na lixeira), 500 compras no histórico (a mais antiga sai quando passar disso). **Desde a 0013 (QA-19):** também 100 listas e 5000 itens por conta, somando a lixeira.
 
 ## Segurança (obrigatório)
 - RLS ligado e padrão negar. Políticas: `owner_id = auth.uid() and is_active_user()`. **Nenhuma** política usa `is_admin()`: o admin não lê nem escreve listas. Testar explicitamente que o admin ativo recebe 0 linhas.
@@ -58,7 +58,7 @@ Entrada: `{ "ops": [ … ] }`, de 1 a 200 ops, aplicadas **em ordem numa única 
 - `purchase.delete {id}`
 - `trash.empty {}`: apaga de vez tudo o que estiver na lixeira do usuário.
 
-Saída: `{ "ok": true, "applied": n }` ou o erro `{ "ok": false, "error": { "code", "message", "opIndex" } }`. Em caso de erro, nada da transação é aplicado. Códigos: `invalid_input`, `forbidden`, `not_found`, `limit_reached`, `nothing_checked`. Mensagens em pt-BR, seguras para exibir.
+Saída: `{ "ok": true, "applied": n }` ou o erro `{ "ok": false, "error": { "code", "message", "opIndex" } }`. Em caso de erro, nada da transação é aplicado. Códigos: `invalid_input`, `forbidden`, `not_found`, `limit_reached`, `nothing_checked` (e, desde a 0013, `rate_limited`). Mensagens em pt-BR, seguras para exibir.
 - **Adendo (líder, 19/12):**
   - A RPC SEMPRE devolve jsonb com HTTP 200; o erro de op é capturado com BEGIN/EXCEPTION e desfaz o lote; nunca RAISE para o cliente; exceção inesperada vira `internal`, sem detalhes.
   - Leituras em snake_case; `quantity` pode chegar como number ou string; `purchases.items` traz `name, section, quantity, unit, price_cents, line_cents`.
@@ -69,6 +69,11 @@ Saída: `{ "ok": true, "applied": n }` ou o erro `{ "ok": false, "error": { "cod
   - `item.restore` com a sublista na lixeira → item sem sublista.
   - `list.delete` não marca os filhos; com a lista na lixeira, toda op de section/item dela (inclusive restore) → `not_found`.
   - Tetos: 50 listas (só as não apagadas; `list.restore` acima disso → `limit_reached`); 30 sublistas e 300 itens por lista contam também a lixeira.
+- **Adendo 3 (correções de QA, 0013 — docs/reviews/p2.md):**
+  - QA-18: orçamento de **3000 linhas por lote** (soma do ROW_COUNT de cada INSERT/UPDATE/DELETE da RPC). Passou → `limit_reached` "Alterações demais de uma vez. Tente de novo em partes.", com o `opIndex` da op que estourou, desfazendo o lote. `trash.empty` não entra na soma (aprovado pelo líder: é limitado pelos tetos e é o que o QA-19 manda fazer).
+  - QA-18: no máximo **60 lotes por minuto por conta** → `{ok:false, error:{code:'rate_limited', message:'Muitas alterações seguidas. Aguarde um minuto.', opIndex:null}}`, sem aplicar nada. Ponte `app_private.list_ops_rate_hit()` (SECURITY DEFINER, sem parâmetros, fora do PostgREST) sobre o `rate_limit_hit` da 0007.
+  - QA-19: teto por conta somando a lixeira: **100 listas** (também no `list.restore`) e **5000 itens**. Mensagens: "Você chegou a 100 listas, contando a lixeira. Esvazie a lixeira para criar mais." e "Você chegou a 5000 itens, contando a lixeira. Esvazie a lixeira para adicionar mais." Os tetos anteriores continuam.
+  - QA-21: `alter default privileges for role postgres revoke execute on functions from public` (global).
 - Leitura pelo front: `select` direto nas 4 tabelas, com RLS.
 - Fila offline: se um lote falhar, o front tenta de novo, sem repetir efeitos (as ops são idempotentes). A op inválida (erro diferente de rede) é descartada e o usuário recebe um aviso.
 

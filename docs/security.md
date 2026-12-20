@@ -577,7 +577,7 @@ exportação). Contrato: [`docs/api.md`](api.md#listas-parte-2) e
   `internal` com mensagem genérica.
 - **Concorrência:** cada lote pega um `pg_advisory_xact_lock` por usuário. Dois
   lotes do mesmo usuário (dois aparelhos) rodam um depois do outro, e os tetos
-  (50/30/300/500) não estouram.
+  (50/100/30/300/5000/500) não estouram.
 - **Ids do cliente:** criar com um id que já existe e é de outra pessoa dá
   `forbidden` (violação de chave primária) e nada muda. Só revela que aquele uuid
   existe, o que não tem uso prático: uuid v4 não é adivinhável.
@@ -586,9 +586,12 @@ exportação). Contrato: [`docs/api.md`](api.md#listas-parte-2) e
 
 - Lote de 1 a 200 ops; campos fora da lista de cada op são recusados.
 - Tetos por usuário: 50 listas não apagadas, 30 sublistas e 300 itens por lista
-  (contando a lixeira), 500 compras (a mais antiga sai). Isso limita o espaço que
-  uma conta ocupa. Uma conta pode ter muitas listas na lixeira, mas elas somem em
-  30 dias.
+  (contando a lixeira), 500 compras (a mais antiga sai). Desde a 0013 (QA-19),
+  também **100 listas e 5000 itens por conta, somando a lixeira**: antes, criar e
+  apagar listas em laço enchia o disco por 30 dias (no plano grátis, o projeto
+  inteiro fica só-leitura ao passar do disco). Ordem de grandeza por conta, no
+  pior caso: 5000 itens + 3000 sublistas + 100 listas + 500 compras.
+- Ver §5.7 para o orçamento de linhas por lote e o limite de lotes por minuto.
 - Nomes: caracteres de controle viram espaço; espaços repetidos viram um;
   1–60 (lista/sublista) ou 1–80 (item) caracteres. Os mesmos limites estão em
   `CHECK` nas tabelas (defesa em profundidade). O front mostra os nomes como
@@ -607,8 +610,9 @@ exportação). Contrato: [`docs/api.md`](api.md#listas-parte-2) e
 - "Encerrar" uma compra (`reuse: false`) apaga a lista **de vez**, sem lixeira:
   o retrato fica no histórico.
 - `account.export` inclui listas, sublistas e itens (também os da lixeira, com
-  `deletedAt`) e compras, numa chamada só (`export_lists`), sem o teto de 1000
-  linhas do PostgREST e sem `owner_id`.
+  `deletedAt`) e compras, numa chamada só (`export_lists`), sem o teto de linhas
+  do PostgREST (`max_rows`, 500 no `config.toml`; 1000 no padrão do hospedado)
+  e sem `owner_id`.
 - `account.delete`, `admin.delete_user` e a exclusão de pendentes (30 dias)
   apagam tudo pela cascata das FKs.
 
@@ -633,3 +637,82 @@ exportação). Contrato: [`docs/api.md`](api.md#listas-parte-2) e
 - O PostgREST precisa ver o schema novo: depois de aplicar as migrations, o
   Supabase recarrega o cache sozinho; se a RPC der 404, rodar
   `notify pgrst, 'reload schema';`.
+
+### 5.7 Correções da revisão de QA da Parte 2 (migration 0013, `docs/reviews/p2.md`)
+
+**QA-18 · custo de um lote.** Antes, um lote de 200 ops alternando
+`section.delete`/`section.restore` numa sublista de 300 itens alterava cerca de
+60 mil linhas (46 s no PGlite). Agora:
+
+- **Orçamento de 3000 linhas por lote.** A RPC soma o `ROW_COUNT` de cada
+  INSERT/UPDATE/DELETE (19 pontos de escrita). A op que passar de 3000 recebe
+  `limit_reached` "Alterações demais de uma vez. Tente de novo em partes.", com o
+  `opIndex` dela, e o lote todo é desfeito. No ataque acima, o lote para na 10ª op
+  (9 × 301 = 2709; a 10ª chega a 3010).
+  - **Exceção aprovada pelo líder: `trash.empty` não entra na soma.** Ele é
+    limitado pelos tetos da conta (no pior caso 5000 itens + 3000 sublistas + 100
+    listas), repetir no mesmo lote não apaga mais nada, e é o caminho que a
+    mensagem do QA-19 manda usar. Se contasse, uma conta com mais de 3000 linhas
+    na lixeira nunca conseguiria esvaziá-la.
+  - Uso normal cabe: 200 criações = 200 linhas; finalizar com 300 itens marcados
+    = 302; esvaziar 5000 itens = fora do orçamento (testado).
+- **No máximo 60 lotes por minuto por conta.** A RPC chama
+  `app_private.list_ops_rate_hit()`, que usa o `rate_limit_hit` da 0007 (janela
+  fixa, chave `list_ops`/`auth.uid()`). Acima disso: `rate_limited` com
+  `opIndex: null`, sem aplicar nada. A contagem fica fora do bloco que desfaz o
+  lote, então lotes recusados por erro também contam. Conta inativa recebe
+  `forbidden` antes e não gasta o limite. Os contadores velhos saem pela rotina
+  `job_purge_audit` (2 dias).
+  - A ponte é **`SECURITY DEFINER`** porque a RPC roda como o usuário e o
+    `rate_limit_hit` só é executável por `service_role`. Ela é estreita: não tem
+    parâmetros, conta e confere só a própria conta (`auth.uid()`), não lê nem
+    escreve listas, não chama `set_config`, tem `search_path` vazio, EXECUTE só
+    para `authenticated` e fica no `app_private`, que o PostgREST não expõe
+    (`config.toml`: `schemas = ["public"]`). Chamá-la direto não daria a ninguém
+    nada além de gastar a própria cota. É a única definer do `app_private`; os
+    inventários de teste (`lists.test`, `adversarial-lists`) travam isso.
+- **`statement_timeout`.** No Supabase hospedado, o papel `authenticated` tem
+  `statement_timeout` de **8 s** por padrão (`anon`, 3 s). Uma RPC mais lenta é
+  cancelada pelo Postgres (`57014`, "canceling statement due to statement
+  timeout"), e o PostgREST responde com erro HTTP em vez do jsonb da RPC. Nada
+  é aplicado. O front deve tratar isso como falha temporária: tentar de novo,
+  sem descartar (QA-17).
+  Conferir no projeto: `select rolname, rolconfig from pg_roles where rolname in ('anon', 'authenticated');`.
+  Não mudamos o padrão.
+- **Medido no PGlite** (Postgres em WebAssembly, um núcleo; o Postgres real é
+  várias vezes mais rápido):
+  - lote de 200 ops no pior caso aceito (9 apagar/restaurar sublista de 300 itens
+    + 191 ops leves = 2900 linhas): cerca de 1,9 s;
+  - 200 `item.create`: cerca de 0,5 s;
+  - o ataque de 20 ops do QA-18 é recusado na 10ª op.
+
+  Com o orçamento, o pior lote fica na ordem de 3000 linhas, uma fração dos 8 s.
+  Para medir no hospedado:
+  `explain (analyze, buffers) select public.apply_list_ops('[…200 ops…]'::jsonb);`
+  rodado como o usuário, com `set role authenticated` e as claims definidas.
+
+**QA-19 · teto por conta somando a lixeira.** 100 listas (vivas + lixeira) e
+5000 itens (todas as listas, inclusive a lixeira e os itens de listas na
+lixeira). Os tetos anteriores continuam. O `list.restore` também confere as 100.
+Restaurar não cria linha, então só recusa contas que já tinham mais de 100 antes
+da 0013. A contagem de itens é feita uma vez por lote e mantida a cada inserção,
+por causa do lock por usuário.
+
+**QA-21 · padrão global de privilégios.** O `alter default privileges in schema
+public revoke execute … from public` da 0001 não tinha efeito: padrões por schema
+só somam aos globais, e o padrão global do Postgres dá EXECUTE a `PUBLIC`. A 0013
+roda `alter default privileges for role postgres revoke execute on functions from
+public` (global) e repete para o papel que roda a migration, se for outro.
+
+- No Supabase hospedado, as migrations (`supabase db push`) e o SQL Editor do
+  painel rodam como **`postgres`**: é esse papel que cria as funções do projeto.
+  Funções de extensões e do próprio Supabase são criadas por `supabase_admin`, cujo
+  padrão não podemos mudar (sem permissão). Elas não ficam no `public` do projeto.
+- O padrão `in schema public … to anon, authenticated, service_role` que o
+  Supabase grava para o `postgres` continua revogado pela 0001.
+- Os revokes explícitos de cada função continuam. Teste: função nova no `public`,
+  no `app_private` ou num schema novo não é executável por `anon` nem por
+  `authenticated`.
+- **Consequência:** função nova também não nasce executável por `service_role`.
+  Quem criar uma função para as Edge Functions precisa de
+  `grant execute … to service_role`, como as atuais já fazem.

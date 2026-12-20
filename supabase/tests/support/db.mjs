@@ -90,5 +90,15 @@ export async function rows(db, sql, params) {
   return /** @type {any[]} */ ((await db.query(sql, params)).rows);
 }
 
+/**
+ * Zera o contador de lotes da apply_list_ops (60/min por conta, migration 0013).
+ * Os testes funcionais fazem dezenas de chamadas por segundo com o mesmo usuário;
+ * o limite em si é testado em lists-qa-fixes.test.mjs.
+ * @param {PGlite} db
+ */
+export async function resetListOpsRate(db) {
+  await db.query(`delete from public.rate_limits where bucket = 'list_ops'`);
+}
+
 export const HASH_A = 'a'.repeat(64);
 export const HASH_B = 'b'.repeat(64);
