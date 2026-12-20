@@ -73,6 +73,17 @@ export function parseQuantity(text: string): number {
   return Number(clean);
 }
 
+/**
+ * Quantidade digitada → mensagem de erro (ou null se válida). Mesma regra no
+ * editor do item e no "Adicionar item": número com vírgula ou ponto, até 3
+ * casas só em kg/g/L/ml, maior que zero e até o teto da RPC.
+ */
+export function quantityInputProblem(text: string, unit: Unit): string | null {
+  const quantity = parseQuantity(text);
+  if (Number.isNaN(quantity)) return 'Digite um número, por exemplo 2 ou 1,5.';
+  return quantityProblem(quantity, unit);
+}
+
 /** 1.5 → "1,5"; 2 → "2". */
 export function formatQuantity(quantity: number): string {
   return String(Math.round(quantity * 1000) / 1000).replace('.', ',');

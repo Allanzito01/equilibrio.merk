@@ -1,10 +1,11 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useId, useRef, useState, type FormEvent } from 'react';
 import { Alert } from '../../components/Alert';
 import { Button } from '../../components/Button';
 import { Checkbox } from '../../components/Checkbox';
 import { ConfirmBox } from '../../components/ConfirmBox';
 import { Field } from '../../components/Field';
 import { Header } from '../../components/Header';
+import { IconError } from '../../components/Icon';
 import { SyncStatus } from '../../components/lists/SyncStatus';
 import { PageLayout } from '../../components/PageLayout';
 import { SelectField } from '../../components/SelectField';
@@ -23,7 +24,7 @@ import {
   parseQuantity,
   PRICE_MAX_CENTS,
   priceInputValue,
-  quantityProblem,
+  quantityInputProblem,
   UNIT_LABEL,
 } from '../../lib/lists/money';
 import { cleanName, ITEM_NAME_MAX, LIST_NAME_MAX } from '../../lib/lists/ops';
@@ -178,19 +179,37 @@ function QuickAdd({
   const store = useListsStore();
   const [name, setName] = useState('');
   const [sectionId, setSectionId] = useState(NO_SECTION);
+  const [quantity, setQuantity] = useState('1');
+  // A unidade fica a última usada: agiliza listas longas do mesmo tipo.
+  const [unit, setUnit] = useState<Unit>('un');
   const [error, setError] = useState<string | null>(null);
+  const [quantityError, setQuantityError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const quantityInput = useRef<HTMLInputElement>(null);
+  const quantityErrorId = useId();
   const validSection = sections.some((s) => s.id === sectionId) ? sectionId : NO_SECTION;
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
     const clean = cleanName(name);
-    if (!clean) {
-      setError('Digite o nome do item, por exemplo "Arroz".');
+    const nameProblem = clean ? null : 'Digite o nome do item, por exemplo "Arroz".';
+    const qtyProblem = quantityInputProblem(quantity, unit);
+    setError(nameProblem);
+    setQuantityError(qtyProblem);
+    if (nameProblem || qtyProblem) {
+      (nameProblem ? input : quantityInput).current?.focus();
       return;
     }
     const result = store.mutate([
-      { op: 'item.create', id: newId(), listId, sectionId: validSection || null, name: clean, quantity: 1, unit: 'un' },
+      {
+        op: 'item.create',
+        id: newId(),
+        listId,
+        sectionId: validSection || null,
+        name: clean,
+        quantity: parseQuantity(quantity),
+        unit,
+      },
     ]);
     if (!result.ok) {
       setError(result.message);
@@ -198,6 +217,7 @@ function QuickAdd({
     }
     setError(null);
     setName('');
+    setQuantity('1');
     onStatus(`"${clean}" adicionado.`);
     input.current?.focus();
   };
@@ -222,9 +242,35 @@ function QuickAdd({
           options={[{ value: NO_SECTION, label: 'Sem sublista' }, ...sections.map((s) => ({ value: s.id, label: s.name }))]}
         />
       )}
-      <Button type="submit" block>
-        Adicionar
-      </Button>
+      <div className="quick-add__row">
+        <Field
+          className={['quick-add__qty', quantityError ? 'field--invalid' : null].filter(Boolean).join(' ')}
+          inputRef={quantityInput}
+          label="Quantidade"
+          inputMode="decimal"
+          autoComplete="off"
+          value={quantity}
+          onChange={(e) => setQuantity(e.target.value)}
+          aria-invalid={quantityError ? true : undefined}
+          aria-describedby={quantityError ? quantityErrorId : undefined}
+        />
+        <SelectField
+          className="quick-add__unit"
+          label="Unidade"
+          value={unit}
+          onChange={(e) => setUnit(e.target.value as Unit)}
+          options={UNIT_OPTIONS}
+        />
+        <Button type="submit" className="quick-add__submit">
+          Adicionar
+        </Button>
+      </div>
+      {quantityError && (
+        <span className="field__error" id={quantityErrorId}>
+          <IconError width={18} height={18} />
+          {quantityError}
+        </span>
+      )}
       <p className="meta form-status" role="status">
         {status}
       </p>
@@ -398,7 +444,7 @@ function ItemEditor({ item, sections, mutate, onClose }: { item: ListItem; secti
     const p = parsePriceCents(price);
     const next: typeof errors = {};
     if (!cleanName(name)) next.name = 'Informe o nome do item.';
-    next.quantity = Number.isNaN(q) ? 'Digite um número, por exemplo 2 ou 1,5.' : (quantityProblem(q, unit) ?? undefined);
+    next.quantity = quantityInputProblem(quantity, unit) ?? undefined;
     if (Number.isNaN(p) || (p !== null && p > PRICE_MAX_CENTS)) next.price = 'Digite o preço em reais, por exemplo 12,99 (ou deixe vazio).';
     setErrors(next);
     if (next.name || next.quantity || next.price) return;

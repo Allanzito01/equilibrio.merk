@@ -185,7 +185,9 @@ Contrato: `docs/plano-parte-2.md` e `docs/api.md` ("Listas (Parte 2)").
     enviada), por no máximo **30 dias** (`keptAt`; depois é apagada ao abrir o app — QA-25). Ao
     entrar outra conta, o que for de outro dono é apagado; o aviso na tela de entrada diz isso.
 - **Telas:** Minhas listas (criar, renomear, limite, apagar → lixeira; "X de 50"); Lista (adicionar
-  rápido no topo, sublistas recolhíveis, caixa de marcar de 48 × 48 px, quantidade/unidade/preço,
+  rápido no topo com nome + Quantidade (padrão 1, `inputmode="decimal"`) + Unidade (padrão `un`,
+  fica a última usada) + Adicionar; a validação é a mesma do editor, `quantityInputProblem` em
+  `money.ts`; abaixo de 375 px o botão desce para a própria linha; sublistas recolhíveis, caixa de marcar de 48 × 48 px, quantidade/unidade/preço,
   rodapé fixo com carrinho, limite e estimativa, finalizar com reaproveitar/encerrar); Lixeira
   (restaurar, dias restantes, esvaziar com confirmação); Histórico (lista + detalhe, apagar com
   confirmação). Capturas 390 px: `docs/design/p2/` (`npm run screenshots`).

@@ -153,6 +153,39 @@
   padding: var(--space-2) 0 var(--space-3);
 }
 
+/* Adicionar item: nome numa linha; Quantidade + Unidade + Adicionar embaixo (uma mão). */
+.quick-add__row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  align-items: end;
+}
+
+.quick-add__submit {
+  padding-inline: var(--space-3);
+}
+
+.quick-add__unit .field__select {
+  padding-inline: var(--space-2) 0;
+}
+
+/* Telas bem estreitas: o botão desce para a própria linha, sem cortar a unidade. */
+@media (max-width: 374px) {
+  .quick-add__row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .quick-add__submit {
+    grid-column: 1 / -1;
+  }
+}
+
+.quick-add__qty .field__input {
+  width: 5.5rem;
+  min-width: 0;
+  text-align: center;
+}
+
 .item__editor-row {
   display: grid;
   grid-template-columns: 1fr 1fr;

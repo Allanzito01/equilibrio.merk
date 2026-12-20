@@ -205,17 +205,100 @@ describe('Tela da lista', () => {
     await waitFor(() => expect(lists.snapshot.items.filter((i) => i.checked)).toHaveLength(2));
   });
 
+  describe('Adicionar item com quantidade e unidade', () => {
+    const quickAdd = () => within(screen.getByRole('form', { name: 'Novo item' }));
+    const created = (lists: FakeListsBackend) =>
+      lists.sent.flat().filter((op): op is Extract<ListOp, { op: 'item.create' }> => op.op === 'item.create');
+
+    it('2 un: manda a quantidade escolhida; depois o nome limpa, a quantidade volta a 1 e o foco volta ao nome', async () => {
+      const lists = new FakeListsBackend(sample());
+      renderApp(listPath(L), { profile: ANA, lists });
+      await screen.findByRole('heading', { name: 'Mercado', level: 1 });
+      const form = quickAdd();
+      expect(form.getByLabelText('Quantidade')).toHaveValue('1');
+      expect(form.getByLabelText('Quantidade')).toHaveAttribute('inputmode', 'decimal');
+      expect(form.getByLabelText('Unidade')).toHaveValue('un');
+
+      await userEvent.clear(form.getByLabelText('Quantidade'));
+      await userEvent.type(form.getByLabelText('Quantidade'), '2');
+      await userEvent.type(form.getByLabelText('Adicionar item'), 'Leite{Enter}'); // Enter no nome adiciona
+      expect(await screen.findByText('Leite')).toBeInTheDocument();
+      expect(form.getByLabelText('Adicionar item')).toHaveValue('');
+      expect(form.getByLabelText('Adicionar item')).toHaveFocus();
+      expect(form.getByLabelText('Quantidade')).toHaveValue('1');
+      expect(form.getByLabelText('Unidade')).toHaveValue('un');
+      await waitFor(() => expect(created(lists)).toHaveLength(1));
+      expect(created(lists)[0]).toMatchObject({ name: 'Leite', quantity: 2, unit: 'un' });
+      expect(lists.snapshot.items.find((i) => i.name === 'Leite')).toMatchObject({ quantity: 2, unit: 'un' });
+    });
+
+    it('1,5 kg: aceita vírgula; a unidade fica a última usada', async () => {
+      const lists = new FakeListsBackend(sample());
+      renderApp(listPath(L), { profile: ANA, lists });
+      await screen.findByRole('heading', { name: 'Mercado', level: 1 });
+      const form = quickAdd();
+      await userEvent.selectOptions(form.getByLabelText('Unidade'), 'kg');
+      await userEvent.clear(form.getByLabelText('Quantidade'));
+      await userEvent.type(form.getByLabelText('Quantidade'), '1,5');
+      await userEvent.type(form.getByLabelText('Adicionar item'), 'Batata');
+      await userEvent.click(form.getByRole('button', { name: 'Adicionar' }));
+      expect(await screen.findByText('Batata')).toBeInTheDocument();
+      expect(form.getByLabelText('Quantidade')).toHaveValue('1');
+      expect(form.getByLabelText('Unidade')).toHaveValue('kg');
+
+      await userEvent.type(form.getByLabelText('Adicionar item'), 'Cebola{Enter}');
+      expect(await screen.findByText('Cebola')).toBeInTheDocument();
+      await waitFor(() => expect(created(lists)).toHaveLength(2));
+      expect(created(lists).map(({ name, quantity, unit }) => ({ name, quantity, unit }))).toEqual([
+        { name: 'Batata', quantity: 1.5, unit: 'kg' },
+        { name: 'Cebola', quantity: 1, unit: 'kg' },
+      ]);
+    });
+
+    it('2,5 un: mostra o mesmo erro do editor e não envia nada', async () => {
+      const lists = new FakeListsBackend(sample());
+      renderApp(listPath(L), { profile: ANA, lists });
+      await screen.findByRole('heading', { name: 'Mercado', level: 1 });
+      const form = quickAdd();
+      await userEvent.clear(form.getByLabelText('Quantidade'));
+      await userEvent.type(form.getByLabelText('Quantidade'), '2,5');
+      await userEvent.type(form.getByLabelText('Adicionar item'), 'Ovos{Enter}');
+      const qty = form.getByLabelText('Quantidade');
+      expect(form.getByText('Em "un" a quantidade precisa ser um número inteiro.')).toBeInTheDocument();
+      expect(qty).toHaveAttribute('aria-invalid', 'true');
+      expect(qty).toHaveFocus(); // o foco vai para o campo com erro
+      expect(qty).toHaveAccessibleDescription('Em "un" a quantidade precisa ser um número inteiro.');
+      expect(form.getByLabelText('Adicionar item')).toHaveValue('Ovos'); // nada se perde
+      expect(screen.queryByRole('checkbox', { name: /Ovos/ })).toBeNull();
+
+      await userEvent.clear(qty);
+      await userEvent.type(qty, 'abc');
+      await userEvent.click(form.getByRole('button', { name: 'Adicionar' }));
+      expect(form.getByText('Digite um número, por exemplo 2 ou 1,5.')).toBeInTheDocument();
+
+      // Corrigido, entra só uma criação: as tentativas inválidas não foram para a fila.
+      await userEvent.clear(qty);
+      await userEvent.type(qty, '12');
+      await userEvent.click(form.getByRole('button', { name: 'Adicionar' }));
+      expect(await screen.findByRole('checkbox', { name: /Ovos/ })).toBeInTheDocument();
+      expect(qty).not.toHaveAttribute('aria-invalid');
+      await waitFor(() => expect(created(lists)).toHaveLength(1));
+      expect(created(lists)[0]).toMatchObject({ name: 'Ovos', quantity: 12, unit: 'un' });
+    });
+  });
+
   it('edita item: quantidade decimal só em kg/g/L/ml e preço em R$', async () => {
     const lists = new FakeListsBackend(sample());
     renderApp(listPath(L), { profile: ANA, lists });
     await userEvent.click(await screen.findByRole('button', { name: 'Editar Arroz' }));
-    const qty = screen.getByLabelText('Quantidade');
+    const editor = within(screen.getByRole('form', { name: 'Editar o item Arroz' }));
+    const qty = editor.getByLabelText('Quantidade');
     await userEvent.clear(qty);
     await userEvent.type(qty, '1,5');
     await userEvent.click(screen.getByRole('button', { name: 'Salvar item' }));
     expect(screen.getByText(/precisa ser um número inteiro/)).toBeInTheDocument();
 
-    await userEvent.selectOptions(screen.getByLabelText('Unidade'), 'kg');
+    await userEvent.selectOptions(editor.getByLabelText('Unidade'), 'kg');
     const price = screen.getByLabelText('Preço por unidade (R$)');
     await userEvent.clear(price);
     await userEvent.type(price, '12,99');

@@ -7,6 +7,7 @@ import {
   parsePriceCents,
   parseQuantity,
   priceInputValue,
+  quantityInputProblem,
   quantityProblem,
 } from './money';
 
@@ -61,6 +62,16 @@ describe('quantidade e unidade', () => {
     expect(parseQuantity('1,2345')).toBeNaN();
     expect(formatQuantity(1.5)).toBe('1,5');
     expect(formatQuantity(0.333)).toBe('0,333');
+  });
+
+  it('texto digitado → erro (mesma regra no editor e no "Adicionar item")', () => {
+    expect(quantityInputProblem('2', 'un')).toBeNull();
+    expect(quantityInputProblem('1,5', 'kg')).toBeNull();
+    expect(quantityInputProblem(' 0.25 ', 'L')).toBeNull();
+    expect(quantityInputProblem('2,5', 'un')).toBe('Em "un" a quantidade precisa ser um número inteiro.');
+    expect(quantityInputProblem('', 'un')).toBe('Digite um número, por exemplo 2 ou 1,5.');
+    expect(quantityInputProblem('1,2345', 'kg')).toBe('Digite um número, por exemplo 2 ou 1,5.');
+    expect(quantityInputProblem('0', 'un')).toMatch(/maior que zero/);
   });
 });
 
