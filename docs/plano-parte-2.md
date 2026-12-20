@@ -58,7 +58,7 @@ Entrada: `{ "ops": [ … ] }`, de 1 a 200 ops, aplicadas **em ordem numa única 
 - `purchase.delete {id}`
 - `trash.empty {}`: apaga de vez tudo o que estiver na lixeira do usuário.
 
-Saída: `{ "ok": true, "applied": n }` ou o erro `{ "ok": false, "error": { "code", "message", "opIndex" } }`. Em caso de erro, nada da transação é aplicado. Códigos: `invalid_input`, `forbidden`, `not_found`, `limit_reached`, `nothing_checked` (e, desde a 0013, `rate_limited`). Mensagens em pt-BR, seguras para exibir.
+Saída: `{ "ok": true, "applied": n }` ou o erro `{ "ok": false, "error": { "code", "message", "opIndex" } }`. Em caso de erro, nada da transação é aplicado. Códigos: `invalid_input`, `forbidden`, `not_found`, `limit_reached`, `nothing_checked` (e, desde a 0013, `rate_limited`; desde a 0014, `batch_too_large`). Mensagens em pt-BR, seguras para exibir.
 - **Adendo (líder, 19/12):**
   - A RPC SEMPRE devolve jsonb com HTTP 200; o erro de op é capturado com BEGIN/EXCEPTION e desfaz o lote; nunca RAISE para o cliente; exceção inesperada vira `internal`, sem detalhes.
   - Leituras em snake_case; `quantity` pode chegar como number ou string; `purchases.items` traz `name, section, quantity, unit, price_cents, line_cents`.
@@ -70,7 +70,7 @@ Saída: `{ "ok": true, "applied": n }` ou o erro `{ "ok": false, "error": { "cod
   - `list.delete` não marca os filhos; com a lista na lixeira, toda op de section/item dela (inclusive restore) → `not_found`.
   - Tetos: 50 listas (só as não apagadas; `list.restore` acima disso → `limit_reached`); 30 sublistas e 300 itens por lista contam também a lixeira.
 - **Adendo 3 (correções de QA, 0013 — docs/reviews/p2.md):**
-  - QA-18: orçamento de **3000 linhas por lote** (soma do ROW_COUNT de cada INSERT/UPDATE/DELETE da RPC). Passou → `limit_reached` "Alterações demais de uma vez. Tente de novo em partes.", com o `opIndex` da op que estourou, desfazendo o lote. `trash.empty` não entra na soma (aprovado pelo líder: é limitado pelos tetos e é o que o QA-19 manda fazer).
+  - QA-18: orçamento de **3000 linhas por lote** (soma do ROW_COUNT de cada INSERT/UPDATE/DELETE da RPC). Passou → `batch_too_large` (código próprio desde a 0014; na 0013 era `limit_reached`) "Alterações demais de uma vez. Tente de novo em partes.", com o `opIndex` da op que estourou, desfazendo o lote. O front divide o lote no `opIndex` e reenvia, sem descartar; `limit_reached` fica só para os tetos. `trash.empty` não entra na soma (aprovado pelo líder: é limitado pelos tetos e é o que o QA-19 manda fazer).
   - QA-18: no máximo **60 lotes por minuto por conta** → `{ok:false, error:{code:'rate_limited', message:'Muitas alterações seguidas. Aguarde um minuto.', opIndex:null}}`, sem aplicar nada. Ponte `app_private.list_ops_rate_hit()` (SECURITY DEFINER, sem parâmetros, fora do PostgREST) sobre o `rate_limit_hit` da 0007.
   - QA-19: teto por conta somando a lixeira: **100 listas** (também no `list.restore`) e **5000 itens**. Mensagens: "Você chegou a 100 listas, contando a lixeira. Esvazie a lixeira para criar mais." e "Você chegou a 5000 itens, contando a lixeira. Esvazie a lixeira para adicionar mais." Os tetos anteriores continuam.
   - QA-21: `alter default privileges for role postgres revoke execute on functions from public` (global).

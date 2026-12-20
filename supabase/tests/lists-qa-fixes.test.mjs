@@ -1,6 +1,6 @@
 // @ts-check
-// Parte 2 · correções da revisão de QA (docs/reviews/p2.md), migration 0013:
-//  QA-18: orçamento de 3000 linhas por lote + no máximo 60 lotes/min por conta;
+// Parte 2 · correções da revisão de QA (docs/reviews/p2.md), migrations 0013 e 0014:
+//  QA-18: orçamento de 3000 linhas por lote (batch_too_large, 0014) + no máximo 60 lotes/min por conta;
 //  QA-19: tetos por conta somando a lixeira (100 listas, 5000 itens);
 //  QA-21: funções novas não nascem executáveis por PUBLIC.
 import { describe, it } from 'node:test';
@@ -75,7 +75,8 @@ describe('QA-18 · orçamento de 3000 linhas por lote', () => {
     const toggle = [];
     for (let i = 0; i < 10; i++) toggle.push({ op: 'section.delete', id: section }, { op: 'section.restore', id: section });
     const r = await apply(who, toggle);
-    assertError(r, 'limit_reached', 9); // 301 linhas por op: 9 × 301 = 2709; a 10ª chega a 3010
+    // Código próprio (0014): não é teto, a op é válida e o front reenvia em outro lote.
+    assertError(r, 'batch_too_large', 9); // 301 linhas por op: 9 × 301 = 2709; a 10ª chega a 3010
     assert.equal(r.error.message, 'Alterações demais de uma vez. Tente de novo em partes.');
     const [s] = await rows(db, 'select deleted_at from public.list_sections where id = $1', [section]);
     assert.equal(s.deleted_at, null);

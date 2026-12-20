@@ -222,10 +222,11 @@ const { data, error } = await supabase.rpc('apply_list_ops', { ops: [ /* 1..200 
   de conta ativa conta, mesmo os recusados por erro. A fila do front deve
   **guardar** as ops e tentar de novo depois (não é erro da op).
 - **Orçamento de 3000 linhas por lote** (QA-18): o banco soma as linhas que cada
-  op insere, altera ou apaga. A op que passar de 3000 recebe `limit_reached`
+  op insere, altera ou apaga. A op que passar de 3000 recebe **`batch_too_large`**
   "Alterações demais de uma vez. Tente de novo em partes.", com o `opIndex`
-  dela, e o lote inteiro é desfeito. O front deve reenviar a partir dessa op em
-  outro lote, não descartá-la.
+  dela, e o lote inteiro é desfeito (código próprio desde a 0014; antes era
+  `limit_reached`). A op é válida: o front divide o lote no `opIndex` e reenvia
+  dessa op em diante em outro lote, **sem descartar**.
   - Quanto cada op gasta: criar, atualizar, apagar ou restaurar lista, item ou
     compra = 1; `section.delete`/`section.restore` = 1 + os itens que vão junto
     (até 301); `list.finalize` = 1 (compra) + itens desmarcados (`reuse: true`, até
@@ -242,7 +243,8 @@ const { data, error } = await supabase.rpc('apply_list_ops', { ops: [ /* 1..200 
 | `invalid_input` | op desconhecida, campo desconhecido, tipo errado, valor fora da faixa |
 | `forbidden` | conta pendente/desativada/com senha provisória (`opIndex: null`); id que já existe e é de outra pessoa |
 | `not_found` | lista/sublista/item que não existe, é de outra pessoa ou está numa lista que está na lixeira |
-| `limit_reached` | passaria de um teto, ou o lote passou de 3000 linhas (orçamento) |
+| `limit_reached` | passaria de um teto (listas, sublistas, itens). A op não cabe: o front descarta com aviso |
+| `batch_too_large` | o lote passou de 3000 linhas (orçamento). `opIndex` = a op que estourou; nada aplicado. A op é válida: dividir o lote no `opIndex` e reenviar, sem descartar |
 | `nothing_checked` | `list.finalize` sem nenhum item marcado |
 | `rate_limited` | mais de 60 lotes no minuto (`opIndex: null`; nada aplicado; tentar de novo depois) |
 | `internal` | erro inesperado; mensagem genérica, sem detalhes |

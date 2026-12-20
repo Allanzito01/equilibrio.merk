@@ -646,8 +646,9 @@ exportação). Contrato: [`docs/api.md`](api.md#listas-parte-2) e
 
 - **Orçamento de 3000 linhas por lote.** A RPC soma o `ROW_COUNT` de cada
   INSERT/UPDATE/DELETE (19 pontos de escrita). A op que passar de 3000 recebe
-  `limit_reached` "Alterações demais de uma vez. Tente de novo em partes.", com o
-  `opIndex` dela, e o lote todo é desfeito. No ataque acima, o lote para na 10ª op
+  `batch_too_large` (código próprio desde a 0014; antes `limit_reached`, que a
+  fila do front descartaria) "Alterações demais de uma vez. Tente de novo em
+  partes.", com o `opIndex` dela, e o lote todo é desfeito. No ataque acima, o lote para na 10ª op
   (9 × 301 = 2709; a 10ª chega a 3010).
   - **Exceção aprovada pelo líder: `trash.empty` não entra na soma.** Ele é
     limitado pelos tetos da conta (no pior caso 5000 itens + 3000 sublistas + 100

@@ -302,7 +302,8 @@ describe('LST-3 · tetos e custo de um lote', () => {
     const r = await apply(z, toggle);
     const ms = Date.now() - t0;
     assert.equal(r.ok, false, `aceito: 20 ops = ~6.000 linhas alteradas em ${ms} ms (PGlite)`);
-    err(r, 'limit_reached');
+    // Código próprio (0014), diferente de limit_reached dos tetos: o front reenvia a op em outro lote.
+    err(r, 'batch_too_large');
     // Orçamento de 3000 linhas: cada apagar/restaurar mexe em 301 linhas; estoura na 10ª op (índice 9).
     assert.equal(r.error.opIndex, 9, JSON.stringify(r));
     assert.equal(r.error.message, 'Alterações demais de uma vez. Tente de novo em partes.');
