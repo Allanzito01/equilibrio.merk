@@ -22,6 +22,15 @@ await e.seedUser('off.user', { status: 'disabled' });
 await e.seedUser('temp.user', { mustChange: true });
 await e.seedUser('boss', { role: 'admin', password: ADMIN_PW });
 const okToken = await e.tokenFor('ok.user');
+// Parte 4: um link de outra conta para os códigos da função share.
+const shareOwner = await e.seedUser('dono.link');
+const shared = await e.newShare(shareOwner);
+/** @param {string} ip */
+const openShare = async (ip) => {
+  const r = await e.call('share', { action: 'open', code: shared.code, accept18: true, acceptTerms: true }, { ip, token: null });
+  if (!r.json.ok) throw new Error(JSON.stringify(r.json));
+  return /** @type {string} */ (r.json.data.sessionToken);
+};
 const tempToken = await e.tokenFor('temp.user');
 
 describe('contrato: cada código de erro tem um cenário real', () => {
@@ -49,6 +58,28 @@ describe('contrato: cada código de erro tem um cenário real', () => {
       acceptTerms: true, termsVersion: CURRENT_TERMS_VERSION, website: '',
     }, { ip: '10.9.0.6' }),
     must_change_password: () => e.call('account', { action: 'export' }, { token: tempToken }),
+    // Parte 4 (função share).
+    not_found: async () => {
+      const sessionToken = await openShare('10.9.0.7');
+      return e.call('share', { action: 'ops', sessionToken, ops: [{ op: 'item.delete', id: '00000000-0000-4000-8000-000000000000' }] }, { token: null });
+    },
+    limit_reached: async () => {
+      const sessionToken = await openShare('10.9.0.8');
+      await e.db.query(
+        `insert into public.list_items (id, owner_id, list_id, name, quantity, unit)
+         select gen_random_uuid(), $1, $2, 'Item ' || g, 1, 'un' from generate_series(1, 299) g`,
+        [shareOwner, shared.listId],
+      );
+      return e.call('share', { action: 'ops', sessionToken, ops: [{ op: 'item.create', id: '00000000-0000-4000-8000-000000000001', listId: shared.listId, name: 'Mais um', quantity: 1, unit: 'un' }] }, { token: null });
+    },
+    share_expired: () => e.call('share', { action: 'read', sessionToken: 'x'.repeat(43) }, { token: null }),
+    share_full: async () => {
+      // Enche as 5 vagas (as que outros cenários já ocuparam respondem share_full aqui).
+      for (let i = 0; i < 5; i++) {
+        await e.call('share', { action: 'open', code: shared.code, accept18: true, acceptTerms: true }, { ip: `10.9.0.${10 + i}`, token: null });
+      }
+      return e.call('share', { action: 'open', code: shared.code, accept18: true, acceptTerms: true }, { ip: '10.9.0.20', token: null });
+    },
     internal: async () => {
       e.fake.state.gotrueRateLimited = false;
       const db = await createDb();
@@ -66,9 +97,9 @@ describe('contrato: cada código de erro tem um cenário real', () => {
     },
   };
 
-  it('a tabela cobre os 11 códigos do contrato', () => {
+  it('a tabela cobre os 15 códigos do contrato (11 da Parte 1 + 4 da função share)', () => {
     assert.deepEqual(Object.keys(scenarios).sort(), [...ERROR_CODES].sort());
-    assert.equal(ERROR_CODES.length, 11);
+    assert.equal(ERROR_CODES.length, 15);
   });
 
   for (const [code, run] of Object.entries(scenarios)) {

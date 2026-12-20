@@ -30,13 +30,14 @@ describe('migrations', () => {
       '0014_batch_too_large.sql',
       '0015_markets_prices.sql',
       '0016_p3_qa_fixes.sql',
+      '0017_share_links.sql',
     ]);
   });
 
-  it('cria as tabelas das Partes 0/1, 2 e 3', async () => {
+  it('cria as tabelas das Partes 0/1, 2, 3 e 4', async () => {
     const t = await rows(db, `select tablename from pg_tables where schemaname = 'public' order by 1`);
     assert.deepEqual(t.map((r) => r.tablename), [
-      'admin_messages', 'audit_log', 'list_items', 'list_sections', 'login_attempts', 'markets', 'price_points', 'profiles', 'purchases', 'rate_limits', 'shopping_lists',
+      'admin_messages', 'audit_log', 'list_items', 'list_sections', 'login_attempts', 'markets', 'price_points', 'profiles', 'purchases', 'rate_limits', 'share_links', 'share_sessions', 'shopping_lists',
     ]);
   });
 });
@@ -91,7 +92,7 @@ describe('padrão negar', () => {
     assert.equal(g[0].sel, false);
   });
 
-  it('anon não executa nenhuma função do public; authenticated só is_active_user/is_admin/apply_list_ops e as leituras da Parte 3', async () => {
+  it('anon não executa nenhuma função do public; authenticated só is_active_user/is_admin/apply_list_ops e as leituras das Partes 3 e 4', async () => {
     const f = await rows(
       db,
       `select p.proname,
@@ -102,7 +103,7 @@ describe('padrão negar', () => {
     );
     assert.ok(f.length >= 10);
     assert.deepEqual(f.filter((r) => r.anon).map((r) => r.proname), []);
-    assert.deepEqual(f.filter((r) => r.authd).map((r) => r.proname), ['apply_list_ops', 'is_active_user', 'is_admin', 'item_suggestions', 'price_summary']);
+    assert.deepEqual(f.filter((r) => r.authd).map((r) => r.proname), ['apply_list_ops', 'is_active_user', 'is_admin', 'item_suggestions', 'price_summary', 'share_status']);
   });
 
   it('tabelas criadas depois também nascem sem grant para anon/authenticated', async () => {

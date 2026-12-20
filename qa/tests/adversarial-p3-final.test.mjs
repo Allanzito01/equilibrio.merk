@@ -35,9 +35,16 @@ async function ok(who, ops) {
 async function summary(who, keys) {
   return (await asUser(db, who, (d) => rows(d, 'select public.price_summary($1::text[]) as r', [keys])))[0].r;
 }
-/** @param {string} who */
+/**
+ * Exportação SEM os campos novos da Parte 4 (0017: shareLinks e items[].shopper*), que
+ * não existem antes da 0016 aplicada "com as seguintes"; o resto precisa ficar igual.
+ * @param {string} who
+ */
 async function exportOf(who) {
-  return (await asService(db, (d) => rows(d, 'select public.export_lists($1) as r', [who])))[0].r;
+  const e = (await asService(db, (d) => rows(d, 'select public.export_lists($1) as r', [who])))[0].r;
+  delete e.shareLinks;
+  for (const l of e.lists) for (const i of l.items) { delete i.shopperMarked; delete i.shopperNickname; }
+  return e;
 }
 /** @param {string} who @param {string} name */
 async function market(who, name) {

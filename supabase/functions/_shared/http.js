@@ -94,6 +94,7 @@ function bearer(req) {
  *   sleep?: (ms: number) => Promise<void>,
  *   jitterMs?: () => number,
  *   log?: (msg: string) => void,
+ *   maxBodyBytes?: number,
  * }} o
  * @returns {(req: Request) => Promise<Response>}
  */
@@ -116,6 +117,7 @@ export function createServer(handler, o) {
   const jitterMs = o.jitterMs ?? (() => globalThis.crypto.getRandomValues(new Uint8Array(1))[0] % 100);
   const trustedHops = Number.parseInt(env.TRUSTED_PROXY_HOPS ?? '1', 10) || 1;
   const captcha = createCaptcha(env, o.fetch ?? fetch);
+  const maxBody = o.maxBodyBytes ?? MAX_BODY_BYTES;
 
   return async (req) => {
     const origin = req.headers.get('origin');
@@ -132,7 +134,10 @@ export function createServer(handler, o) {
     /** @param {number} status @param {unknown} payload */
     const send = (status, payload) => new Response(JSON.stringify(payload), { status, headers });
     /** @param {ApiError} e */
-    const sendError = (e) => send(e.status, { ok: false, error: { code: e.code, message: e.message } });
+    const sendError = (e) => send(e.status, {
+      ok: false,
+      error: e.opIndex === undefined ? { code: e.code, message: e.message } : { code: e.code, message: e.message, opIndex: e.opIndex },
+    });
 
     if (req.method === 'OPTIONS') {
       return new Response(null, { status: originAllowed ? 204 : 403, headers });
@@ -151,7 +156,7 @@ export function createServer(handler, o) {
     let body;
     try {
       const text = await req.text();
-      if (new TextEncoder().encode(text).length > MAX_BODY_BYTES) {
+      if (new TextEncoder().encode(text).length > maxBody) {
         return sendError(new ApiError('invalid_input', 'Dados grandes demais.'));
       }
       body = JSON.parse(text);
@@ -177,9 +182,12 @@ export function createServer(handler, o) {
   };
 }
 
-/** Ponto de entrada no Deno (index.ts de cada função). @param {Handler} handler */
-export function serveDeno(handler) {
+/**
+ * Ponto de entrada no Deno (index.ts de cada função).
+ * @param {Handler} handler @param {{ maxBodyBytes?: number }} [opts]
+ */
+export function serveDeno(handler, opts = {}) {
   // @ts-ignore — Deno só existe no runtime das Edge Functions.
   const D = globalThis.Deno;
-  D.serve(createServer(handler, { env: D.env.toObject() }));
+  D.serve(createServer(handler, { env: D.env.toObject(), maxBodyBytes: opts.maxBodyBytes }));
 }

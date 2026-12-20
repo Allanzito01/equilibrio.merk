@@ -251,8 +251,11 @@ describe('RLS das listas', () => {
     );
     assert.ok(priv.length >= 10);
     for (const r of priv) {
-      // Única exceção: a ponte do limite de lotes (QA-18, 0013), sem parâmetros e só para a própria conta.
-      assert.equal(r.prosecdef, r.proname === 'list_ops_rate_hit', r.proname);
+      // Exceções conhecidas: as pontes de limite (QA-18, 0013; links por dia, 0017), sem
+      // parâmetros e só para a própria conta, e o lado do comprador da Parte 4 (0017),
+      // que só service_role executa (testado em share-links.test.mjs).
+      const definers = ['list_ops_rate_hit', 'share_create_rate_hit', 'share_session_lookup', 'share_open', 'share_read', 'share_leave', 'apply_shared_ops'];
+      assert.equal(r.prosecdef, definers.includes(r.proname), r.proname);
       assert.deepEqual(r.proconfig, ['search_path=""'], r.proname);
     }
     const [s] = await rows(db, `select has_schema_privilege('anon', 'app_private', 'usage') as anon`);

@@ -418,9 +418,12 @@ describe('MKT-6 · grants e exposição', () => {
         where n.nspname in ('public', 'app_private') and e.objid is null`,
     );
     assert.deepEqual(fns.filter((f) => f.anon).map((f) => f.f), []);
+    // Parte 4 (0017, Dev Banco; a revisar pelo QA da Parte 4): share_status (leitura, invoker) e
+    // as definers do comprador, que só service_role executa (adversarial-lists LST-2 confere os grants).
     assert.deepEqual(fns.filter((f) => f.s === 'public' && f.authd).map((f) => f.f).sort(),
-      ['apply_list_ops', 'is_active_user', 'is_admin', 'item_suggestions', 'price_summary']);
-    assert.deepEqual(fns.filter((f) => f.s === 'app_private' && f.d).map((f) => f.f), ['list_ops_rate_hit']);
+      ['apply_list_ops', 'is_active_user', 'is_admin', 'item_suggestions', 'price_summary', 'share_status']);
+    assert.deepEqual(fns.filter((f) => f.s === 'app_private' && f.d).map((f) => f.f).sort(),
+      ['list_ops_rate_hit', ...['apply_shared_ops', 'share_create_rate_hit', 'share_leave', 'share_open', 'share_read', 'share_session_lookup']].sort());
     for (const f of ['price_summary', 'item_suggestions']) {
       const [x] = await rows(db, `select prosecdef, proconfig from pg_proc where proname = $1`, [f]);
       assert.deepEqual(x, { prosecdef: false, proconfig: ['search_path=""'] }, f);

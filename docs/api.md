@@ -1,4 +1,4 @@
-# API — Edge Functions (Parte 1) e listas (Parte 2)
+# API — Edge Functions (Parte 1), listas (Parte 2), mercados (Parte 3) e link compartilhado (Parte 4)
 
 > Fonte: nota "Contrato técnico — Partes 0 e 1". Este arquivo descreve o que
 > **está implementado** em `supabase/functions/`. Mudanças de contrato só via líder.
@@ -7,7 +7,7 @@
 ## Regras comuns
 
 - `POST {SUPABASE_URL}/functions/v1/<nome>`, `Content-Type: application/json`,
-  corpo até **16 KB**.
+  corpo até **16 KB** (a função `share` da Parte 4 aceita até 128 KB).
 - Cabeçalhos do front: `apikey: <anon/publishable key>` e
   `Authorization: Bearer <access_token da sessão | anon key>`.
 - Resposta **sempre** no envelope:
@@ -28,6 +28,9 @@
 | `locked` | 429 | Muitas tentativas erradas. Aguarde 15 minutos e tente de novo. |
 | `rate_limited` | 429 | Muitas solicitações… (motivo específico) |
 | `internal` | 500 | Algo deu errado. Tente de novo em instantes. |
+
+  A função `share` (Parte 4) usa também `not_found` (404), `limit_reached` (409),
+  `share_full` (409) e `share_expired` (410). Veja "Link compartilhado (Parte 4)".
 
 - CORS: só as origens de `ALLOWED_ORIGINS`; requisição de navegador vinda de
   outra origem recebe `forbidden`.
@@ -103,12 +106,15 @@
     "lists": [{ "id", "name", "limitCents", "marketId", "position", "deletedAt", "createdAt", "updatedAt",
                 "sections": [{ "id", "name", "position", "deletedAt", "createdAt", "updatedAt" }],
                 "items": [{ "id", "sectionId", "name", "quantity", "unit", "priceCents", "checked",
-                            "position", "deletedAt", "createdAt", "updatedAt" }] }],
+                            "position", "deletedAt", "createdAt", "updatedAt",
+                            "shopperMarked", "shopperNickname" }] }],
     "purchases": [{ "id", "listName", "finishedAt", "totalCents", "limitCents", "marketId", "marketName",
                     "items": [{ "name", "section", "quantity", "unit", "price_cents", "line_cents" }] }],
     "markets": [{ "id", "name", "note", "position", "createdAt", "updatedAt" }],
     "pricePoints": [{ "id", "purchaseId", "marketId", "marketName", "name", "unit", "baseUnit",
-                      "quantity", "unitPriceCents", "boughtAt" }] }
+                      "quantity", "unitPriceCents", "boughtAt" }],
+    "shareLinks": [{ "id", "listId", "status", "expiresAt", "createdAt", "cancelledAt",
+                     "expiredAt", "sessions" }] }
   ```
   Parte 2: `lists` traz também as listas, sublistas e itens da lixeira
   (`deletedAt` preenchido); `purchases` vem da mais nova para a mais antiga. Os
@@ -117,9 +123,12 @@
   (do mais novo para o mais antigo), `lists[].marketId` e
   `purchases[].marketId/marketName`; ainda formato `1`. Desde a 0016 (QA-30),
   `pricePoints[].marketId` vem da compra (`purchases.market_id`); o campo e o
-  formato continuam iguais.
+  formato continuam iguais. Parte 4 (0017): `shareLinks` (do mais novo para o mais
+  antigo; sem hash e sem código) e `items[].shopperMarked/shopperNickname`; ainda
+  formato `1`.
 - `delete`: confere a senha e apaga **definitivamente** o usuário (conta, profile,
-  mensagens, sessões, listas, sublistas, itens, compras, mercados e preços pagos). Fica só o evento
+  mensagens, sessões, listas, sublistas, itens, compras, mercados, preços pagos, links
+  compartilhados e as sessões de quem recebeu o link). Fica só o evento
   `account_delete` no histórico de segurança (ids pseudônimos + ip_hash, até 6
   meses). Admin → `forbidden` (admin só pelo script). Depois disso o front faz
   `signOut()` local.
@@ -489,3 +498,202 @@ mercados por chave); `item_suggestions` ≈ 20 ms para um prefixo que casa ~100
 nomes e ≈ 150 ms no pior caso sintético (~1100 nomes, 83 mil linhas);
 `market.delete` de um mercado com 500 compras e 150 mil preços ≈ 40 ms (era
 ≈ 17,5 s antes da 0016). O teste está em `supabase/tests/markets-prices.test.mjs`.
+
+## Link compartilhado (Parte 4)
+
+> Contrato: [`plano-parte-4.md`](plano-parte-4.md). Segue o que já está publicado
+> nos Termos §6, na Política §2.3 e nos Avisos §5 (`aviso-comprador-link`).
+> Migration `0017_share_links.sql`; Edge Function `share`.
+
+Resumo: o **dono** gera, vê e cancela o link pela `apply_list_ops` e pela
+`share_status`. **Quem recebe o link** (o "comprador") não tem conta nem JWT. Ele usa
+só a Edge Function `share`, com uma sessão anônima.
+
+### Dono: ops novas em `apply_list_ops`
+
+| op | campos | efeito |
+|---|---|---|
+| `share.create` | `id, listId` | gera o link da lista. O **código** (32 bytes aleatórios, base64url, 43 caracteres) é gerado no servidor e volta **uma única vez**, em `shareCode` na resposta: `{ "ok": true, "applied": 1, "shareCode": "…" }`. O banco guarda só `sha256(código)`. Gerar de novo cancela o link anterior (D1) e mata as sessões dele. Vale **7 dias** |
+| `share.cancel` | `listId` | cancela o link ativo da lista na hora; sem link ativo → nada (idempotente) |
+
+- `share.create` **vai sozinha no lote** (senão `invalid_input` "Gere o link
+  sozinho, sem outras alterações no mesmo envio."). Não é idempotente (cada chamada
+  gera outro código) e **não entra na fila offline**: só com internet.
+- Lista na lixeira, inexistente ou de outra conta → `not_found` "Lista não
+  encontrada.".
+- No máximo **20 links por dia** por conta → `limit_reached` "Você já gerou 20
+  links hoje. Tente de novo amanhã." (um `share.create` recusado não conta).
+- `id` é o id do link (uuid do cliente). Id já usado → `forbidden`.
+- Orçamento de 3000 linhas: `share.create` = 1 + o link anterior cancelado;
+  `share.cancel` = o link cancelado (0 ou 1).
+- **Finalizar** (`list.finalize`, reaproveitando ou encerrando) **expira o link na
+  hora** (D8). **Mandar a lista para a lixeira** (`list.delete`) **cancela** o link.
+  Restaurar a lista não traz o link de volta: gere outro.
+- O link aparece para o front como `https://<app>/compartilhada#c=<código>`. O
+  código vai no **fragmento**, que não chega a servidor, log nem `Referer`.
+
+### Dono: `share_status(list_id uuid)` (leitura, SECURITY INVOKER)
+
+```js
+const { data } = await supabase.rpc('share_status', { list_id: listId });
+```
+
+- Devolve o link **mais recente** da lista (o ativo, se houver) ou `null` (sem
+  link, ou a lista não é da conta):
+  ```json
+  { "id": "…", "status": "active", "expiresAt": "…", "createdAt": "…",
+    "cancelledAt": null, "expiredAt": null, "sessions": 2,
+    "devices": [{ "nickname": "Ana", "createdAt": "…", "lastSeenAt": "…" },
+                { "nickname": null, "createdAt": "…", "lastSeenAt": "…" }] }
+  ```
+- `status`: `active`, `cancelled` ou `expired`. Um link que passou dos 7 dias
+  aparece `expired` mesmo antes da rotina diária gravar isso.
+- `sessions` e `devices` só contam enquanto o link vale (depois: `0` e `[]`).
+- **Nunca** devolve o código (o banco não tem) nem hash. `list_id` null → erro
+  `22023` (HTTP 400). Conta sem acesso → `42501`.
+- Leitura direta também funciona: o dono lê `share_links` (colunas `id, owner_id,
+  list_id, status, expires_at, created_at, cancelled_at, expired_at`) e
+  `share_sessions` (`id, link_id, owner_id, nickname, created_at, last_seen_at`). As
+  colunas de hash não têm grant: `select=*` falha, então peça as colunas pelo nome.
+
+### Dono: marcas do comprador nos itens (D6)
+
+`list_items` ganhou 3 colunas, que o dono lê como as outras:
+
+| coluna | significado |
+|---|---|
+| `shopper_marked` | `true` = o item foi criado, alterado ou mandado para a lixeira pelo link |
+| `shopper_nickname` | retrato do apelido de quem alterou (até 30), ou `null` ("alterado pelo comprador") |
+| `shopper_session_id` | a sessão que alterou (`null` quando ela sai ou o link é apagado) |
+
+- Quando **o dono** altera o item (qualquer op dele que toque o item), a marca sai.
+  O dono não consegue gravar marca.
+- A marca **não** vai para o retrato da compra no histórico.
+- 24 h depois que o link vence ou é cancelado, a rotina tira o `shopper_nickname`.
+  `shopper_marked` fica (D11).
+- Os preços que o comprador digitou viram preços pagos do dono no finalize, como os
+  do próprio dono (D8).
+- D7: com a tela da lista aberta e um link ativo, o app do dono busca as mudanças
+  a cada 10 s (sem Realtime).
+
+### Comprador: Edge Function `share`
+
+`POST {SUPABASE_URL}/functions/v1/share`, mesmas regras comuns das outras funções
+(envelope, CORS, `no-store`, `no-referrer`), com estas diferenças:
+
+- **Sem `Authorization` de usuário**: mande só `apikey` (e, se quiser,
+  `Authorization: Bearer <anon key>`). Quem identifica o comprador é o
+  `sessionToken` no corpo.
+- Corpo até **128 KB** (um lote de até 200 ops).
+- Todas as tentativas de abrir contam no limite por IP (hash).
+
+| corpo | resposta (`data`) |
+|---|---|
+| `{ "action": "open", "code", "nickname"?, "accept18": true, "acceptTerms": true }` | `{ "sessionToken", "expiresAt" }` |
+| `{ "action": "read", "sessionToken" }` | `{ "list": { "id", "name", "limitCents", "marketName" }, "sections": [{ "id", "name", "position" }], "items": [{ "id", "sectionId", "name", "quantity", "unit", "priceCents", "checked", "position", "updatedAt" }], "expiresAt" }` |
+| `{ "action": "ops", "sessionToken", "ops": [...] }` | `{ "applied": n }` |
+| `{ "action": "leave", "sessionToken" }` | `null` |
+
+- **open:**
+  - `accept18` e `acceptTerms` precisam ser `true` (senão `invalid_input`). O front
+    mostra o aviso `aviso-comprador-link` antes.
+  - `nickname`: opcional, até 30 caracteres. O servidor tira marcas invisíveis e
+    junta espaços; vazio vira `null`.
+  - `sessionToken` (43 caracteres base64url, **não é JWT**): guarde no
+    `localStorage`, numa chave própria, separada da conta. A sessão vale até
+    `expiresAt` (a validade do link) ou até o link morrer antes.
+  - Código inexistente, malformado, cancelado ou expirado, lista na lixeira ou dono
+    desativado: **a mesma resposta**, `share_expired` (HTTP 410) "Este link não vale
+    mais.".
+  - 6º aparelho no mesmo link → `share_full` (HTTP 409) "Este link já foi aberto em
+    muitos aparelhos.". Sair (`leave`) libera a vaga.
+- **read:** só a lista do link: nome, limite, o nome do mercado da lista, as
+  sublistas e os itens fora da lixeira. Nunca histórico, mercados, último preço ou
+  outras listas do dono (D5). Totais e barra do limite o front calcula com
+  `priceCents`/`quantity` (mesma regra `line_cents` da Parte 2).
+- **ops:** mesmas ops e validações da `apply_list_ops`, **só estas** (D4):
+
+  | op | campos aceitos |
+  |---|---|
+  | `item.create` | `id, listId` (a lista do link), `sectionId?` (sublista dessa lista), `name, quantity, unit, priceCents?, position?` |
+  | `item.update` | `id`, e `checked, priceCents, quantity, unit, name, sectionId` (sem `position`) |
+  | `item.delete` | `id` (vai para a lixeira do dono, que pode restaurar) |
+
+  - Qualquer outra op conhecida (`list.*`, `section.*`, `item.restore`,
+    `list.finalize`, `purchase.delete`, `trash.empty`, `market.*`, `share.*`) →
+    `forbidden` "Pelo link só dá para incluir itens, alterar itens e mandar itens
+    para a lixeira.". Op desconhecida ou campo a mais → `invalid_input`.
+  - Item, sublista ou lista de outra lista → `not_found`, igual a um id que não
+    existe. Item da lixeira → `not_found` (o comprador não o vê).
+  - Idempotentes como as do dono (a fila offline reenvia): `item.create` de um id
+    que já está na lista → nada; `item.delete` de item já na lixeira → nada.
+  - Tetos da Parte 2: 300 itens por lista e 5000 por conta do dono (contando a
+    lixeira), 1–200 ops por lote. Erro em qualquer op desfaz o lote.
+- **Erro de `ops`:** o envelope da `apply_list_ops` dentro do envelope da função:
+  `{ "ok": false, "error": { "code", "message", "opIndex" } }`. `opIndex` é a op que
+  falhou, ou `null` quando o erro é do lote inteiro (sessão, limite, formato).
+  `open`/`read`/`leave` não têm `opIndex`.
+- **leave:** apaga a própria sessão. É idempotente e sempre responde `null`.
+  Depois dele, o token responde `share_expired`.
+- Sessão morta (link cancelado, expirado, gerado de novo, lista finalizada ou na
+  lixeira, dono desativado ou conta excluída) ou token malformado → `share_expired`.
+  O front apaga a fila do comprador com o aviso "O link foi cancelado ou expirou"
+  (D9).
+
+Códigos que a função `share` pode devolver:
+
+| code | HTTP | quando |
+|---|---|---|
+| `invalid_input` | 400 | corpo/ação inválida, sem 18+/aceite, apelido > 30, op inválida |
+| `forbidden` | 403 | op que o link não permite; id de item já usado em outra lista; origem não permitida |
+| `not_found` | 404 | item, sublista ou lista fora da lista do link |
+| `limit_reached` | 409 | 300 itens na lista ou 5000 na conta do dono |
+| `share_full` | 409 | 6º aparelho no mesmo link |
+| `share_expired` | 410 | código ou sessão que não vale (sempre a mesma mensagem) |
+| `rate_limited` | 429 | limites abaixo |
+| `internal` | 500 | erro inesperado (sem detalhe) |
+
+`batch_too_large` não chega ao comprador: um lote dele tem no máximo 200 ops de 1
+linha cada.
+
+### Limites (D10)
+
+| o quê | limite | resposta |
+|---|---|---|
+| abrir o link | 20 tentativas por IP (hash) a cada 10 min, válidas ou não | `rate_limited` |
+| códigos inválidos no sistema todo | 200 por hora; acima disso ninguém abre link **novo** até a janela virar (quem já tem sessão segue) | `rate_limited` |
+| `read`/`ops`/`leave` | 600 por IP (hash) a cada 10 min | `rate_limited` |
+| `ops` | 60 lotes por minuto por sessão | `rate_limited` (`opIndex: null`) |
+| `read` | 60 leituras por minuto por sessão (a tela lê a cada 10 s) | `rate_limited` |
+| gerar link (dono) | 20 por dia por conta | `limit_reached` |
+| aparelhos por link | 5 | `share_full` |
+
+### Retenção, exportação e exclusão (D11, D12)
+
+- Rotina diária `job_purge_share_links` (pg_cron, 04:17 UTC):
+  - marca como `expired` o link que passou da validade;
+  - tira o apelido dos itens;
+  - apaga links e sessões **24 h depois** de cancelados ou expirados.
+- `account.export` traz `shareLinks` (validade, situação e quantas sessões) e as
+  marcas dos itens, **sem hash e sem token** (formato `1`, só campos novos).
+- Excluir a conta apaga links e sessões (cascata). O admin não vê links, sessões
+  nem listas compartilhadas (D12).
+- "Fale com o administrador" na tela do link: é a função `contact` sem login (já
+  existente).
+
+### Implementação (para quem revisa)
+
+- O PostgREST só expõe o schema `public`. Por isso a Edge Function chama
+  `share_open`, `share_read`, `share_ops` e `share_leave` no `public`, que só
+  `service_role` executa. Elas repassam para
+  `app_private.share_open/share_read/share_leave/apply_shared_ops`
+  (SECURITY DEFINER, `search_path=''`).
+- `apply_shared_ops` resolve sessão → link → lista, pega o mesmo lock por dono da
+  `apply_list_ops` e confere a sessão de novo depois do lock, para que um
+  cancelamento do dono valha na hora. Depois grava as marcas do D6.
+- A Edge Function transforma o código e o token em `sha256` antes de chamar o
+  banco; o token é gerado nela (WebCrypto). Nem o código nem o token chegam ao
+  banco ou ao log.
+- O código do link é gerado no banco (`share.create`). A entropia vem de 3
+  `gen_random_uuid()` (366 bits do CSPRNG do servidor), condensados por `sha256`
+  em 32 bytes. Não usa pgcrypto.

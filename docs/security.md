@@ -850,3 +850,203 @@ parte pelo RLS. Não há nenhuma chamada externa.
 Mais `qa/tests/adversarial-markets.test.mjs` (QA-30/31/32 viraram testes que
 passam), `edge-lists.test.mjs` (exportação e exclusão) e `schema.test.mjs`
 (inventário de tabelas, grants e funções).
+
+## 7. Link compartilhado (Parte 4)
+
+> Migration `0017_share_links.sql`, Edge Function `share`
+> (`supabase/functions/_shared/handlers/share.js`). Contrato:
+> [`plano-parte-4.md`](plano-parte-4.md) e [`api.md`](api.md) ("Link compartilhado").
+> É a **primeira superfície pública que escreve dados**: quem tem o link altera a
+> lista sem conta.
+>
+> Promessas publicadas que este desenho cumpre:
+> - Termos §6;
+> - Política §2.3: do link, só o hash do código, a validade e a situação; de quem
+>   recebe, o apelido opcional, uma sessão anônima e as alterações marcadas;
+> - Política, item 6: excluir a conta apaga os links;
+> - Avisos §5.
+
+### 7.1 O código e a sessão
+
+- **Código do link:**
+  - 32 bytes (256 bits) gerados no banco pela `share.create`, em base64url (43
+    caracteres);
+  - a entropia vem de 3 `gen_random_uuid()` (`pg_strong_random`, o CSPRNG do
+    servidor; 366 bits), condensados por `sha256`;
+  - volta **uma única vez**, na resposta da `share.create`; o banco guarda só
+    `sha256(código)` (`share_links.token_hash`).
+- **Token da sessão:** 32 bytes gerados na Edge Function (WebCrypto). Só
+  `sha256(token)` vai ao banco (`share_sessions.session_hash`). Não é JWT e não dá
+  acesso a nada do Supabase.
+- **Nem o código nem o token vão ao banco ou ao log.** A Edge Function calcula o
+  hash antes de chamar o PostgREST (teste: as requisições ao backend não contêm o
+  código, o token nem o IP).
+- **Colunas de hash sem grant para nenhum papel do PostgREST**, nem `service_role`
+  (grants por coluna; teste). Só as funções definer (dono `postgres`) comparam o
+  hash.
+- **O código vai no fragmento** (`/compartilhada#c=…`): não chega a servidor, log
+  nem `Referer`. A Edge Function responde com `Referrer-Policy: no-referrer`. A tela
+  do comprador (Dev App) apaga o fragmento da barra logo depois de ler e não
+  carrega nada de terceiros.
+- **Força bruta:**
+  - 256 bits tornam o chute inviável;
+  - abrir o link tem 20 tentativas por IP (hash) a cada 10 min;
+  - há um freio global: 200 códigos inválidos por hora no sistema todo; acima
+    disso, ninguém abre link **novo** até a janela virar.
+  - Risco aceito do freio global: alguém pode gastar as 200 tentativas e impedir
+    que outras pessoas abram links novos por até 1 h. Sessões já abertas seguem
+    funcionando.
+- **Resposta igual** para código inexistente, malformado, cancelado ou expirado,
+  lista na lixeira e dono desativado: `share_expired` (HTTP 410) "Este link não vale
+  mais." (teste: mesmo status e mesmo corpo).
+
+### 7.2 Validade e morte da sessão
+
+- O link vale **7 dias** (`CHECK expires_at <= created_at + 7 days`) ou até o fim
+  antecipado. A sessão vale o mesmo que o link.
+- A sessão morre **na hora** quando o dono cancela, gera outro link, finaliza a
+  lista (reaproveitando ou encerrando), manda a lista para a lixeira, é desativado
+  ou exclui a conta (teste para cada caso). Também morre quando passam os 7 dias.
+- **Toda chamada confere de novo** sessão → link ativo e no prazo → lista fora da
+  lixeira → dono ativo (`app_private.share_session_lookup`).
+  - A `apply_shared_ops` faz essa conferência **depois** de pegar o mesmo lock por
+    dono da `apply_list_ops`. Assim, um cancelamento do dono que chegue no meio
+    vale para o lote seguinte, sem corrida.
+- `share_guard`:
+  - num link, só a situação muda (nem o superusuário altera validade, código ou
+    lista);
+  - um link cancelado ou expirado não volta a valer;
+  - restaurar a lista da lixeira não traz o link de volta.
+- No máximo **5 sessões por link** (`share_full`); o lock da linha do link evita
+  passar de 5 com aberturas simultâneas.
+
+### 7.3 O que o comprador alcança
+
+- **Só a lista do link.**
+  - `apply_shared_ops` roda como definer (sem RLS). Por isso **toda** consulta e
+    escrita filtra por `list_id = lista do link`, e o dono gravado é sempre o do
+    link.
+  - `listId`, `sectionId` ou `id` de outra lista (da mesma conta ou de outra) dão
+    `not_found`, igual a um id inexistente.
+  - Reusar no `item.create` o id de um item de outra lista dá `forbidden` e não
+    toca o item (teste).
+- **Só as ops do D4:** `item.create`, `item.update` (sem `position`) e
+  `item.delete`. Todas as outras ops conhecidas dão `forbidden`; o teste cobre uma
+  a uma e confere que o lote recusado não muda nada. Campo a mais dá
+  `invalid_input`.
+- **Leitura (D5):** nome, limite, nome do mercado da lista, sublistas e itens fora
+  da lixeira. Nunca histórico, mercados, preços pagos, outras listas, `owner_id` ou
+  as marcas.
+- **Mesmas validações e tetos da Parte 2**: 300 itens por lista e 5000 por conta
+  do dono, 1–200 ops por lote, transação única.
+- **O comprador nunca recebe JWT.** As funções do comprador só são executáveis
+  por `service_role`:
+  - `app_private.share_open/share_read/share_leave/apply_shared_ops`, SECURITY
+    DEFINER com `search_path=''`;
+  - os wrappers `public.share_*`, necessários porque o PostgREST só expõe o
+    `public`.
+  - `anon`/`authenticated` não executam nenhuma delas (teste).
+
+### 7.4 Marcas do comprador e o dono
+
+- Item criado, alterado ou mandado para a lixeira pelo link guarda
+  `shopper_marked`, `shopper_session_id` e `shopper_nickname` (D6).
+- **O dono não forja a marca.** O trigger `list_items_shopper` só aceita marca
+  quando o marcador `equilibrio.shared_ops` está ligado **e** `current_user` não é
+  `anon`/`authenticated`, ou seja, dentro da definer.
+  - Na `apply_list_ops`, toda alteração do dono tira a marca. Isso vale mesmo que
+    alguém ligasse os dois marcadores à mão (teste).
+  - Escrita direta continua barrada pelo `list_guard`.
+- **Apelido (XSS):**
+  - é texto puro, até 30 caracteres;
+  - o servidor tira marcas invisíveis de direção e formatação (evita falsificar
+    "alterado por …" com U+202E) e caracteres de controle;
+  - o front **precisa** exibir o apelido como texto (React escapa), nunca como
+    HTML.
+- **Dono:**
+  - lê os próprios links e sessões (RLS `owner_id = auth.uid() and
+    is_active_user()`), sem as colunas de hash;
+  - escreve nos links só pela `apply_list_ops` (marcador do `list_guard`, trigger
+    `share_guard`);
+  - não tem DELETE em links nem acesso de escrita a sessões.
+- **Admin (D12):** nenhuma política usa `is_admin()`. O admin não vê links,
+  sessões nem a lista compartilhada (teste).
+
+### 7.5 Limites (D10)
+
+| o quê | onde | limite |
+|---|---|---|
+| abrir o link | Edge (`rate_limit_hit`, IP em hash) | 20 / 10 min por IP |
+| códigos inválidos | banco (`share_open`) | 200 / hora no sistema todo |
+| `read`/`ops`/`leave` | Edge, IP em hash | 600 / 10 min por IP |
+| lotes de ops | banco, por sessão | 60 / min |
+| leituras | banco, por sessão | 60 / min |
+| gerar link | banco, ponte `share_create_rate_hit` (como a 0013) | 20 / dia por conta |
+| aparelhos | banco | 5 por link |
+
+- A função `share` aceita corpo de até 128 KB (lote de 200 ops); as outras, 16 KB.
+
+### 7.6 Retenção e LGPD (D11)
+
+- Rotina diária `job_purge_share_links` (pg_cron 04:17 UTC):
+  - marca como `expired` o link vencido;
+  - tira `shopper_nickname` dos itens (a flag `shopper_marked` fica);
+  - apaga links e sessões **24 h depois** de cancelados ou expirados.
+- `account.export` traz os links (validade, situação e quantas sessões) e as
+  marcas, sem hash e sem token (teste).
+- Excluir a conta apaga links e sessões (cascata pelas FKs compostas
+  `share_links → shopping_lists/profiles` e `share_sessions → share_links`; teste).
+  `share.leave` apaga a sessão na hora.
+- Os limites guardam só o hash do IP ou o id da sessão (`rate_limits`, limpos em 2
+  dias pela `job_purge_audit`).
+
+### 7.7 Testes
+
+`supabase/tests/share-links.test.mjs` (banco) cobre:
+- o código e o token nunca gravados (só o hash);
+- um link ativo por lista;
+- `share.create` sozinha e o limite de 20 por dia;
+- `share.cancel` idempotente e `share_status`;
+- a 6ª sessão;
+- a mesma resposta para cada caso inválido;
+- o apelido;
+- só as ops do D4, uma a uma;
+- ids de outra lista;
+- os tetos;
+- a sessão depois de cancelar, gerar outro, vencer, finalizar (as duas formas) e
+  mandar para a lixeira;
+- os preços do comprador no finalize;
+- as marcas (forja e remoção);
+- os limites por sessão e o freio global;
+- isolamento de admin, outra conta, anon e `service_role`;
+- o `share_guard`, a retenção, a exportação e a exclusão.
+
+`supabase/tests/edge-share.test.mjs` (Edge, HTTP) cobre:
+- o fluxo completo sem JWT;
+- o envelope com `opIndex`;
+- corpo de 128 KB;
+- CORS;
+- 18+ e aceite;
+- mesmo status e corpo para código inválido;
+- o limite por IP (em hash);
+- `share_full`;
+- código, token e IP fora das requisições ao banco e do log;
+- token malformado;
+- export e delete pela `account`.
+
+### 7.8 Pendências para o QA Segurança (revisão pesada)
+
+- Atacar:
+  - força bruta do código e o freio global (risco de negação do serviço de abrir
+    links novos por 1 h, aceito pelo D10);
+  - troca de lista e ops proibidas;
+  - sessão depois de cancelar;
+  - XSS pelo apelido (front);
+  - vazamento pelo `Referer` (front);
+  - corrida entre o cancelamento do dono e um lote do comprador.
+- O IP do comprador vem do mesmo `clientIp` da Parte 1 (§4.2). Conferir no projeto
+  hospedado.
+- Os inventários do QA (`qa/tests/adversarial-lists.test.mjs` LST-2,
+  `adversarial-markets.test.mjs` MKT-6, `adversarial-p3-final.test.mjs` FIN-1)
+  foram atualizados pelo Dev Banco para as funções e os campos novos da 0017. O QA
+  deve revisar.

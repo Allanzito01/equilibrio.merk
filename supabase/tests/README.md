@@ -101,7 +101,7 @@ verificado com `sleep` falso (as esperas pedidas ficam em `e.sleeps`).
 `support/webcrypto.mjs` expõe WebCrypto em `globalThis.crypto` (o Node 18 não
 expõe; o Deno sim).
 
-- `edge-http.test.mjs`: **um cenário real para cada um dos 11 códigos** do contrato,
+- `edge-http.test.mjs`: **um cenário real para cada um dos 15 códigos** do contrato (os 4 da Parte 4 pela função `share`),
   camada HTTP (método, JSON, 16 KB, CORS, configuração ausente, erro sem
   vazamento), validação, hash de IP e senha provisória.
 - `edge-login.test.mjs`: sucesso, enumeração (mesmo corpo e tempo mínimo),
@@ -128,3 +128,25 @@ expõe; o Deno sim).
 - `lists-retention.test.mjs`: rotina da lixeira (30 dias) e cascata da exclusão.
 - `edge-lists.test.mjs`: `account.export` com listas e compras; `account.delete`
   e `admin.delete_user` apagam tudo.
+
+## Link compartilhado (Parte 4)
+
+- `share-links.test.mjs` (migration 0017):
+  - `share.create`/`share.cancel`/`share_status`;
+  - o código e o token gravados só como hash;
+  - 1 link ativo por lista e 20 links por dia;
+  - a 6ª sessão;
+  - a mesma resposta para código inválido, cancelado ou expirado;
+  - só as ops do D4 (cada op proibida) e ids de outra lista;
+  - a sessão depois de cancelar, vencer, finalizar ou mandar para a lixeira;
+  - as marcas do comprador (forja e remoção);
+  - os limites por sessão e o freio global;
+  - isolamento de admin, outra conta, anon e `service_role`;
+  - retenção, exportação e exclusão.
+- `edge-share.test.mjs`: a Edge Function `share` pela camada HTTP:
+  - fluxo sem JWT;
+  - envelope com `opIndex`;
+  - 128 KB, CORS e 18+/aceite;
+  - limite por IP em hash;
+  - código, token e IP fora das requisições ao banco e do log;
+  - `account.export`/`account.delete`.

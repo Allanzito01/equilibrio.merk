@@ -58,3 +58,14 @@ export function decodeJwtPayload(token) {
     return null;
   }
 }
+
+/**
+ * Token aleatório (CSPRNG) em base64url, sem "=": 32 bytes => 43 caracteres.
+ * Parte 4: token da sessão de quem recebe o link (só o sha256 vai ao banco).
+ * @param {number} [bytes]
+ * @param {(arr: Uint8Array) => Uint8Array} [getRandomValues]
+ */
+export function randomToken(bytes = 32, getRandomValues = (a) => globalThis.crypto.getRandomValues(a)) {
+  const buf = getRandomValues(new Uint8Array(bytes));
+  return btoa(String.fromCharCode(...buf)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}

@@ -1,7 +1,8 @@
 // @ts-check
 // Monta as Edge Functions contra o Supabase falso (PGlite) para os testes.
 import './webcrypto.mjs';
-import { createDb, rows, DOMAIN } from './db.mjs';
+import { randomUUID } from 'node:crypto';
+import { createDb, rows, as, DOMAIN } from './db.mjs';
 import { createFakeSupabase, SERVICE_KEY, SUPABASE_URL, ANON_KEY } from './fake-supabase.mjs';
 import { createServer } from '../../functions/_shared/http.js';
 import { register } from '../../functions/_shared/handlers/register.js';
@@ -9,6 +10,7 @@ import { login } from '../../functions/_shared/handlers/login.js';
 import { admin } from '../../functions/_shared/handlers/admin.js';
 import { account } from '../../functions/_shared/handlers/account.js';
 import { contact } from '../../functions/_shared/handlers/contact.js';
+import { share, SHARE_MAX_BODY_BYTES } from '../../functions/_shared/handlers/share.js';
 
 export { ANON_KEY };
 export const ORIGIN = 'https://app.equilibrio.example';
@@ -20,7 +22,7 @@ export const ENV = {
   IP_HASH_SALT: SALT,
   ALLOWED_ORIGINS: `${ORIGIN}, http://localhost:5173`,
 };
-export const HANDLERS = { register, login, admin, account, contact };
+export const HANDLERS = { register, login, admin, account, contact, share };
 export const STRONG = 'Cavalo-Bateria-Grampo-42';
 export const ADMIN_PW = 'Senha-Do-Admin-Bem-Longa-9';
 
@@ -45,6 +47,7 @@ export async function setupEdge(opts = {}) {
       },
       jitterMs: () => 0,
       log: (m) => logs.push(m),
+      maxBodyBytes: name === 'share' ? SHARE_MAX_BODY_BYTES : undefined,
     });
   }
 
@@ -100,5 +103,28 @@ export async function setupEdge(opts = {}) {
   const auditCount = async (event) =>
     (await rows(db, 'select count(*)::int as n from public.audit_log where event = $1', [event]))[0].n;
 
-  return { db, fake, call, seedUser, tokenFor, sleeps, logs, auditCount };
+  /**
+   * Parte 4: o dono cria uma lista (com um item) e gera o link pela apply_list_ops.
+   * @param {string} ownerId
+   * @returns {Promise<{ listId: string, itemId: string, code: string }>}
+   */
+  async function newShare(ownerId) {
+    const listId = randomUUID();
+    const itemId = randomUUID();
+    const apply = async (/** @type {unknown} */ ops) => {
+      await db.query(`delete from public.rate_limits where bucket = 'list_ops'`);
+      const [r] = await as(db, { role: 'authenticated', sub: ownerId }, (d) =>
+        rows(d, 'select public.apply_list_ops($1::jsonb) as r', [JSON.stringify(ops)]));
+      if (!r.r.ok) throw new Error(`apply_list_ops de teste falhou: ${JSON.stringify(r.r)}`);
+      return r.r;
+    };
+    await apply([
+      { op: 'list.create', id: listId, name: 'Compras da semana', limitCents: 20000 },
+      { op: 'item.create', id: itemId, listId, name: 'Arroz', quantity: 1, unit: 'un' },
+    ]);
+    const r = await apply([{ op: 'share.create', id: randomUUID(), listId }]);
+    return { listId, itemId, code: r.shareCode };
+  }
+
+  return { db, fake, call, seedUser, tokenFor, sleeps, logs, auditCount, newShare };
 }

@@ -41,6 +41,7 @@ export async function account(body, ctx) {
       // Parte 2: listas (com sublistas e itens, inclusive os da lixeira) e compras,
       // numa chamada só (sem o teto de linhas do PostgREST). Migration 0012.
       // Parte 3: mercados e preços pagos (migration 0015).
+      // Parte 4: links compartilhados e marcas do comprador (migration 0017).
       backend.rpc('export_lists', { p_owner: caller.id }),
     ]);
     await audit(ctx, 'data_export', { actor: caller.id, target: caller.id });
@@ -73,6 +74,8 @@ export async function account(body, ctx) {
       // Parte 3 (formato 1, só campos novos): mercados e preços pagos.
       markets: shopping?.markets ?? [],
       pricePoints: shopping?.pricePoints ?? [],
+      // Parte 4 (formato 1, só campos novos): links compartilhados, sem hash nem token.
+      shareLinks: shopping?.shareLinks ?? [],
     };
   }
 

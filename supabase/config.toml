@@ -131,3 +131,8 @@ verify_jwt = false
 
 [functions.contact]
 verify_jwt = false
+
+# Parte 4: quem recebe o link compartilhado NÃO tem conta nem JWT. A função
+# share autentica pela sessão anônima do link (token aleatório; só o hash vai ao banco).
+[functions.share]
+verify_jwt = false

@@ -212,9 +212,10 @@ describe('LST-2 · bypass da RPC (escrita direta e marcador)', () => {
     );
     // Parte 3 (0015): price_summary e item_suggestions entraram depois de revisadas pelo Dev Banco
     // (só leitura, SECURITY INVOKER, sem set_config); o QA da Parte 3 confere de novo.
-    assert.deepEqual(exposed.map((f) => f.proname), ['apply_list_ops', 'is_active_user', 'is_admin', 'item_suggestions', 'price_summary'],
+    // Parte 4 (0017, Dev Banco; a revisar pelo QA da Parte 4): share_status, só leitura e invoker.
+    assert.deepEqual(exposed.map((f) => f.proname), ['apply_list_ops', 'is_active_user', 'is_admin', 'item_suggestions', 'price_summary', 'share_status'],
       'função nova exposta no public: revise se ela abre o marcador ou escreve nas listas');
-    const readOnly = ['item_suggestions', 'price_summary'];
+    const readOnly = ['item_suggestions', 'price_summary', 'share_status'];
     for (const f of exposed) {
       if (f.proname === 'apply_list_ops') continue;
       assert.doesNotMatch(f.prosrc, /set_config|equilibrio\.list_ops|execute\s/i, f.proname);
@@ -241,11 +242,27 @@ describe('LST-2 · bypass da RPC (escrita direta e marcador)', () => {
            or n.nspname = 'app_private'`,
     );
     assert.ok(f.length >= 15);
+    // Parte 4 (0017, Dev Banco; a revisar pelo QA da Parte 4): o lado do comprador é
+    // definer, mas NENHUMA delas é executável por anon/authenticated (só service_role, pela
+    // Edge Function share); share_create_rate_hit é uma ponte igual à list_ops_rate_hit.
+    const p4 = ['apply_shared_ops', 'share_create_rate_hit', 'share_leave', 'share_open', 'share_read', 'share_session_lookup'].map((n) => `app_private.${n}`);
     for (const r of f) {
       // QA-18 (0013): app_private.list_ops_rate_hit é a única definer: sem parâmetros,
       // só conta a própria conta no rate_limit_hit, não toca listas nem o marcador.
-      assert.equal(r.prosecdef, r.name === 'app_private.list_ops_rate_hit', r.name);
+      assert.equal(r.prosecdef, r.name === 'app_private.list_ops_rate_hit' || p4.includes(r.name), r.name);
       assert.deepEqual(r.proconfig, ['search_path=""'], r.name);
+    }
+    const p4grants = await rows(
+      db,
+      `select p.proname, p.pronargs, has_function_privilege('anon', p.oid, 'execute') anon,
+              has_function_privilege('authenticated', p.oid, 'execute') authd
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'app_private' and p.prosecdef and p.proname <> 'list_ops_rate_hit' order by 1`,
+    );
+    for (const g of p4grants) {
+      assert.equal(g.anon, false, g.proname);
+      // Só a ponte do limite de links (sem parâmetros) é do authenticated.
+      assert.equal(g.authd, g.proname === 'share_create_rate_hit' && g.pronargs === 0, g.proname);
     }
     const [bridge] = await rows(
       db,
