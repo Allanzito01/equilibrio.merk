@@ -26,6 +26,7 @@ describe('migrations', () => {
       '0010_shopping_lists.sql',
       '0011_apply_list_ops.sql',
       '0012_list_trash_and_export.sql',
+      '0013_p2_qa_fixes.sql',
     ]);
   });
 

@@ -210,20 +210,41 @@ const { data, error } = await supabase.rpc('apply_list_ops', { ops: [ /* 1..200 
   - `{ "ok": false, "error": { "code", "message", "opIndex" } }`
 - As ops rodam **em ordem numa única transação**. Qualquer erro desfaz o lote
   inteiro; `opIndex` (a partir de 0) aponta a op que falhou, ou `null` quando o
-  problema é o lote todo (conta inativa, `ops` não é lista, menos de 1 ou mais de
-  200 ops).
+  problema é o lote todo (conta inativa, limite de lotes, `ops` não é lista,
+  menos de 1 ou mais de 200 ops).
 - Todas as ops são **idempotentes**: reenviar o mesmo lote não repete efeitos.
 - Campo fora da lista da op → `invalid_input` (pega erro de digitação como
   `limit_cents` no lugar de `limitCents`).
 - Um lote por usuário de cada vez (dois aparelhos esperam a vez).
+- **No máximo 60 lotes por minuto por conta** (QA-18, migration 0013). Acima
+  disso: `{ok:false, error:{code:'rate_limited', message:'Muitas alterações
+  seguidas. Aguarde um minuto.', opIndex:null}}`, e nada é aplicado. Todo lote
+  de conta ativa conta, mesmo os recusados por erro. A fila do front deve
+  **guardar** as ops e tentar de novo depois (não é erro da op).
+- **Orçamento de 3000 linhas por lote** (QA-18): o banco soma as linhas que cada
+  op insere, altera ou apaga. A op que passar de 3000 recebe `limit_reached`
+  "Alterações demais de uma vez. Tente de novo em partes.", com o `opIndex`
+  dela, e o lote inteiro é desfeito. O front deve reenviar a partir dessa op em
+  outro lote, não descartá-la.
+  - Quanto cada op gasta: criar, atualizar, apagar ou restaurar lista, item ou
+    compra = 1; `section.delete`/`section.restore` = 1 + os itens que vão junto
+    (até 301); `list.finalize` = 1 (compra) + itens desmarcados (`reuse: true`, até
+    300) ou 1 (`reuse: false`; os filhos saem por cascata) + 1 se a compra mais
+    antiga sair do histórico.
+  - **Exceção: `trash.empty` não entra na soma.** Ele é limitado pelos tetos da
+    conta, repetir no mesmo lote não apaga mais nada, e é o que a mensagem do teto
+    manda fazer ("Esvazie a lixeira"). Esvaziar 5000 itens de uma vez funciona.
+  - Uso normal fica muito abaixo: 200 criações ou marcações = 200; finalizar com
+    300 itens marcados = 302.
 
 | código | quando |
 |---|---|
 | `invalid_input` | op desconhecida, campo desconhecido, tipo errado, valor fora da faixa |
 | `forbidden` | conta pendente/desativada/com senha provisória (`opIndex: null`); id que já existe e é de outra pessoa |
 | `not_found` | lista/sublista/item que não existe, é de outra pessoa ou está numa lista que está na lixeira |
-| `limit_reached` | passaria de um teto |
+| `limit_reached` | passaria de um teto, ou o lote passou de 3000 linhas (orçamento) |
 | `nothing_checked` | `list.finalize` sem nenhum item marcado |
+| `rate_limited` | mais de 60 lotes no minuto (`opIndex: null`; nada aplicado; tentar de novo depois) |
 | `internal` | erro inesperado; mensagem genérica, sem detalhes |
 
 As mensagens estão em pt-BR e podem ser exibidas como vieram. Exemplos:
@@ -280,9 +301,17 @@ responde `not_found`: restaure a lista primeiro.
 | teto | conta |
 |---|---|
 | 50 listas por usuário | só as não apagadas (`list.create` e `list.restore`) |
+| **100 listas por conta** | vivas **+ lixeira** (`list.create`; `list.restore` recusa se a conta tiver mais de 100). Mensagem: "Você chegou a 100 listas, contando a lixeira. Esvazie a lixeira para criar mais." |
 | 30 sublistas por lista | inclusive as da lixeira |
 | 300 itens por lista | inclusive os da lixeira |
+| **5000 itens por conta** | somando todas as listas, inclusive a lixeira e os itens de listas na lixeira (`item.create`). Mensagem: "Você chegou a 5000 itens, contando a lixeira. Esvazie a lixeira para adicionar mais." |
 | 500 compras | a mais antiga sai ao finalizar a 501ª |
+
+Quando duas regras valem ao mesmo tempo, a primeira a ser conferida é a da
+tabela, de cima para baixo (ex.: 50 vivas antes de 100 no total; 300 na lista
+antes de 5000 na conta). Os tetos valem dentro do mesmo lote: um `item.delete`
+não libera vaga (o item vai para a lixeira e ainda conta), mas `trash.empty`
+libera.
 
 Recriar um id existente (idempotência) nunca esbarra num teto.
 

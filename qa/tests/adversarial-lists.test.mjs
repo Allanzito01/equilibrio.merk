@@ -6,6 +6,7 @@
 // `finding('QA-xx', …)` = achado ABERTO: o teste roda e confere o comportamento
 // ESPERADO; enquanto o achado existir aparece como "# TODO QA-xx ABERTO" sem quebrar
 // o `npm test` (ver support/finding.mjs). Corrigido, troque por `test(...)`.
+// QA-18, QA-19 e QA-21 foram corrigidos na migration 0013 e viraram testes normais.
 //
 // Node 18: `describe` não aceita função async; a preparação fica em `before`.
 import { before, describe, it } from 'node:test';
@@ -16,10 +17,8 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { as, asUser, createDb, createUser, rows } from '../../supabase/tests/support/db.mjs';
-import { finding } from './support/finding.mjs';
+import { as, asUser, createDb, createUser, resetListOpsRate, rows } from '../../supabase/tests/support/db.mjs';
 
-const REPORT = 'docs/reviews/p2.md';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const TABLES = ['shopping_lists', 'list_sections', 'list_items', 'purchases'];
 
@@ -28,6 +27,9 @@ let db;
 
 /** @param {string} who @param {unknown} ops */
 async function apply(who, ops) {
+  // O limite de 60 lotes/min (QA-18) é zerado aqui: estes testes fazem muitas
+  // chamadas seguidas com a mesma conta. O limite tem teste próprio (LST-3).
+  await resetListOpsRate(db);
   const [r] = await asUser(db, who, (d) => rows(d, 'select public.apply_list_ops($1::jsonb) as r', [JSON.stringify(ops)]));
   return r.r;
 }
@@ -221,7 +223,7 @@ describe('LST-2 · bypass da RPC (escrita direta e marcador)', () => {
     assert.match(readFileSync(join(root, 'supabase', 'config.toml'), 'utf8'), /^schemas = \["public"\]$/m);
   });
 
-  it('funções das listas: nenhuma SECURITY DEFINER, todas com search_path vazio', async () => {
+  it('funções das listas: nenhuma SECURITY DEFINER (exceto a ponte estreita do limite de lotes), todas com search_path vazio', async () => {
     const f = await rows(
       db,
       `select n.nspname || '.' || p.proname as name, p.prosecdef, p.proconfig
@@ -231,9 +233,19 @@ describe('LST-2 · bypass da RPC (escrita direta e marcador)', () => {
     );
     assert.ok(f.length >= 15);
     for (const r of f) {
-      assert.equal(r.prosecdef, false, r.name);
+      // QA-18 (0013): app_private.list_ops_rate_hit é a única definer: sem parâmetros,
+      // só conta a própria conta no rate_limit_hit, não toca listas nem o marcador.
+      assert.equal(r.prosecdef, r.name === 'app_private.list_ops_rate_hit', r.name);
       assert.deepEqual(r.proconfig, ['search_path=""'], r.name);
     }
+    const [bridge] = await rows(
+      db,
+      `select p.prosrc, p.pronargs from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'app_private' and p.proname = 'list_ops_rate_hit'`,
+    );
+    assert.equal(bridge.pronargs, 0);
+    assert.match(bridge.prosrc, /public\.rate_limit_hit\('list_ops', v_uid::text, 60, 60\)/);
+    assert.doesNotMatch(bridge.prosrc, /set_config|equilibrio\.list_ops|execute\s|\b(shopping_lists|list_sections|list_items|purchases)\b/);
   });
 
   it('o lote pega o lock por usuário ANTES da primeira op (tetos não estouram com dois aparelhos)', async () => {
@@ -243,7 +255,7 @@ describe('LST-2 · bypass da RPC (escrita direta e marcador)', () => {
     assert.match(src, /hashtextextended\('equilibrio\.lists:' \|\| v_uid::text/);
   });
 
-  finding('QA-21', 'função NOVA criada no public ou no app_private não nasce executável por anon/authenticated', async () => {
+  it('[QA-21] função NOVA criada no public ou no app_private não nasce executável por anon/authenticated', async () => {
     await db.exec(`create function public.qa21_probe() returns int language sql as 'select 1';
                    create function app_private.qa21_probe() returns int language sql as 'select 1';`);
     try {
@@ -254,12 +266,12 @@ describe('LST-2 · bypass da RPC (escrita direta e marcador)', () => {
     } finally {
       await db.exec('drop function public.qa21_probe(); drop function app_private.qa21_probe();');
     }
-  }, REPORT);
+  });
 });
 
 // ---------------------------------------------------------------------------
 describe('LST-3 · tetos e custo de um lote', () => {
-  finding('QA-19', 'a lixeira não serve para passar do teto: no máximo 100 listas somando vivas e apagadas', async () => {
+  it('[QA-19] a lixeira não serve para passar do teto: no máximo 100 listas somando vivas e apagadas', async () => {
     const z = await createUser(db, 'teto.lixeira', { status: 'active' });
     for (let round = 0; round < 2; round++) {
       const ids = Array.from({ length: 50 }, () => randomUUID());
@@ -270,9 +282,13 @@ describe('LST-3 · tetos e custo de um lote', () => {
     const r = await apply(z, [{ op: 'list.create', id: randomUUID(), name: 'mais uma' }]);
     const [{ n }] = await rows(db, 'select count(*)::int as n from public.shopping_lists where owner_id = $1', [z]);
     assert.equal(r.ok, false, `aceitou a lista nº ${n} (vivas + lixeira)`);
-  }, REPORT);
+    err(r, 'limit_reached');
+    assert.match(r.error.message, /100 listas, contando a lixeira/);
+    // Esvaziar a lixeira libera de novo.
+    await ok(z, [{ op: 'trash.empty' }, { op: 'list.create', id: randomUUID(), name: 'agora cabe' }]);
+  });
 
-  finding('QA-18', 'um lote não pode multiplicar o trabalho: 20 ops apagar/restaurar sublista de 300 itens (6.000 UPDATEs) são recusadas', async () => {
+  it('[QA-18] um lote não pode multiplicar o trabalho: 20 ops apagar/restaurar sublista de 300 itens (6.000 UPDATEs) são recusadas', async (t) => {
     const z = await createUser(db, 'custo.lote', { status: 'active' });
     const L = randomUUID();
     const S = randomUUID();
@@ -286,7 +302,13 @@ describe('LST-3 · tetos e custo de um lote', () => {
     const r = await apply(z, toggle);
     const ms = Date.now() - t0;
     assert.equal(r.ok, false, `aceito: 20 ops = ~6.000 linhas alteradas em ${ms} ms (PGlite)`);
-  }, REPORT);
+    err(r, 'limit_reached');
+    // Orçamento de 3000 linhas: cada apagar/restaurar mexe em 301 linhas; estoura na 10ª op (índice 9).
+    assert.equal(r.error.opIndex, 9, JSON.stringify(r));
+    assert.equal(r.error.message, 'Alterações demais de uma vez. Tente de novo em partes.');
+    assert.equal((await row('list_sections', S)).deleted_at, null, 'lote desfeito');
+    t.diagnostic(`recusado na op ${r.error.opIndex} em ${ms} ms (PGlite)`);
+  });
 });
 
 // ---------------------------------------------------------------------------

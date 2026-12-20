@@ -5,7 +5,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { createDb, createUser, rows, asUser, asAnon, asService } from './support/db.mjs';
+import { createDb, createUser, rows, asUser, asAnon, asService, resetListOpsRate } from './support/db.mjs';
 
 /** @type {import('@electric-sql/pglite').PGlite} */
 let db;
@@ -31,6 +31,7 @@ const TABLES = ['shopping_lists', 'list_sections', 'list_items', 'purchases'];
  * @param {string} who @param {unknown} ops
  */
 async function apply(who, ops) {
+  await resetListOpsRate(db);
   const [r] = await asUser(db, who, (d) => rows(d, 'select public.apply_list_ops($1::jsonb) as r', [JSON.stringify(ops)]));
   return r.r;
 }
@@ -250,7 +251,8 @@ describe('RLS das listas', () => {
     );
     assert.ok(priv.length >= 10);
     for (const r of priv) {
-      assert.equal(r.prosecdef, false, r.proname);
+      // Única exceção: a ponte do limite de lotes (QA-18, 0013), sem parâmetros e só para a própria conta.
+      assert.equal(r.prosecdef, r.proname === 'list_ops_rate_hit', r.proname);
       assert.deepEqual(r.proconfig, ['search_path=""'], r.proname);
     }
     const [s] = await rows(db, `select has_schema_privilege('anon', 'app_private', 'usage') as anon`);
