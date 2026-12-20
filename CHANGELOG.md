@@ -4,6 +4,13 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 0.7.4 — 20/12/2026
+
+- Correções da revisão de segurança do banco da Parte 3: apagar um mercado
+  muito usado fica rápido; caracteres invisíveis colados no nome não impedem
+  reconhecer o mesmo produto; espaços especiais são tratados igual em
+  qualquer servidor.
+
 ## V 0.7.3 — 20/12/2026
 
 - Parte 3, telas: "Meus mercados"; mercado de cada lista (confirmado ao
