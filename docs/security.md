@@ -750,16 +750,17 @@ parte pelo RLS. Não há nenhuma chamada externa.
 - `price_points`: `authenticated` tem só SELECT e o INSERT que o `list.finalize`
   (invoker) faz. Não tem UPDATE nem DELETE. Os preços **somem com a compra**
   (cascata da FK, que roda como dono da tabela).
-- **Imutável, inclusive para `postgres`.** O `list_guard` recusa UPDATE em
-  `purchases` e `price_points`, com uma única exceção: zerar `market_id` sem
-  mudar mais nada. É o que a FK faz quando o mercado é apagado (`on delete set
-  null`); qualquer outra mudança junto é recusada (testado).
+- **Imutável, inclusive para `postgres`.** O `list_guard` recusa qualquer UPDATE
+  em `price_points` (desde a 0016, sem exceção). Em `purchases` a única exceção é
+  zerar `market_id` sem mudar mais nada, que é o que a FK faz quando o mercado é
+  apagado (`on delete set null`). Qualquer outra mudança junto é recusada
+  (testado).
 - **Mercado sempre do mesmo dono, garantido pela FK composta.**
-  `shopping_lists`, `purchases` e `price_points` referenciam
-  `markets (id, owner_id)` por `(market_id, owner_id)`, com `on delete set null
-  (market_id)` (Postgres 15+). Nem o superusuário consegue ligar a lista ou o
-  preço de B ao mercado de A (teste). O preço também referencia
-  `purchases (id, owner_id)`. Na RPC, o mercado de outra conta é invisível pelo
+  `shopping_lists` e `purchases` referenciam `markets (id, owner_id)` por
+  `(market_id, owner_id)`, com `on delete set null (market_id)` (Postgres 15+).
+  Nem o superusuário consegue ligar a lista ou a compra de B ao mercado de A
+  (teste). O preço referencia `purchases (id, owner_id)` e tira o mercado da
+  compra: desde a 0016 (QA-30) ele não tem `market_id` próprio. Na RPC, o mercado de outra conta é invisível pelo
   RLS e responde `not_found` "Mercado não encontrado.", igual a um id que não
   existe. Criar um mercado com o id de outra conta dá `forbidden` (§5.2).
 - CHECKs de defesa em profundidade: nome 1–40, observação até 80,
@@ -779,7 +780,11 @@ parte pelo RLS. Não há nenhuma chamada externa.
   400 pelo PostgREST), sem detalhe interno. O `\u0000` é recusado pelo próprio
   Postgres antes de chegar à função.
 - **`item_key` é determinística:** não usa `lower()`, `\s` nem `unaccent`, que
-  dependem do locale do servidor ou de extensão. O PGlite (`C.UTF-8`) e o
+  dependem do locale do servidor ou de extensão. Desde a 0016 (QA-31) ela também
+  remove as marcas invisíveis de direção e formatação (U+200E/200F, U+202A–202E,
+  U+2061–2064, U+2066–2069, U+180E), comuns em texto colado. As chaves já
+  gravadas foram recalculadas na migration. `lo_name` e `lo_note` usam a mesma
+  lista fixa de espaços, sem `\s` (QA-32). O PGlite (`C.UTF-8`) e o
   Supabase dão a mesma chave, e o front espelha a regra com os vetores comuns.
   Se banco e front divergissem, o efeito seria só um preço ou sugestão que não
   aparece, nunca acesso a dados de outra pessoa.
@@ -794,18 +799,23 @@ parte pelo RLS. Não há nenhuma chamada externa.
   e a compra mais antiga que sai do teto). Teste: 9 × 301 linhas + um finalize
   com 300 preços passa de 3000 e dá `batch_too_large` no finalize; sem contar os
   preços, o lote passaria.
-- **Exceção: `market.delete` conta 1** (aprovado pelo líder). Zerar o
-  `market_id` de listas, compras e preços (feito pela FK) não entra na soma:
-  acontece uma vez por mercado, o teto é 30, e contá-lo poderia impedir de apagar
-  um mercado com muitos preços. O pior caso é uma vez só por mercado: ~150 mil
-  UPDATEs, já que cada preço só pode ser zerado uma vez.
+- **`market.delete` (QA-30, corrigido na 0016).** Antes, ele contava 1 e a FK
+  zerava o `market_id` de todos os preços do mercado: até 150 mil UPDATEs numa
+  op, passando pelo `list_guard` (17,5 s no PGlite). Se passasse do
+  `statement_timeout`, o erro 57014 escapava do envelope e a fila offline
+  travava. Agora `price_points` não tem `market_id` (o mercado vem da compra), e
+  a FK mexe em no máximo 100 listas + 500 compras. Essas linhas contam no
+  orçamento (`market.delete` = 1 + listas + compras ≤ 601). Medido: 500 compras e
+  150 mil preços num mercado ≈ 40 ms, sem reescrever nenhum preço (teste).
 - As RPCs de leitura não têm limite por minuto próprio. Elas são só leitura,
   limitadas pelo `statement_timeout` de `authenticated` (8 s no Supabase) e pelos
   índices `(owner_id, name_key, base_unit, bought_at desc)` e
-  `(owner_id, market_id, name_key)`, com `name_key` em collation `"C"`.
+  `price_points_purchase_idx` (join com `purchases`, desde a 0016), com
+  `name_key` em collation `"C"`.
   - Medido no PGlite com 150 mil preços numa conta: `price_summary` (300 chaves)
-    ≈ 200 ms; `item_suggestions` ≈ 20 ms para um prefixo típico e ≈ 160 ms no
-    pior caso sintético, em que 1100 nomes têm o mesmo prefixo.
+    ≈ 300–450 ms (era ≈ 200 ms antes do join da 0016); `item_suggestions` ≈ 20 ms
+    para um prefixo típico e ≈ 150 ms no pior caso sintético, em que 1100 nomes
+    têm o mesmo prefixo.
   - Pendência para o QA: avaliar se vale um limite por minuto nas leituras. Hoje
     o custo fica preso a uma conta ativa, cada chamada é limitada e só lê os
     próprios dados.
@@ -832,7 +842,11 @@ parte pelo RLS. Não há nenhuma chamada externa.
 - escrita direta, imutabilidade e FK composta;
 - `price_summary` e `item_suggestions`, com os limites de 300 chaves e de 1–40 no prefixo;
 - orçamento com os preços;
-- desempenho com 150 mil preços.
+- desempenho com 150 mil preços;
+- 0016: apagar mercado com 150 mil preços (QA-30), orçamento do `market.delete`,
+  recálculo das chaves antigas e invisíveis novos (QA-31), NBSP/U+2003 em nomes e
+  observações (QA-32).
 
-Mais `edge-lists.test.mjs` (exportação e exclusão) e `schema.test.mjs`
+Mais `qa/tests/adversarial-markets.test.mjs` (QA-30/31/32 viraram testes que
+passam), `edge-lists.test.mjs` (exportação e exclusão) e `schema.test.mjs`
 (inventário de tabelas, grants e funções).

@@ -1,5 +1,7 @@
 // @ts-check
-// Parte 3 · mercados, preços pagos, price_summary e item_suggestions (migration 0015).
+// Parte 3 · mercados, preços pagos, price_summary e item_suggestions (migrations 0015 e 0016).
+// 0016 (docs/reviews/p3.md): QA-30 (price_points sem market_id; o mercado vem da compra),
+// QA-31 (invisíveis de direção/formatação no item_key) e QA-32 (nomes sem \s).
 // Contrato: docs/plano-parte-3.md e docs/api.md ("Mercados e preços (Parte 3)").
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -246,8 +248,8 @@ describe('ops de mercado', () => {
     assert.equal((await row('shopping_lists', list)).market_id, null);
     const p1 = await row('purchases', purchase);
     assert.deepEqual([p1.market_id, p1.market_name, p1.total_cents, p1.list_name], [null, 'Assaí', p0.total_cents, p0.list_name]);
-    const pp = await rows(db, 'select market_id, market_name from public.price_points where purchase_id = $1', [purchase]);
-    assert.deepEqual(pp, [{ market_id: null, market_name: 'Assaí' }]);
+    const pp = await rows(db, 'select market_name, updated_at = created_at as untouched from public.price_points where purchase_id = $1', [purchase]);
+    assert.deepEqual(pp, [{ market_name: 'Assaí', untouched: true }], 'o preço guarda o nome e não é reescrito (QA-30)');
   });
 });
 
@@ -289,7 +291,7 @@ describe('mercado da lista e do finalize (D2)', () => {
     const pc = await row('purchases', c.purchase);
     assert.deepEqual([pc.market_id, pc.market_name], [m2, 'Sonda']);
     assert.equal((await row('shopping_lists', c.list)).market_id, m, 'a lista continua com o mercado dela');
-    const pp = await rows(db, 'select market_id, market_name from public.price_points where purchase_id = $1', [c.purchase]);
+    const pp = await rows(db, 'select pu.market_id, pp.market_name from public.price_points pp join public.purchases pu on pu.id = pp.purchase_id where pp.purchase_id = $1', [c.purchase]);
     assert.deepEqual(pp, [{ market_id: m2, market_name: 'Sonda' }]);
   });
 
@@ -347,7 +349,7 @@ describe('mercado da lista e do finalize (D2)', () => {
     const m = await newMarket(u.a, 'Hortifruti');
     const x = await buyList(u.a, { market: m, reuse: false, items: [['Alface', 2, 'un', 300, true]] });
     assert.equal(await row('shopping_lists', x.list), undefined);
-    const pp = await rows(db, 'select name, market_id from public.price_points where purchase_id = $1', [x.purchase]);
+    const pp = await rows(db, 'select pp.name, pu.market_id from public.price_points pp join public.purchases pu on pu.id = pp.purchase_id where pp.purchase_id = $1', [x.purchase]);
     assert.deepEqual(pp, [{ name: 'Alface', market_id: m }]);
   });
 });
@@ -479,12 +481,14 @@ describe('escrita direta é recusada', () => {
     assert.ok(r[0].n >= 1);
   });
 
-  it('price_points é imutável até para o superusuário; só a FK do mercado apagado zera market_id', async () => {
+  it('price_points é imutável até para o superusuário, sem exceção; em purchases só a FK do mercado apagado zera market_id', async () => {
     const m = await newMarket(u.a, 'Imutável');
     const { purchase } = await buyList(u.a, { market: m, items: [['Sabão', 1, 'un', 1200, true]] });
     const [pp] = await rows(db, 'select id from public.price_points where purchase_id = $1', [purchase]);
     await assert.rejects(db.query('update public.price_points set unit_price_cents = 1 where id = $1', [pp.id]), /imutáve/);
-    await assert.rejects(db.query('update public.price_points set market_id = null, name = $2 where id = $1', [pp.id, 'Outro']), /imutáve/);
+    await assert.rejects(db.query('update public.price_points set market_name = null where id = $1', [pp.id]), /imutáve/);
+    // (0016, QA-30: a coluna saiu.)
+    assert.deepEqual(await rows(db, `select 1 from information_schema.columns where table_name = 'price_points' and column_name = 'market_id'`), []);
     await assert.rejects(db.query('update public.purchases set market_name = $2 where id = $1', [purchase, 'Outro']), /imutável/);
     await assert.rejects(db.query('update public.purchases set market_id = null, total_cents = 1 where id = $1', [purchase]), /imutável/);
   });
@@ -495,15 +499,15 @@ describe('escrita direta é recusada', () => {
     await ok(u.b, [{ op: 'list.create', id: lb, name: 'Lista da B' }]);
     await assert.rejects(db.query('update public.shopping_lists set market_id = $2 where id = $1', [lb, ma]), /foreign key|violates/);
     const { purchase } = await buyList(u.b, { items: [['Uva', 1, 'kg', 1000, true]] });
+    // A compra de B também não aponta para o mercado de A.
     await assert.rejects(
       db.query(
-        `insert into public.price_points (owner_id, purchase_id, market_id, name, name_key, unit, base_unit, quantity, unit_price_cents, bought_at)
-         values ($1, $2, $3, 'Uva', 'uva', 'kg', 'kg', 1, 1000, now())`,
-        [u.b, purchase, ma],
+        `insert into public.purchases (id, owner_id, list_name, total_cents, items, market_id) values (gen_random_uuid(), $1, 'X', 0, '[]', $2)`,
+        [u.b, ma],
       ),
       /foreign key|violates/,
     );
-    // Nem a compra de outro dono.
+    // O preço não aponta para a compra de outro dono (e o mercado dele vem da compra).
     await assert.rejects(
       db.query(
         `insert into public.price_points (owner_id, purchase_id, name, name_key, unit, base_unit, quantity, unit_price_cents, bought_at)
@@ -654,15 +658,15 @@ describe('desempenho com 150 mil price_points', () => {
     await db.exec(`
       insert into public.markets (id, owner_id, name, position)
         select gen_random_uuid(), '${u.perf}', 'Mercado ' || g, g from generate_series(1, 30) g;
-      insert into public.purchases (id, owner_id, list_name, finished_at, total_cents, items)
-        select gen_random_uuid(), '${u.perf}', 'Compra ' || g, now() - (g || ' hours')::interval, 0, '[]'
-          from generate_series(1, 500) g;
-      insert into public.price_points (owner_id, purchase_id, market_id, market_name, name, name_key, unit, base_unit, quantity, unit_price_cents, bought_at)
-        select '${u.perf}', p.id, m.id, m.name, 'Produto ' || n, 'produto ' || n, 'kg', 'kg', 1, 100 + n, p.finished_at
-          from (select id, finished_at, row_number() over (order by finished_at) rn from public.purchases where owner_id = '${u.perf}') p
+      insert into public.purchases (id, owner_id, list_name, finished_at, total_cents, items, market_id, market_name)
+        select gen_random_uuid(), '${u.perf}', 'Compra ' || g, now() - (g || ' hours')::interval, 0, '[]', m.id, m.name
+          from generate_series(1, 500) g
+          join lateral (select id, name from public.markets where owner_id = '${u.perf}' order by position offset (g % 30) limit 1) m on true;
+      insert into public.price_points (owner_id, purchase_id, market_name, name, name_key, unit, base_unit, quantity, unit_price_cents, bought_at)
+        select '${u.perf}', p.id, p.market_name, 'Produto ' || n, 'produto ' || n, 'kg', 'kg', 1, 100 + n, p.finished_at
+          from (select id, finished_at, market_name, row_number() over (order by finished_at) rn from public.purchases where owner_id = '${u.perf}') p
           cross join generate_series(1, 300) s
-          cross join lateral (select ((p.rn * 7 + s * 13) % 2000) as n) nn
-          join lateral (select id, name from public.markets where owner_id = '${u.perf}' order by position offset ((p.rn + s) % 30) limit 1) m on true;
+          cross join lateral (select ((p.rn * 7 + s * 13) % 2000) as n) nn;
       analyze public.price_points;
     `);
     const [{ n }] = await rows(db, 'select count(*)::int n from public.price_points where owner_id = $1', [u.perf]);
@@ -690,5 +694,130 @@ describe('desempenho com 150 mil price_points', () => {
     // Referência do plano: < 200 ms no PGlite. Teto folgado aqui para não oscilar em máquina lenta.
     assert.ok(tSummary < 2000, `price_summary ${tSummary} ms`);
     assert.ok(tSuggest < 2000, `item_suggestions ${tSuggest} ms`);
+  });
+});
+
+// ===========================================================================
+describe('correções da revisão de QA da Parte 3 (0016)', () => {
+  it('[QA-30] apagar um mercado com 150 mil preços pagos não reescreve preço nenhum e fica bem abaixo do statement_timeout', { timeout: 300000 }, async () => {
+    const H = await createUser(db, 'apaga.mercado', { status: 'active' });
+    const M = await newMarket(H, 'Favorito');
+    const L = randomUUID();
+    await ok(H, [{ op: 'list.create', id: L, name: 'Semana', marketId: M }]);
+    await db.exec(`
+      insert into public.purchases (id, owner_id, list_name, finished_at, total_cents, items, market_id, market_name)
+        select gen_random_uuid(), '${H}', 'C' || g, now() - (g || ' hours')::interval, 0, '[]', '${M}', 'Favorito' from generate_series(1, 500) g;
+      insert into public.price_points (owner_id, purchase_id, market_name, name, name_key, unit, base_unit, quantity, unit_price_cents, bought_at, created_at, updated_at)
+        select '${H}', p.id, 'Favorito', 'p' || s, 'p' || s, 'un', 'un', 1, 100, p.finished_at, p.finished_at, p.finished_at
+          from public.purchases p cross join generate_series(1, 300) s where p.owner_id = '${H}';
+      analyze public.price_points; analyze public.purchases;`);
+    assert.equal((await rows(db, 'select count(*)::int n from public.price_points where owner_id = $1', [H]))[0].n, 150000);
+    const t0 = performance.now();
+    const r = await apply(H, [{ op: 'market.delete', id: M }]);
+    const ms = performance.now() - t0;
+    console.log(`# QA-30 (PGlite): market.delete com 500 compras e 150 mil preços pagos = ${ms.toFixed(0)} ms (antes da 0016: ~17,5 s)`);
+    assert.deepEqual(r, { ok: true, applied: 1 });
+    // statement_timeout de authenticated no Supabase: 8 s. O PGlite não o aplica; medimos.
+    assert.ok(ms < 2000, `market.delete levou ${ms} ms`);
+    const [{ n }] = await rows(db, `select count(*)::int n from public.price_points where owner_id = $1 and updated_at > now() - interval '1 hour'`, [H]);
+    assert.equal(n, 0, 'nenhum preço pago é reescrito');
+    const [c] = await rows(db, `select count(*) filter (where market_id is null and market_name = 'Favorito')::int ok from public.purchases where owner_id = $1`, [H]);
+    assert.equal(c.ok, 500);
+    assert.equal((await row('shopping_lists', L)).market_id, null);
+    // price_summary continua dando o market_name do retrato, sem market_id.
+    const [s] = await summary(H, ['p1']);
+    assert.deepEqual([s.last.market_id, s.last.market_name, s.markets], [null, 'Favorito', []]);
+  });
+
+  it('[QA-30] market.delete conta no orçamento as listas e compras que a FK zera', async () => {
+    const H = await createUser(db, 'apaga.orcamento', { status: 'active' });
+    const M = await newMarket(H, 'Usado');
+    // 9 listas com uma sublista de 300 itens cada (carga direta) e 300 compras no mercado M.
+    const sections = [];
+    for (let k = 0; k < 9; k++) {
+      const l = randomUUID();
+      const s = randomUUID();
+      sections.push(s);
+      await ok(H, [{ op: 'list.create', id: l, name: `L${k}` }, { op: 'section.create', id: s, listId: l, name: 'S' }]);
+      await db.query(
+        `insert into public.list_items (id, owner_id, list_id, section_id, name, quantity, unit)
+           select gen_random_uuid(), $1, $2, $3, 'Item ' || g, 1, 'un' from generate_series(1, 300) g`,
+        [H, l, s],
+      );
+    }
+    await db.query(
+      `insert into public.purchases (id, owner_id, list_name, total_cents, items, market_id, market_name)
+         select gen_random_uuid(), $1, 'C' || g, 0, '[]', $2, 'Usado' from generate_series(1, 300) g`,
+      [H, M],
+    );
+    const ops = [...sections.map((id) => ({ op: 'section.delete', id })), { op: 'market.delete', id: M }];
+    // 9 × 301 = 2709; market.delete = 1 + 300 compras => 3010 > 3000. Antes da 0016 contava 1 (2710).
+    assertError(await apply(H, ops), 'batch_too_large', 9);
+    assert.ok(await row('markets', M), 'nada aplicado');
+    await ok(H, ops.slice(0, 9));
+    await ok(H, ops.slice(9));
+    assert.equal(await row('markets', M), undefined);
+  });
+
+  it('[QA-31] a 0016 recalcula as chaves já gravadas com invisíveis (e tira o preço que fica sem chave)', async () => {
+    // Banco só até a 0015, com preços gravados pela item_key antiga; depois aplica a 0016.
+    const { PGlite } = await import('@electric-sql/pglite');
+    const { dirname, join } = await import('node:path');
+    const { fileURLToPath } = await import('node:url');
+    const { migrationFiles } = await import('./support/db.mjs');
+    const here = dirname(fileURLToPath(import.meta.url));
+    const old = new PGlite();
+    await old.exec(readFileSync(join(here, 'support', 'supabase-stub.sql'), 'utf8'));
+    const files = migrationFiles();
+    for (const f of files.filter((x) => x < '0016')) await old.exec(readFileSync(join(here, '..', 'migrations', f), 'utf8'));
+    const who = await createUser(old, 'antiga', { status: 'active' });
+    await old.exec(`
+      insert into public.purchases (id, owner_id, list_name, total_cents, items)
+        values ('00000000-0000-4000-8000-000000000001', '${who}', 'C', 0, '[]');
+      insert into public.price_points (owner_id, purchase_id, name, name_key, unit, base_unit, quantity, unit_price_cents, bought_at)
+        values ('${who}', '00000000-0000-4000-8000-000000000001', E'Arroz\\u200e', app_private.item_key(E'Arroz\\u200e'), 'un', 'un', 1, 100, now()),
+               ('${who}', '00000000-0000-4000-8000-000000000001', E'\\u200f', app_private.item_key(E'\\u200f'), 'un', 'un', 1, 100, now()),
+               ('${who}', '00000000-0000-4000-8000-000000000001', 'Feijão', 'feijao', 'un', 'un', 1, 100, now());`);
+    const before = await rows(old, 'select name_key from public.price_points order by name_key');
+    assert.deepEqual(before.map((r) => r.name_key), ['arroz\u200e', 'feijao', '\u200f']);
+    for (const f of files.filter((x) => x >= '0016')) await old.exec(readFileSync(join(here, '..', 'migrations', f), 'utf8'));
+    const after = await rows(old, 'select name, name_key from public.price_points order by name_key');
+    assert.deepEqual(after.map((r) => r.name_key), ['arroz', 'feijao']);
+    // E a guarda voltou: imutável de novo.
+    await assert.rejects(old.query(`update public.price_points set unit_price_cents = 1`), /imutáve/);
+    await old.close();
+  });
+
+  it('[QA-31] invisíveis de direção/formatação e as pontas novas não mudam a chave (finalize, resumo e sugestão)', async () => {
+    const H = await createUser(db, 'invisiveis', { status: 'active' });
+    await buyList(H, { items: [['Arroz\u200e', 1, 'pacote', 2500, true], ['\u2066Feijão\u2069', 1, 'kg', 899, true], ['„Leite‚', 1, 'un', 500, true]] });
+    const keys = (await rows(db, 'select name_key from public.price_points where owner_id = $1 order by 1', [H])).map((r) => r.name_key);
+    assert.deepEqual(keys, ['arroz', 'feijao', 'leite']);
+    assert.equal((await summary(H, ['arroz'])).length, 1);
+    assert.deepEqual((await suggest(H, '\u200farr')).map((/** @type {any} */ x) => x.name), ['Arroz\u200e']);
+  });
+
+  it('[QA-32] nome da lista, do item e do mercado e a observação juntam NBSP e U+2003 como espaço', async () => {
+    const H = await createUser(db, 'espacos', { status: 'active' });
+    const m = randomUUID();
+    const l = randomUUID();
+    const i = randomUUID();
+    await ok(H, [
+      { op: 'market.create', id: m, name: '\u00a0Atacado\u2003\u2003Sul\u00a0', note: '\u2003perto\u00a0\u00a0do\u2003metrô\u00a0' },
+      { op: 'list.create', id: l, name: 'Feira\u00a0do\u2003sábado' },
+      { op: 'item.create', id: i, listId: l, name: 'Pão\u2003\u00a0francês', quantity: 1, unit: 'un' },
+    ]);
+    const mk = await row('markets', m);
+    assert.deepEqual([mk.name, mk.note], ['Atacado Sul', 'perto do metrô']);
+    assert.equal((await row('shopping_lists', l)).name, 'Feira do sábado');
+    assert.equal((await row('list_items', i)).name, 'Pão francês');
+    // Só espaços Unicode: nome vazio => invalid_input; observação vazia => null.
+    assertError(await apply(H, [{ op: 'list.create', id: randomUUID(), name: '\u00a0\u2003' }]), 'invalid_input', 0);
+    await ok(H, [{ op: 'market.update', id: m, note: '\u00a0\u2003' }]);
+    assert.equal((await row('markets', m)).note, null);
+    const src = await rows(db, `select p.proname, p.prosrc from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                                 where n.nspname = 'app_private' and p.proname in ('lo_name', 'lo_note', 'item_key')`);
+    assert.equal(src.length, 3);
+    for (const f of src) assert.doesNotMatch(f.prosrc, /\\s/, f.proname);
   });
 });

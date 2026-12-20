@@ -29,6 +29,7 @@ describe('migrations', () => {
       '0013_p2_qa_fixes.sql',
       '0014_batch_too_large.sql',
       '0015_markets_prices.sql',
+      '0016_p3_qa_fixes.sql',
     ]);
   });
 

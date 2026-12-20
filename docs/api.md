@@ -115,7 +115,9 @@
   itens da compra mantêm o formato do retrato gravado (snake_case). A versão do
   formato continua `1` (só campos novos). Parte 3 (0015): `markets`, `pricePoints`
   (do mais novo para o mais antigo), `lists[].marketId` e
-  `purchases[].marketId/marketName`; ainda formato `1`.
+  `purchases[].marketId/marketName`; ainda formato `1`. Desde a 0016 (QA-30),
+  `pricePoints[].marketId` vem da compra (`purchases.market_id`); o campo e o
+  formato continuam iguais.
 - `delete`: confere a senha e apaga **definitivamente** o usuário (conta, profile,
   mensagens, sessões, listas, sublistas, itens, compras, mercados e preços pagos). Fica só o evento
   `account_delete` no histórico de segurança (ids pseudônimos + ip_hash, até 6
@@ -264,7 +266,7 @@ lixeira).", "Marque pelo menos um item antes de finalizar a compra."
 | campo | regra |
 |---|---|
 | `id`, `listId`, `sectionId`, `purchaseId` | texto uuid (gerado no cliente) |
-| `name` | texto; caracteres de controle viram espaço, espaços repetidos viram um, pontas aparadas; lista/sublista 1–60, item 1–80 (caracteres Unicode) |
+| `name` | texto; controles e espaços Unicode (a mesma lista fixa da `item_key`, desde a 0016: NBSP e U+2003 incluídos) viram um espaço, pontas aparadas; lista/sublista 1–60, item 1–80 (caracteres Unicode) |
 | `limitCents` | inteiro 0–999 999 999 ou `null` (sem limite) |
 | `priceCents` | inteiro 0–99 999 999 (preço **por unidade**) ou `null` (sem preço) |
 | `quantity` | número > 0 e ≤ 9999, até 3 casas decimais (mais casas → `invalid_input`, não arredonda) |
@@ -352,7 +354,7 @@ Casos conferidos no teste: 0,333 kg × 1299 = **433**; 1,5 × 199 = **299**;
 | tabela | colunas |
 |---|---|
 | `markets` | `id, owner_id, name, note, position, created_at, updated_at` |
-| `price_points` | `id, owner_id, purchase_id, market_id, market_name, name, name_key, unit, base_unit, quantity, unit_price_cents, bought_at, created_at, updated_at` |
+| `price_points` | `id, owner_id, purchase_id, market_name, name, name_key, unit, base_unit, quantity, unit_price_cents, bought_at, created_at, updated_at` (sem `market_id` desde a 0016: o mercado é o da compra, `purchases.market_id`) |
 | `shopping_lists` | + `market_id` (ou `null`) |
 | `purchases` | + `market_id` (ou `null`) e `market_name` (retrato: fica mesmo se o mercado for apagado) |
 
@@ -361,8 +363,11 @@ Casos conferidos no teste: 0,333 kg × 1299 = **433**; 1,5 × 199 = **299**;
 - `unit_price_cents` é o preço por **unidade-base** (`base_unit`), em `bigint`:
   `g` → R$/kg (×1000), `ml` → R$/L (×1000); as outras unidades ficam como estão.
   Como `price_cents` é inteiro por unidade, a conversão é exata.
-- `market_id` fica `null` quando a compra foi sem mercado ou o mercado foi
-  apagado; `market_name` continua com o nome da época.
+- `purchases.market_id` fica `null` quando a compra foi sem mercado ou o mercado
+  foi apagado; o `market_name` da compra e dos preços continua com o nome da época.
+- **0016 (QA-30):** o preço pago não guarda mais o id do mercado; ele vem da
+  compra. Apagar um mercado mexe em no máximo 100 listas e 500 compras, nunca nos
+  preços. Para o front nada muda: `price_summary` devolve os mesmos campos.
 
 ### Ops novas em `apply_list_ops`
 
@@ -370,20 +375,20 @@ Casos conferidos no teste: 0,333 kg × 1299 = **433**; 1,5 × 199 = **299**;
 |---|---|---|
 | `market.create` | `id, name, note?, position?` | cria; id já existente do mesmo dono → nada; 31º mercado → `limit_reached` "Você chegou ao limite de 30 mercados." |
 | `market.update` | `id, name?, note?, position?` | muda só o que veio; `note: null` (ou só espaços) limpa; não existe → `not_found` "Mercado não encontrado." |
-| `market.delete` | `id` | apaga **de vez** (sem lixeira); listas, compras e preços que apontavam para ele ficam com `market_id = null` (o `market_name` das compras e preços fica); inexistente → nada |
+| `market.delete` | `id` | apaga **de vez** (sem lixeira); listas e compras que apontavam para ele ficam com `market_id = null` (o `market_name` das compras e dos preços fica); os preços não são reescritos; inexistente → nada |
 | `list.create` | + `marketId?` | mercado inexistente ou de outra pessoa → `not_found` "Mercado não encontrado." |
 | `list.update` | + `marketId?` | `marketId: null` tira o mercado; inexistente ou de outra pessoa → `not_found` |
 | `list.finalize` | + `marketId?` | ausente → usa o mercado da lista; `null` → compra sem mercado; um id → usa esse só na compra (a lista não muda). Grava `purchases.market_id/market_name` e **um preço pago por item marcado com `price_cents`** (vivo). Item marcado sem preço não gera preço. Refinalizar o mesmo `purchaseId` não duplica nada |
 
 - Campos: `name` do mercado 1–40, `note` até 80 (mesma normalização dos nomes:
-  controles viram espaço, espaços repetidos viram um, pontas aparadas).
+  controles e espaços Unicode viram um espaço, pontas aparadas).
 - Teto: **30 mercados por conta** (sem lixeira; apagar libera a vaga).
 - Orçamento de 3000 linhas: `market.*` = 1; `list.finalize` = 1 (compra) **+ 1
   por preço pago** + os desmarcados/1 da lista (como antes) + a compra mais
   antiga que sair **e os preços dela**; `purchase.delete` = 1 + os preços da
-  compra. `market.delete` = 1: zerar o `market_id` de listas, compras e preços
-  (feito pela FK) não entra na soma, porque acontece uma vez por mercado (teto
-  de 30) e contá-lo poderia impedir de apagar um mercado muito usado.
+  compra. `market.delete` = 1 + as listas e compras que apontavam para ele
+  (zeradas pela FK; no máximo 100 + 500, desde a 0016). Num lote cheio, o front
+  recebe `batch_too_large` e reenvia a op em outro lote, como nas outras.
 
 ### Chave do produto (`item_key`, D9)
 
@@ -391,14 +396,16 @@ Dois itens são o mesmo produto quando têm a mesma chave. O banco calcula
 `app_private.item_key(name)` e o front **espelha a mesma regra** em `itemKey()`:
 
 1. remove as marcas combinantes U+0300–U+036F (acento em NFD) e os invisíveis
-   U+00AD, U+200B–U+200D, U+2060, U+FEFF;
+   U+00AD, U+180E, U+200B–U+200F, U+202A–U+202E, U+2060–U+2064, U+2066–U+2069,
+   U+FEFF (marcas de direção e formatação; os da 0016 vieram do QA-31);
 2. troca A–Z e a tabela `ÁÀÂÃÄ ÉÈÊË ÍÌÎÏ ÓÒÔÕÖ ÚÙÛÜ Ç Ñ` (maiúsculas e
    minúsculas) por minúsculas sem acento. **Outras letras ficam como estão**
    (`Ýogurte` → `Ýogurte`, `Straße` → `straße`);
 3. troca cada sequência de controles e espaços Unicode (U+0001–U+0020,
    U+007F–U+00A0, U+1680, U+2000–U+200A, U+2028, U+2029, U+202F, U+205F, U+3000)
    por **um** espaço;
-4. tira das pontas espaço e a pontuação ``!"#$%&'()*+,-./:;<=>?@[\]^_`{|}~«»“”‘’–—…¡¿·•``;
+4. tira das pontas espaço e a pontuação ``!"#$%&'()*+,-./:;<=>?@[\]^_`{|}~«»“”‘’„‚‹›‐‑‒–—…¡¿·•``
+   (`„‚‹›` e os hífens U+2010–U+2012 desde a 0016);
 5. se não sobrar nada, não há chave (`null`): o item não gera preço nem sugestão.
 
 - **Não use `toLowerCase()`, `normalize()` nem `\s`** no front: dependem do
@@ -476,6 +483,9 @@ const { data } = await supabase.rpc('item_suggestions', { prefix: 'caf' });
 #### Desempenho (referência no PGlite)
 
 Com 150 mil `price_points` numa conta (500 compras × 300 itens, 2000 nomes, 30
-mercados): `price_summary` com 300 chaves ≈ 200 ms; `item_suggestions` ≈ 20 ms
-para um prefixo que casa ~100 nomes e ≈ 160 ms no pior caso sintético (~1100
-nomes, 83 mil linhas). O teste está em `supabase/tests/markets-prices.test.mjs`.
+mercados): `price_summary` com 300 chaves ≈ 300–450 ms desde a 0016 (era ≈ 200 ms;
+o mercado agora vem de um join com `purchases`, e a resposta tem ~1,4 MB com 30
+mercados por chave); `item_suggestions` ≈ 20 ms para um prefixo que casa ~100
+nomes e ≈ 150 ms no pior caso sintético (~1100 nomes, 83 mil linhas);
+`market.delete` de um mercado com 500 compras e 150 mil preços ≈ 40 ms (era
+≈ 17,5 s antes da 0016). O teste está em `supabase/tests/markets-prices.test.mjs`.

@@ -9,8 +9,8 @@ import { lineCents } from './money';
 
 /* ---------- chave do produto (D9) ---------- */
 
-/** Marcas combinantes (acento em NFD) e caracteres invisíveis: removidos. */
-const REMOVE = /[\u0300-\u036f\u00ad\u200b-\u200d\u2060\ufeff]/g;
+/** Marcas combinantes (acento em NFD) e caracteres invisíveis (inclusive direção/formatação, 0016): removidos. */
+const REMOVE = /[\u0300-\u036f\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
 /** A–Z e a tabela de acentos do português (maiúsculas e minúsculas). */
 const FROM = 'ABCDEFGHIJKLMNOPQRSTUVWXYZÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇÑáàâãäéèêëíìîïóòôõöúùûüçñ';
 const TO = 'abcdefghijklmnopqrstuvwxyzaaaaaeeeeiiiiooooouuuucnaaaaaeeeeiiiiooooouuuucn';
@@ -18,7 +18,7 @@ const TO = 'abcdefghijklmnopqrstuvwxyzaaaaaeeeeiiiiooooouuuucnaaaaaeeeeiiiiooooo
 // eslint-disable-next-line no-control-regex
 const SPACES = /[\u0001-\u0020\u007f-\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/g;
 /** Tirados das pontas: espaço e pontuação (lista fixa). */
-const TRIM = ' !"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~«»“”‘’–—…¡¿·•';
+const TRIM = ' !"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~«»“”‘’„‚‹›‐‑‒–—…¡¿·•';
 const KEY_MAX = 80;
 
 /**

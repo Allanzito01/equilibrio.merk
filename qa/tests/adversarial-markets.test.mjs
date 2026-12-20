@@ -4,6 +4,7 @@
 // `finding('QA-xx', …)` = achado ABERTO: o teste roda e confere o comportamento
 // ESPERADO; enquanto falhar, aparece como "# TODO QA-xx ABERTO" sem quebrar o
 // `npm test` (ver support/finding.mjs). Corrigido, troque por `it(...)`.
+// QA-30, QA-31 e QA-32 foram corrigidos na 0016 e viraram `it(...)`; não há achado aberto aqui.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -12,10 +13,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { as, asService, asUser, createDb, createUser, resetListOpsRate, rows } from '../../supabase/tests/support/db.mjs';
 import { itemKey } from '../../supabase/tests/support/item-key.mjs';
-import { finding } from './support/finding.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const REPORT = 'docs/reviews/p3.md';
 
 /** @type {import('@electric-sql/pglite').PGlite} */
 const db = await createDb();
@@ -166,6 +165,7 @@ describe('MKT-1 · isolamento: A não usa, não lê nem infere mercado ou preço
 // ---------------------------------------------------------------------------
 describe('MKT-2 · escrita direta e preço forjado', () => {
   it('authenticated não escreve em markets/price_points/purchases fora da RPC (nem o "zerar market_id" que a FK pode)', async () => {
+    // (0016, QA-30: price_points não tem mais market_id; tenta mexer no retrato do mercado.)
     const [{ id: pp }] = await rows(db, 'select id from public.price_points where owner_id = $1 limit 1', [A]);
     const [{ id: pu }] = await rows(db, 'select id from public.purchases where owner_id = $1 and market_id is not null limit 1', [A]);
     const attempts = [
@@ -173,7 +173,7 @@ describe('MKT-2 · escrita direta e preço forjado', () => {
           values ($1, '${pu}', 'Arroz', 'arroz', 'un', 'un', 1, 1, now())`, [A]],
       [`insert into public.markets (id, owner_id, name) values ($2, $1, 'Direto')
           on conflict (id) do update set name = 'Upsert'`, [A, aMarket]],
-      [`update public.price_points set market_id = null where id = $1`, [pp]],
+      [`update public.price_points set market_name = null where id = $1`, [pp]],
       [`update public.purchases set market_id = null where id = $1`, [pu]],
       [`delete from public.price_points where id = $1`, [pp]],
       [`update public.markets set name = 'Direto' where id = $1`, [aMarket]],
@@ -210,7 +210,9 @@ describe('MKT-2 · escrita direta e preço forjado', () => {
     }
     const P = randomUUID();
     await ok(A, [{ op: 'list.finalize', id: L, purchaseId: P, reuse: true }]);
-    const [pp] = await rows(db, 'select owner_id, market_id, market_name, unit, unit_price_cents::int c, bought_at = (select finished_at from public.purchases where id = $1) same from public.price_points where purchase_id = $1', [P]);
+    // (0016, QA-30: o mercado do preço vem da compra.)
+    const [pp] = await rows(db, `select pp.owner_id, pu.market_id, pp.market_name, pp.unit, pp.unit_price_cents::int c, pp.bought_at = pu.finished_at same
+                                   from public.price_points pp join public.purchases pu on pu.id = pp.purchase_id where pp.purchase_id = $1`, [P]);
     assert.deepEqual(pp, { owner_id: A, market_id: aMarket, market_name: 'Mercado da A', unit: 'g', c: 7000, same: true });
   });
 });
@@ -256,28 +258,29 @@ describe('MKT-3 · abuso: curingas, tetos, apagar em massa e custo', () => {
     await ok(P, purchases.slice(0, 9).map((id) => ({ op: 'purchase.delete', id })));
   });
 
-  finding(
-    'QA-30',
-    'apagar um mercado com 20 mil preços pagos não reescreve 20 mil linhas num lote (o orçamento é de 3000)',
-    async () => {
+  // QA-30 corrigido na 0016: price_points não tem market_id (o mercado vem da compra).
+  it('[QA-30] apagar um mercado com 20 mil preços pagos não reescreve 20 mil linhas num lote (o orçamento é de 3000)', async () => {
       const H = await createUser(db, 'mkt.apagar', { status: 'active' });
       const M = await market(H, 'Favorito');
       // Carga como superusuário: 67 compras × 300 preços, todos no mercado M, updated_at antigo.
       await db.exec(`
         insert into public.purchases (id, owner_id, list_name, finished_at, total_cents, items, market_id, market_name)
           select gen_random_uuid(), '${H}', 'C' || g, now() - (g || ' days')::interval, 0, '[]', '${M}', 'Favorito' from generate_series(1, 67) g;
-        insert into public.price_points (owner_id, purchase_id, market_id, market_name, name, name_key, unit, base_unit, quantity,
+        insert into public.price_points (owner_id, purchase_id, market_name, name, name_key, unit, base_unit, quantity,
                                          unit_price_cents, bought_at, created_at, updated_at)
-          select '${H}', p.id, '${M}', 'Favorito', 'p' || s, 'p' || s, 'un', 'un', 1, 100, p.finished_at, p.finished_at, p.finished_at
+          select '${H}', p.id, 'Favorito', 'p' || s, 'p' || s, 'un', 'un', 1, 100, p.finished_at, p.finished_at, p.finished_at
             from public.purchases p cross join generate_series(1, 300) s where p.owner_id = '${H}';`);
       const t0 = performance.now();
       const r = await apply(H, [{ op: 'market.delete', id: M }]);
       const ms = performance.now() - t0;
       const [{ n }] = await rows(db, `select count(*)::int n from public.price_points where owner_id = $1 and updated_at > now() - interval '1 hour'`, [H]);
       assert.ok(n <= 3000, `market.delete (${JSON.stringify(r)}) reescreveu ${n} preços em ${ms.toFixed(0)} ms (PGlite); conta 1 no orçamento`);
-    },
-    REPORT,
-  );
+      assert.deepEqual(r, { ok: true, applied: 1 });
+      assert.equal(n, 0, 'nenhum preço pago é reescrito');
+      // As compras ficam sem mercado e guardam o nome; o preço continua com o retrato.
+      const [c] = await rows(db, `select count(*) filter (where market_id is null and market_name = 'Favorito')::int ok, count(*)::int n from public.purchases where owner_id = $1`, [H]);
+      assert.deepEqual(c, { ok: 67, n: 67 });
+  });
 
   it('leituras no pior caso com 150 mil preços: price_summary com 300 chaves cobrindo TODAS as linhas e item_suggestions("a") com 150 mil nomes', { timeout: 300000 }, async (t) => {
     /** @param {string} who @param {number} names */
@@ -320,19 +323,38 @@ describe('MKT-4 · item_key: banco = referência JS; variações do mesmo texto'
     assert.deepEqual(diffs.slice(0, 5), [], `${diffs.length} divergências`);
   });
 
-  finding(
-    'QA-31',
-    'marcas invisíveis de direção e formatação (U+200E/200F, U+202A–202E, U+2066–2069, U+2061–2064, U+180E) não mudam a chave',
-    async () => {
+  // QA-31 corrigido na 0016 (banco, referência JS e itemKey do front).
+  it('[QA-31] marcas invisíveis de direção e formatação (U+200E/200F, U+202A–202E, U+2066–2069, U+2061–2064, U+180E) não mudam a chave', async () => {
       const variants = ['arroz\u200e', '\u200farroz', '\u202aarroz\u202c', '\u2068arroz\u2069', 'arr\u2063oz', 'arroz\u180e'];
       const got = await rows(db, 'select x, app_private.item_key(x) k from unnest($1::text[]) x', [variants]);
       // Escapa tudo fora do ASCII visível: o leitor de TAP do Node 18 quebra com U+200E cru na mensagem.
       const esc = (/** @type {string} */ x) => x.replace(/[^\x20-\x7e]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
       const wrong = got.filter((g) => g.k !== 'arroz').map((g) => esc(g.x));
       assert.deepEqual(wrong, [], `chave diferente de "arroz" para ${wrong.join(', ')}`);
-    },
-    REPORT,
-  );
+      // A referência JS (e o front, que passa nos mesmos vetores) dá o mesmo.
+      assert.deepEqual(variants.map((v) => itemKey(v)), variants.map(() => 'arroz'));
+      // Pontas novas (U+2010–2012, „‚‹›).
+      const ends = ['‐arroz‑', '‒arroz', '„arroz‚', '‹arroz›'];
+      const got2 = await rows(db, 'select app_private.item_key(x) k from unnest($1::text[]) x', [ends]);
+      assert.deepEqual(got2.map((g) => g.k), ends.map(() => 'arroz'));
+  });
+
+  // QA-32 corrigido na 0016: lo_name/lo_note sem \s (lista fixa de espaços, igual à item_key).
+  it('[QA-32] nome e observação juntam NBSP e U+2003 como espaço comum, em qualquer locale', async () => {
+    const Q = await createUser(db, 'mkt.espacos', { status: 'active' });
+    const m = randomUUID();
+    const L = randomUUID();
+    await ok(Q, [
+      { op: 'market.create', id: m, name: '\u00a0Atacado\u2003\u2003Sul\u00a0', note: 'perto\u00a0\u00a0do\u2003metrô' },
+      { op: 'list.create', id: L, name: 'Feira\u00a0do\u2003sábado' },
+    ]);
+    const [mk] = await rows(db, 'select name, note from public.markets where id = $1', [m]);
+    const [ls] = await rows(db, 'select name from public.shopping_lists where id = $1', [L]);
+    assert.deepEqual([mk.name, mk.note, ls.name], ['Atacado Sul', 'perto do metrô', 'Feira do sábado']);
+    const src = await rows(db, `select p.proname, p.prosrc from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                                 where n.nspname = 'app_private' and p.proname in ('lo_name', 'lo_note', 'item_key')`);
+    for (const f of src) assert.doesNotMatch(f.prosrc, /\\s/, f.proname);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -366,7 +388,7 @@ describe('MKT-5 · conta: exportação, exclusão e refinalizar', () => {
       { op: 'item.update', id: i2, checked: true },
       { op: 'list.finalize', id: L, purchaseId: P, reuse: true, marketId: m2 },
     ]);
-    const pps = await rows(db, 'select name, market_id from public.price_points where purchase_id = $1', [P]);
+    const pps = await rows(db, 'select pp.name, pu.market_id from public.price_points pp join public.purchases pu on pu.id = pp.purchase_id where pp.purchase_id = $1', [P]);
     assert.deepEqual(pps, [{ name: 'Leite', market_id: m1 }]);
     assert.equal((await rows(db, 'select market_id from public.purchases where id = $1', [P]))[0].market_id, m1);
   });
