@@ -254,7 +254,8 @@ describe('RLS das listas', () => {
       // Exceções conhecidas: as pontes de limite (QA-18, 0013; links por dia, 0017), sem
       // parâmetros e só para a própria conta, e o lado do comprador da Parte 4 (0017),
       // que só service_role executa (testado em share-links.test.mjs).
-      const definers = ['list_ops_rate_hit', 'share_create_rate_hit', 'share_session_lookup', 'share_open', 'share_read', 'share_leave', 'apply_shared_ops'];
+      // 0018 (QA-38): share_cancel_owner_links, que só os triggers de conta chamam (EXECUTE para ninguém).
+      const definers = ['list_ops_rate_hit', 'share_create_rate_hit', 'share_session_lookup', 'share_open', 'share_read', 'share_leave', 'apply_shared_ops', 'share_cancel_owner_links'];
       assert.equal(r.prosecdef, definers.includes(r.proname), r.proname);
       assert.deepEqual(r.proconfig, ['search_path=""'], r.proname);
     }

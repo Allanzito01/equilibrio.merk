@@ -853,7 +853,7 @@ passam), `edge-lists.test.mjs` (exportação e exclusão) e `schema.test.mjs`
 
 ## 7. Link compartilhado (Parte 4)
 
-> Migration `0017_share_links.sql`, Edge Function `share`
+> Migrations `0017_share_links.sql` e `0018_p4_qa_fixes.sql` (correções QA-37..39), Edge Function `share`
 > (`supabase/functions/_shared/handlers/share.js`). Contrato:
 > [`plano-parte-4.md`](plano-parte-4.md) e [`api.md`](api.md) ("Link compartilhado").
 > É a **primeira superfície pública que escreve dados**: quem tem o link altera a
@@ -891,13 +891,15 @@ passam), `edge-lists.test.mjs` (exportação e exclusão) e `schema.test.mjs`
 - **Força bruta:**
   - 256 bits tornam o chute inviável;
   - abrir o link tem 20 tentativas por IP (hash) a cada 10 min;
-  - há um freio global: 200 códigos inválidos por hora no sistema todo; acima
-    disso, ninguém abre link **novo** até a janela virar.
-  - Risco aceito do freio global: alguém pode gastar as 200 tentativas e impedir
-    que outras pessoas abram links novos por até 1 h. Sessões já abertas seguem
-    funcionando.
+  - **sem freio global** (0018, QA-37). A 0017 tinha um teto de 200 códigos
+    inválidos por hora no sistema todo, que recusava também o código certo. Com
+    janela fixa e o limite por IP, 2 conexões mantinham a abertura de links
+    desligada para todo mundo, sem fim, sem ganho de segurança: mesmo com 10 mil
+    IPs a 120 tentativas por hora e 1 milhão de links ativos, acertar um código de
+    256 bits leva mais de 10^60 anos. O teste confere que 2 IPs martelando códigos inválidos não impedem um
+    terceiro de abrir com o código certo.
 - **Resposta igual** para código inexistente, malformado, cancelado ou expirado,
-  lista na lixeira e dono desativado: `share_expired` (HTTP 410) "Este link não vale
+  lista na lixeira e dono desativado ou com senha provisória: `share_expired` (HTTP 410) "Este link não vale
   mais." (teste: mesmo status e mesmo corpo).
 
 ### 7.2 Validade e morte da sessão
@@ -905,10 +907,28 @@ passam), `edge-lists.test.mjs` (exportação e exclusão) e `schema.test.mjs`
 - O link vale **7 dias** (`CHECK expires_at <= created_at + 7 days`) ou até o fim
   antecipado. A sessão vale o mesmo que o link.
 - A sessão morre **na hora** quando o dono cancela, gera outro link, finaliza a
-  lista (reaproveitando ou encerrando), manda a lista para a lixeira, é desativado
-  ou exclui a conta (teste para cada caso). Também morre quando passam os 7 dias.
+  lista (reaproveitando ou encerrando), manda a lista para a lixeira, é desativado,
+  recebe senha provisória, troca a senha ou exclui a conta (teste para cada caso).
+  Também morre quando passam os 7 dias.
 - **Toda chamada confere de novo** sessão → link ativo e no prazo → lista fora da
-  lixeira → dono ativo (`app_private.share_session_lookup`).
+  lixeira → dono ativo **e sem senha provisória**, o mesmo que o `is_active_user()`
+  (`app_private.share_session_lookup` e `share_open`; 0018, QA-38).
+- **Conta comprometida (0018, QA-38):** desativar a conta, dar senha provisória ou
+  trocar a senha **cancela** os links ativos da conta. Assim, quem invadiu a conta
+  e gerou um link perde o acesso junto com as sessões da conta, e reativar a conta
+  não ressuscita a sessão (o link cancelado não volta; o dono gera outro).
+  - Feito por **triggers**, não nos handlers, para valer em qualquer caminho:
+    `profiles_share_cancel_links` (`status` sai de `active` — admin ou rotina de
+    inatividade — ou `must_change_password` liga) e
+    `on_auth_user_password_share_links` (`auth.users.encrypted_password` muda:
+    `account.change_password`, senha provisória do admin, ou a troca feita direto
+    no GoTrue com o token da própria pessoa).
+  - Os dois chamam `app_private.share_cancel_owner_links(uuid)`, SECURITY DEFINER,
+    `search_path=''`, EXECUTE para nenhum papel. Link já vencido vira `expired`,
+    não `cancelled`.
+  - Efeito colateral aceito: se o GoTrue regravar o hash da senha sem troca (por
+    exemplo, ao migrar o algoritmo de hash), os links da conta são cancelados; o
+    dono gera outro.
   - A `apply_shared_ops` faz essa conferência **depois** de pegar o mesmo lock por
     dono da `apply_list_ops`. Assim, um cancelamento do dono que chegue no meio
     vale para o lote seguinte, sem corrida.
@@ -959,10 +979,24 @@ passam), `edge-lists.test.mjs` (exportação e exclusão) e `schema.test.mjs`
   - Escrita direta continua barrada pelo `list_guard`.
 - **Apelido (XSS):**
   - é texto puro, até 30 caracteres;
-  - o servidor tira marcas invisíveis de direção e formatação (evita falsificar
-    "alterado por …" com U+202E) e caracteres de controle;
+  - o servidor tira marcas invisíveis de direção e formatação, inclusive U+061C
+    desde a 0018 (evita falsificar "alterado por …" com U+202E), caracteres de
+    controle e, na Edge Function, surrogate solto;
   - o front **precisa** exibir o apelido como texto (React escapa), nunca como
     HTML.
+- **Nomes (0018, QA-39):** nome de lista, sublista, item e mercado perde as marcas
+  de direção (U+200E, U+200F, U+061C, U+202A–U+202E, U+2066–U+2069) no
+  `app_private.lo_name`, o mesmo validador da `apply_list_ops` (dono) e da
+  `apply_shared_ops` (comprador). Assim, um `Arroz` + U+202E escrito pelo link não
+  inverte o texto que a tela mostra depois dele. O front também isola nome e
+  apelido (`<bdi>`, card do Dev App). A `item_key` (0016) já ignorava essas marcas,
+  então as chaves de preço não mudam.
+- **Texto que o `jsonb` recusa (0018, QA-40):** a função `share` percorre as ops
+  antes do banco (sem recursão, valores e chaves) e recusa `\u0000` ou surrogate
+  solto com `invalid_input` e o `opIndex` da op. Sem isso, o PostgREST respondia
+  400 fora do envelope, a função devolvia `internal` 500 sem `opIndex`, e a fila do
+  comprador reenviaria a op para sempre. No `open`, o surrogate solto sai do
+  apelido.
 - **Dono:**
   - lê os próprios links e sessões (RLS `owner_id = auth.uid() and
     is_active_user()`), sem as colunas de hash;
@@ -977,7 +1011,6 @@ passam), `edge-lists.test.mjs` (exportação e exclusão) e `schema.test.mjs`
 | o quê | onde | limite |
 |---|---|---|
 | abrir o link | Edge (`rate_limit_hit`, IP em hash) | 20 / 10 min por IP |
-| códigos inválidos | banco (`share_open`) | 200 / hora no sistema todo |
 | `read`/`ops`/`leave` | Edge, IP em hash | 600 / 10 min por IP |
 | lotes de ops | banco, por sessão | 60 / min |
 | leituras | banco, por sessão | 60 / min |
@@ -985,6 +1018,7 @@ passam), `edge-lists.test.mjs` (exportação e exclusão) e `schema.test.mjs`
 | aparelhos | banco | 5 por link |
 
 - A função `share` aceita corpo de até 128 KB (lote de 200 ops); as outras, 16 KB.
+- Não há freio global de códigos inválidos (saiu na 0018, QA-37; ver §7.1).
 
 ### 7.6 Retenção e LGPD (D11)
 
@@ -1017,7 +1051,13 @@ passam), `edge-lists.test.mjs` (exportação e exclusão) e `schema.test.mjs`
   mandar para a lixeira;
 - os preços do comprador no finalize;
 - as marcas (forja e remoção);
-- os limites por sessão e o freio global;
+- os limites por sessão e a ausência de freio global (300 códigos inválidos não
+  impedem o código certo; QA-37);
+- a conta do dono (QA-38): senha provisória, desativar e reativar, rotina de
+  inatividade, troca de senha em `auth.users`, e a conferência mesmo sem os
+  triggers;
+- as marcas de direção nos nomes, pelo link e pelo dono, e o U+061C no apelido
+  (QA-39);
 - isolamento de admin, outra conta, anon e `service_role`;
 - o `share_guard`, a retenção, a exportação e a exclusão.
 
@@ -1032,13 +1072,18 @@ passam), `edge-lists.test.mjs` (exportação e exclusão) e `schema.test.mjs`
 - `share_full`;
 - código, token e IP fora das requisições ao banco e do log;
 - token malformado;
+- 2 IPs com códigos inválidos não impedem um terceiro (QA-37);
+- `admin.temp_password`, `deactivate`/`activate` e `account.change_password`
+  cancelam o link (QA-38);
+- `\u0000` e surrogate solto nas ops (`invalid_input` + `opIndex`, sem chamar o
+  banco) e no apelido, no PGlite e com um PostgREST simulado que responde 400
+  (QA-40);
 - export e delete pela `account`.
 
 ### 7.8 Pendências para o QA Segurança (revisão pesada)
 
 - Atacar:
-  - força bruta do código e o freio global (risco de negação do serviço de abrir
-    links novos por 1 h, aceito pelo D10);
+  - força bruta do código (o freio global saiu na 0018: QA-37);
   - troca de lista e ops proibidas;
   - sessão depois de cancelar;
   - XSS pelo apelido (front);
@@ -1050,3 +1095,8 @@ passam), `edge-lists.test.mjs` (exportação e exclusão) e `schema.test.mjs`
   `adversarial-markets.test.mjs` MKT-6, `adversarial-p3-final.test.mjs` FIN-1)
   foram atualizados pelo Dev Banco para as funções e os campos novos da 0017. O QA
   deve revisar.
+- Revisão do QA: `docs/reviews/p4.md`. QA-37 a QA-40 foram corrigidos na 0018 e na
+  função `share`; os testes `[QA-37]`..`[QA-40]` de
+  `qa/tests/adversarial-share.test.mjs` passaram de achado a teste. Os inventários
+  (LST-2, MKT-6, SHR-9) receberam a definer nova
+  `app_private.share_cancel_owner_links` e as funções dos triggers.

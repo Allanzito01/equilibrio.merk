@@ -423,7 +423,8 @@ describe('MKT-6 · grants e exposição', () => {
     assert.deepEqual(fns.filter((f) => f.s === 'public' && f.authd).map((f) => f.f).sort(),
       ['apply_list_ops', 'is_active_user', 'is_admin', 'item_suggestions', 'price_summary', 'share_status']);
     assert.deepEqual(fns.filter((f) => f.s === 'app_private' && f.d).map((f) => f.f).sort(),
-      ['list_ops_rate_hit', ...['apply_shared_ops', 'share_create_rate_hit', 'share_leave', 'share_open', 'share_read', 'share_session_lookup']].sort());
+      // 0018 (QA-38): share_cancel_owner_links, só dos triggers de conta (EXECUTE para ninguém).
+      ['list_ops_rate_hit', ...['apply_shared_ops', 'share_cancel_owner_links', 'share_create_rate_hit', 'share_leave', 'share_open', 'share_read', 'share_session_lookup']].sort());
     for (const f of ['price_summary', 'item_suggestions']) {
       const [x] = await rows(db, `select prosecdef, proconfig from pg_proc where proname = $1`, [f]);
       assert.deepEqual(x, { prosecdef: false, proconfig: ['search_path=""'] }, f);

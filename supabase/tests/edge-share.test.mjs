@@ -7,7 +7,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { rows, as } from './support/db.mjs';
-import { setupEdge, ENV, ORIGIN, STRONG } from './support/edge.mjs';
+import { setupEdge, ENV, ORIGIN, STRONG, ADMIN_PW } from './support/edge.mjs';
 import { createServer, MAX_BODY_BYTES } from '../functions/_shared/http.js';
 import { share, SHARE_MAX_BODY_BYTES, SHARE_OPEN_IP_LIMIT } from '../functions/_shared/handlers/share.js';
 import { SUPABASE_URL } from './support/fake-supabase.mjs';
@@ -152,6 +152,20 @@ describe('função share: abrir o link', () => {
     await resetLimits();
   });
 
+  it('QA-37: 2 IPs martelando códigos inválidos não impedem um terceiro de abrir com o código certo', async () => {
+    await resetLimits();
+    const s = await e.newShare(owner);
+    for (const ip of ['198.51.100.40', '198.51.100.41']) {
+      // Mais que o limite por IP: os primeiros 20 vão ao banco, o resto para na Edge.
+      const codes = [];
+      for (let i = 0; i < SHARE_OPEN_IP_LIMIT.max + 5; i++) codes.push((await open(randomUUID() + 'xxxxxx', ip)).json.error.code);
+      assert.deepEqual([...new Set(codes)], ['share_expired', 'rate_limited'], ip);
+    }
+    const r = await open(s.code, '198.51.100.42');
+    assert.equal(r.json.ok, true, JSON.stringify(r.json));
+    await resetLimits();
+  });
+
   it('a 6ª sessão: share_full (409)', async () => {
     await resetLimits();
     const s = await e.newShare(owner);
@@ -216,6 +230,135 @@ describe('função share: sigilo do código e do token', () => {
     assert.deepEqual([r.status, r.json.error.code], [429, 'rate_limited']);
     await resetLimits();
   });
+});
+
+describe('função share e a situação da conta do dono (QA-38)', () => {
+  /** @param {string} listId */
+  const status = async (listId) => (await rows(e.db, 'select status from public.share_links where list_id = $1', [listId]))[0].status;
+  /** Dona + link + sessão aberta. @param {string} name */
+  async function setup(name) {
+    await resetLimits();
+    const id = await e.seedUser(name);
+    const s = await e.newShare(id);
+    const o = await open(s.code, '198.51.100.120');
+    assert.equal(o.json.ok, true);
+    return { id, s, token: o.json.data.sessionToken };
+  }
+  /** @param {string} token */
+  const dead = async (token) => {
+    const r = await call({ action: 'read', sessionToken: token }, { ip: '198.51.100.121' });
+    assert.deepEqual([r.status, r.json], [410, EXPIRED_BODY]);
+  };
+
+  it('admin: senha provisória, desativar e reativar cancelam o link; reativar não ressuscita a sessão', async () => {
+    await e.seedUser('chefe.link', { role: 'admin', password: ADMIN_PW });
+    const admin = await e.tokenFor('chefe.link', ADMIN_PW);
+    /** @param {string} action @param {string} userId */
+    const adm = async (action, userId) => {
+      const r = await e.call('admin', { action, userId }, { token: admin });
+      assert.equal(r.json.ok, true, JSON.stringify(r.json));
+    };
+
+    const t = await setup('dona.temp');
+    await adm('temp_password', t.id);
+    assert.equal(await status(t.s.listId), 'cancelled');
+    await dead(t.token);
+
+    const d = await setup('dona.desat');
+    await adm('deactivate', d.id);
+    assert.equal(await status(d.s.listId), 'cancelled');
+    await dead(d.token);
+    await adm('activate', d.id);
+    await dead(d.token);
+    const again = await open(d.s.code, '198.51.100.122');
+    assert.deepEqual([again.status, again.json], [410, EXPIRED_BODY]);
+  });
+
+  it('account.change_password cancela os links da conta', async () => {
+    const c = await setup('dona.troca');
+    const tok = await e.tokenFor('dona.troca');
+    const r = await e.call('account', { action: 'change_password', currentPassword: STRONG, newPassword: 'Outra-Senha-Bem-Forte-91' }, { token: tok });
+    assert.equal(r.json.ok, true, JSON.stringify(r.json));
+    assert.equal(await status(c.s.listId), 'cancelled');
+    await dead(c.token);
+  });
+});
+
+describe('função share: texto que o jsonb recusa (QA-40)', () => {
+  /**
+   * Servidor share que registra as chamadas ao banco e, como o PostgREST de verdade,
+   * responde 400 fora do envelope quando o JSON tem \u0000 ou surrogate solto.
+   */
+  function strictServer() {
+    /** @type {string[]} */
+    const rpcs = [];
+    const server = createServer(share, {
+      env: ENV,
+      fetch: async (input, init) => {
+        const body = String(init?.body ?? '');
+        if (String(input).includes('/rest/v1/rpc/')) rpcs.push(String(input).split('/rpc/')[1]);
+        if (/\\u0000|\\ud[89ab][0-9a-f]{2}(?!\\ud[c-f])|(?<!\\ud[89ab][0-9a-f]{2})\\ud[c-f][0-9a-f]{2}/i.test(body)) {
+          return new Response(JSON.stringify({ code: '22P05', message: 'unsupported Unicode escape sequence' }), { status: 400, headers: { 'content-type': 'application/json' } });
+        }
+        return e.fake.fetch(input, init);
+      },
+      log: () => {},
+      maxBodyBytes: SHARE_MAX_BODY_BYTES,
+    });
+    /** @param {unknown} body */
+    const post = async (body) => {
+      const res = await server(new Request(`${SUPABASE_URL}/functions/v1/share`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '198.51.100.130' }, body: JSON.stringify(body),
+      }));
+      return { status: res.status, json: await res.json() };
+    };
+    return { rpcs, post };
+  }
+
+  for (const [label, run] of /** @type {const} */ ([['PGlite', 'harness'], ['PostgREST simulado (400)', 'strict']])) {
+    it(`op com \\u0000 ou surrogate solto => 400 invalid_input com opIndex, sem ir ao banco (${label})`, async () => {
+      await resetLimits();
+      const s = await e.newShare(owner);
+      const strict = strictServer();
+      /** @param {unknown} body */
+      const post = run === 'strict' ? strict.post : (/** @type {unknown} */ body) => call(body, { ip: '198.51.100.131' });
+      const o = await post({ action: 'open', code: s.code, accept18: true, acceptTerms: true });
+      const tok = o.json.data.sessionToken;
+      const before = await rows(e.db, 'select count(*)::int n from public.list_items where list_id = $1', [s.listId]);
+      const poisoned = [
+        { op: 'item.create', id: randomUUID(), listId: s.listId, name: 'Leite\u0000', quantity: 1, unit: 'un' },
+        { op: 'item.create', id: randomUUID(), listId: s.listId, name: 'Leite\ud800', quantity: 1, unit: 'un' },
+        { op: 'item.create', id: randomUUID(), listId: s.listId, name: 'Leite\udc00 integral', quantity: 1, unit: 'un' },
+        { op: 'item.update', id: s.itemId, name: 'ok', 'chave\u0000': 1 },
+        { op: 'item.update', id: s.itemId, extra: [[{ fundo: 'x\ud83d' }]] },
+      ];
+      strict.rpcs.length = 0;
+      for (const bad of poisoned) {
+        const r = await post({ action: 'ops', sessionToken: tok, ops: [{ op: 'item.update', id: s.itemId, checked: true }, bad] });
+        assert.deepEqual([r.status, r.json.ok, r.json.error.code, r.json.error.opIndex], [400, false, 'invalid_input', 1], JSON.stringify(bad));
+      }
+      if (run === 'strict') assert.deepEqual(strict.rpcs.filter((n) => n.startsWith('share_')), [], 'nenhuma op foi ao banco');
+      assert.deepEqual(await rows(e.db, 'select count(*)::int n from public.list_items where list_id = $1', [s.listId]), before);
+      // Emoji (par de surrogates válido) passa.
+      const fine = await post({ action: 'ops', sessionToken: tok, ops: [{ op: 'item.create', id: randomUUID(), listId: s.listId, name: 'Leite 🥛', quantity: 1, unit: 'un' }] });
+      assert.equal(fine.json.ok, true, JSON.stringify(fine.json));
+    });
+
+    it(`apelido com surrogate solto ou \\u0000: limpo antes do banco (${label})`, async () => {
+      await resetLimits();
+      const s = await e.newShare(owner);
+      const strict = strictServer();
+      /** @param {unknown} body */
+      const post = run === 'strict' ? strict.post : (/** @type {unknown} */ body) => call(body, { ip: '198.51.100.132' });
+      const o = await post({ action: 'open', code: s.code, accept18: true, acceptTerms: true, nickname: 'Bi\ud800a\u0000 🛒\udfff' });
+      assert.equal(o.json.ok, true, JSON.stringify(o.json));
+      const [{ nickname }] = await rows(e.db, `select s.nickname from public.share_sessions s join public.share_links l on l.id = s.link_id
+        where l.list_id = $1 order by s.created_at desc limit 1`, [s.listId]);
+      assert.equal(nickname, 'Bia 🛒');
+      const only = await post({ action: 'open', code: s.code, accept18: true, acceptTerms: true, nickname: '\ud800\udc00'.slice(0, 1) });
+      assert.equal(only.json.ok, true, 'só surrogate solto = sem apelido');
+    });
+  }
 });
 
 describe('função share e a conta do dono (account)', () => {

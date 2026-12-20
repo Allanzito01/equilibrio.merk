@@ -539,22 +539,145 @@ describe('limites do comprador (D10)', () => {
     assert.equal((await svc('select public.share_read($1) as r', [h(s.token)])).error.code, 'rate_limited');
   });
 
-  it('freio global: 200 códigos inválidos por hora => ninguém abre link novo até a janela virar; quem já tem sessão segue', async () => {
-    const s = await sharedList(u.a);
+  it('sem freio global (QA-37): 300 códigos inválidos não impedem ninguém de abrir com o código certo', async () => {
     const fresh = await newList(u.a);
     const code = await share(u.a, fresh.list);
     await resetShareRate();
-    for (let i = 0; i < 3; i++) assert.equal((await open(newToken())).r.error.code, 'share_expired');
-    const [{ hits }] = await rows(db, `select hits from public.rate_limits where bucket = 'share_open_bad' and key = 'all'`);
-    assert.equal(hits, 3, 'cada código inválido conta');
-    assert.equal((await open(code)).r.ok, true, 'código válido não conta');
-    await db.query(`update public.rate_limits set hits = 200 where bucket = 'share_open_bad' and key = 'all'`);
-    assert.equal((await open(code)).r.error.code, 'rate_limited');
-    assert.equal((await open(newToken())).r.error.code, 'rate_limited');
-    assert.equal((await read(s.token)).ok, true, 'sessões existentes continuam');
-    await db.query(`update public.rate_limits set window_start = now() - interval '61 minutes' where bucket = 'share_open_bad'`);
-    assert.equal((await open(code)).r.ok, true, 'janela virou');
-    await resetShareRate();
+    for (let i = 0; i < 300; i++) assert.equal((await open(newToken())).r.error.code, 'share_expired');
+    const { r } = await open(code, 'Vítima');
+    assert.equal(r.ok, true, JSON.stringify(r));
+    // O código inválido não deixa rastro global (só o limite por IP, na Edge Function).
+    assert.deepEqual(await rows(db, `select bucket from public.rate_limits where bucket = 'share_open_bad'`), []);
+  });
+});
+
+describe('conta do dono: senha provisória, desativação e troca de senha (QA-38)', () => {
+  /** Situação do link da lista. @param {string} listId */
+  const linkStatus = async (listId) => (await rows(db, 'select status from public.share_links where list_id = $1 order by created_at desc limit 1', [listId]))[0].status;
+
+  it('senha provisória: o link é cancelado na hora e a sessão morre (read e ops)', async () => {
+    const owner = await createUser(db, `temp.${randomUUID().slice(0, 6)}`, { status: 'active' });
+    const s = await sharedList(owner);
+    const keep = await sharedList(u.b);
+    await db.query('update public.profiles set must_change_password = true where id = $1', [owner]);
+    assert.equal(await linkStatus(s.list), 'cancelled');
+    assert.deepEqual(await read(s.token), EXPIRED);
+    assert.deepEqual(await ops(s.token, [{ op: 'item.update', id: s.rice, checked: true }]), EXPIRED);
+    // Trocar a senha provisória (volta a ficar "ativa") não ressuscita nada.
+    await db.query('update public.profiles set must_change_password = false where id = $1', [owner]);
+    assert.deepEqual(await read(s.token), EXPIRED);
+    assert.deepEqual((await open(s.code)).r, EXPIRED);
+    assert.equal((await read(keep.token)).ok, true, 'o link de outra conta não muda');
+  });
+
+  it('desativar e reativar: o link fica cancelado e a sessão antiga continua morta', async () => {
+    const owner = await createUser(db, `reat.${randomUUID().slice(0, 6)}`, { status: 'active' });
+    const s = await sharedList(owner);
+    await db.query(`update public.profiles set status = 'disabled', disabled_reason = 'admin' where id = $1`, [owner]);
+    assert.equal(await linkStatus(s.list), 'cancelled');
+    await db.query(`update public.profiles set status = 'active', disabled_reason = null where id = $1`, [owner]);
+    assert.deepEqual(await read(s.token), EXPIRED);
+    assert.deepEqual((await open(s.code)).r, EXPIRED);
+    // Depois de reativado, o dono gera outro link normalmente.
+    const code2 = await share(owner, s.list);
+    assert.equal((await open(code2)).r.ok, true);
+  });
+
+  it('desativação pela rotina de inatividade também cancela', async () => {
+    const owner = await createUser(db, `inat.${randomUUID().slice(0, 6)}`, { status: 'active' });
+    const s = await sharedList(owner);
+    await db.query(`update public.profiles set status = 'disabled', disabled_reason = 'inactivity' where id = $1`, [owner]);
+    assert.equal(await linkStatus(s.list), 'cancelled');
+    assert.deepEqual(await read(s.token), EXPIRED);
+  });
+
+  it('trocar a senha (qualquer caminho que mude auth.users.encrypted_password) cancela os links', async () => {
+    const owner = await createUser(db, `troca.${randomUUID().slice(0, 6)}`, { status: 'active' });
+    const s = await sharedList(owner);
+    const other = await sharedList(owner);
+    await db.query(`update auth.users set encrypted_password = 'outro-hash' where id = $1`, [owner]);
+    assert.equal(await linkStatus(s.list), 'cancelled');
+    assert.equal(await linkStatus(other.list), 'cancelled');
+    assert.deepEqual(await read(s.token), EXPIRED);
+    assert.deepEqual(await read(other.token), EXPIRED);
+  });
+
+  it('mudanças que não tocam situação nem senha não cancelam; link vencido vira expired, não cancelled', async () => {
+    const owner = await createUser(db, `outro.${randomUUID().slice(0, 6)}`, { status: 'active' });
+    const s = await sharedList(owner);
+    await db.query(`update auth.users set email = $2 where id = $1`, [owner, `x.${randomUUID().slice(0, 6)}@exemplo.invalid`]);
+    await db.query('update public.profiles set must_change_password = false where id = $1', [owner]);
+    assert.equal(await linkStatus(s.list), 'active');
+    assert.equal((await read(s.token)).ok, true);
+    await expireByTime(s.list, '1 hour');
+    await db.query(`update public.profiles set status = 'disabled', disabled_reason = 'admin' where id = $1`, [owner]);
+    const [l] = await rows(db, 'select status, cancelled_at, expired_at is not null as exp from public.share_links where list_id = $1', [s.list]);
+    assert.deepEqual(l, { status: 'expired', cancelled_at: null, exp: true });
+  });
+
+  it('mesmo sem os triggers, a sessão e a abertura exigem dono ativo e sem senha provisória', async () => {
+    const owner = await createUser(db, `semtrg.${randomUUID().slice(0, 6)}`, { status: 'active' });
+    const s = await sharedList(owner);
+    await db.exec('alter table public.profiles disable trigger profiles_share_cancel_links');
+    try {
+      await db.query('update public.profiles set must_change_password = true where id = $1', [owner]);
+      assert.equal(await linkStatus(s.list), 'active', 'premissa: sem o trigger o link segue ativo');
+      assert.deepEqual(await read(s.token), EXPIRED);
+      assert.deepEqual(await ops(s.token, [{ op: 'item.update', id: s.rice, checked: true }]), EXPIRED);
+      assert.deepEqual((await open(s.code)).r, EXPIRED);
+      await db.query('update public.profiles set must_change_password = false where id = $1', [owner]);
+      assert.equal((await read(s.token)).ok, true, 'a conferência é a mesma do is_active_user');
+    } finally {
+      await db.exec('alter table public.profiles enable trigger profiles_share_cancel_links');
+    }
+  });
+
+  it('as funções novas não são executáveis por nenhum papel do PostgREST', async () => {
+    for (const fn of ['app_private.share_cancel_owner_links(uuid)', 'public.share_profiles_cancel_links()', 'public.share_auth_password_cancel_links()']) {
+      for (const role of ['anon', 'authenticated', 'service_role']) {
+        const [{ ok: can }] = await rows(db, 'select has_function_privilege($1, $2, \'execute\') as ok', [role, fn]);
+        assert.equal(can, false, `${role} ${fn}`);
+      }
+    }
+  });
+});
+
+describe('marcas de direção do texto nos nomes (QA-39)', () => {
+  const MARKS = ['\u202a', '\u202b', '\u202c', '\u202d', '\u202e', '\u2066', '\u2067', '\u2068', '\u2069', '\u200e', '\u200f', '\u061c'];
+
+  it('pelo link: item.create e item.update guardam o nome sem as marcas', async () => {
+    const s = await sharedList(u.a);
+    for (const mark of MARKS) {
+      const id = randomUUID();
+      assert.equal((await ops(s.token, [{ op: 'item.create', id, listId: s.list, name: `Arroz${mark} 5kg`, quantity: 1, unit: 'un' }])).ok, true);
+      const [{ name }] = await rows(db, 'select name from public.list_items where id = $1', [id]);
+      assert.equal(name, 'Arroz 5kg', JSON.stringify(mark));
+    }
+    assert.equal((await ops(s.token, [{ op: 'item.update', id: s.rice, name: '\u2067Feijão\u2069 preto\u202e' }])).ok, true);
+    const [{ name }] = await rows(db, 'select name from public.list_items where id = $1', [s.rice]);
+    assert.equal(name, 'Feijão preto');
+    const r = await ops(s.token, [{ op: 'item.create', id: randomUUID(), listId: s.list, name: '\u202e\u200f', quantity: 1, unit: 'un' }]);
+    assert.equal(r.error.code, 'invalid_input', 'só marcas = nome vazio');
+  });
+
+  it('pelo dono (apply_list_ops): o mesmo conjunto em lista, sublista e item', async () => {
+    const ids = { list: randomUUID(), section: randomUUID(), item: randomUUID() };
+    await ok(u.a, [
+      { op: 'list.create', id: ids.list, name: 'Mercado\u202e do mês', limitCents: 1000 },
+      { op: 'section.create', id: ids.section, listId: ids.list, name: '\u2066Limpeza\u2069' },
+      { op: 'item.create', id: ids.item, listId: ids.list, name: `Sabão${MARKS.join('')} em pó`, quantity: 1, unit: 'un' },
+    ]);
+    const [x] = await rows(db, `select (select name from public.shopping_lists where id = $1) l,
+      (select name from public.list_sections where id = $2) s, (select name from public.list_items where id = $3) i`, [ids.list, ids.section, ids.item]);
+    assert.deepEqual(x, { l: 'Mercado do mês', s: 'Limpeza', i: 'Sabão em pó' });
+  });
+
+  it('apelido: o U+061C também sai', async () => {
+    const ids = await newList(u.a);
+    const code = await share(u.a, ids.list);
+    const { token } = await open(code, 'Ana\u061cMaria');
+    const [{ nickname }] = await rows(db, `select nickname from public.share_sessions where session_hash = decode($1, 'hex')`, [h(token)]);
+    assert.equal(nickname, 'AnaMaria');
   });
 });
 

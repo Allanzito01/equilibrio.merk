@@ -245,7 +245,8 @@ describe('LST-2 · bypass da RPC (escrita direta e marcador)', () => {
     // Parte 4 (0017, Dev Banco; a revisar pelo QA da Parte 4): o lado do comprador é
     // definer, mas NENHUMA delas é executável por anon/authenticated (só service_role, pela
     // Edge Function share); share_create_rate_hit é uma ponte igual à list_ops_rate_hit.
-    const p4 = ['apply_shared_ops', 'share_create_rate_hit', 'share_leave', 'share_open', 'share_read', 'share_session_lookup'].map((n) => `app_private.${n}`);
+    // 0018 (QA-38, Dev Banco): share_cancel_owner_links, chamada só pelos triggers de conta (EXECUTE para ninguém).
+    const p4 = ['apply_shared_ops', 'share_cancel_owner_links', 'share_create_rate_hit', 'share_leave', 'share_open', 'share_read', 'share_session_lookup'].map((n) => `app_private.${n}`);
     for (const r of f) {
       // QA-18 (0013): app_private.list_ops_rate_hit é a única definer: sem parâmetros,
       // só conta a própria conta no rate_limit_hit, não toca listas nem o marcador.

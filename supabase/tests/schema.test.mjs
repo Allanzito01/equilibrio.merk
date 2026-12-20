@@ -31,6 +31,7 @@ describe('migrations', () => {
       '0015_markets_prices.sql',
       '0016_p3_qa_fixes.sql',
       '0017_share_links.sql',
+      '0018_p4_qa_fixes.sql',
     ]);
   });
 

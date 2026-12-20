@@ -275,7 +275,7 @@ lixeira).", "Marque pelo menos um item antes de finalizar a compra."
 | campo | regra |
 |---|---|
 | `id`, `listId`, `sectionId`, `purchaseId` | texto uuid (gerado no cliente) |
-| `name` | texto; controles e espaços Unicode (a mesma lista fixa da `item_key`, desde a 0016: NBSP e U+2003 incluídos) viram um espaço, pontas aparadas; lista/sublista 1–60, item 1–80 (caracteres Unicode) |
+| `name` | texto; as marcas de direção (U+200E, U+200F, U+061C, U+202A–U+202E, U+2066–U+2069) saem (0018, QA-39); controles e espaços Unicode (a mesma lista fixa da `item_key`, desde a 0016: NBSP e U+2003 incluídos) viram um espaço, pontas aparadas; lista/sublista 1–60, item 1–80 (caracteres Unicode) |
 | `limitCents` | inteiro 0–999 999 999 ou `null` (sem limite) |
 | `priceCents` | inteiro 0–99 999 999 (preço **por unidade**) ou `null` (sem preço) |
 | `quantity` | número > 0 e ≤ 9999, até 3 casas decimais (mais casas → `invalid_input`, não arredonda) |
@@ -597,13 +597,14 @@ const { data } = await supabase.rpc('share_status', { list_id: listId });
 - **open:**
   - `accept18` e `acceptTerms` precisam ser `true` (senão `invalid_input`). O front
     mostra o aviso `aviso-comprador-link` antes.
-  - `nickname`: opcional, até 30 caracteres. O servidor tira marcas invisíveis e
-    junta espaços; vazio vira `null`.
+  - `nickname`: opcional, até 30 caracteres. O servidor tira marcas invisíveis
+    (inclusive U+061C, desde a 0018), surrogate solto e `\u0000` e junta espaços;
+    vazio vira `null`.
   - `sessionToken` (43 caracteres base64url, **não é JWT**): guarde no
     `localStorage`, numa chave própria, separada da conta. A sessão vale até
     `expiresAt` (a validade do link) ou até o link morrer antes.
-  - Código inexistente, malformado, cancelado ou expirado, lista na lixeira ou dono
-    desativado: **a mesma resposta**, `share_expired` (HTTP 410) "Este link não vale
+  - Código inexistente, malformado, cancelado ou expirado, lista na lixeira, dono
+    desativado ou com senha provisória: **a mesma resposta**, `share_expired` (HTTP 410) "Este link não vale
     mais.".
   - 6º aparelho no mesmo link → `share_full` (HTTP 409) "Este link já foi aberto em
     muitos aparelhos.". Sair (`leave`) libera a vaga.
@@ -629,6 +630,10 @@ const { data } = await supabase.rpc('share_status', { list_id: listId });
     que já está na lista → nada; `item.delete` de item já na lixeira → nada.
   - Tetos da Parte 2: 300 itens por lista e 5000 por conta do dono (contando a
     lixeira), 1–200 ops por lote. Erro em qualquer op desfaz o lote.
+  - Texto com `\u0000` ou surrogate solto (em valor ou chave, em qualquer op) →
+    `invalid_input` com o `opIndex` da op, **antes** do banco (QA-40: o `jsonb`
+    recusaria e a fila trataria um 500 como "tentar de novo"). O front não deve
+    reenviar a op.
 - **Erro de `ops`:** o envelope da `apply_list_ops` dentro do envelope da função:
   `{ "ok": false, "error": { "code", "message", "opIndex" } }`. `opIndex` é a op que
   falhou, ou `null` quando o erro é do lote inteiro (sessão, limite, formato).
@@ -636,7 +641,10 @@ const { data } = await supabase.rpc('share_status', { list_id: listId });
 - **leave:** apaga a própria sessão. É idempotente e sempre responde `null`.
   Depois dele, o token responde `share_expired`.
 - Sessão morta (link cancelado, expirado, gerado de novo, lista finalizada ou na
-  lixeira, dono desativado ou conta excluída) ou token malformado → `share_expired`.
+  lixeira, dono desativado, com senha provisória, com senha trocada ou conta
+  excluída) ou token malformado → `share_expired`. Desativar a conta, dar senha
+  provisória ou trocar a senha **cancela** os links ativos da conta (0018, QA-38):
+  reativar a conta não traz o link nem a sessão de volta; o dono gera outro.
   O front apaga a fila do comprador com o aviso "O link foi cancelado ou expirou"
   (D9).
 
@@ -644,7 +652,7 @@ Códigos que a função `share` pode devolver:
 
 | code | HTTP | quando |
 |---|---|---|
-| `invalid_input` | 400 | corpo/ação inválida, sem 18+/aceite, apelido > 30, op inválida |
+| `invalid_input` | 400 | corpo/ação inválida, sem 18+/aceite, apelido > 30, op inválida (inclusive texto com `\u0000`/surrogate solto) |
 | `forbidden` | 403 | op que o link não permite; id de item já usado em outra lista; origem não permitida |
 | `not_found` | 404 | item, sublista ou lista fora da lista do link |
 | `limit_reached` | 409 | 300 itens na lista ou 5000 na conta do dono |
@@ -661,12 +669,15 @@ linha cada.
 | o quê | limite | resposta |
 |---|---|---|
 | abrir o link | 20 tentativas por IP (hash) a cada 10 min, válidas ou não | `rate_limited` |
-| códigos inválidos no sistema todo | 200 por hora; acima disso ninguém abre link **novo** até a janela virar (quem já tem sessão segue) | `rate_limited` |
 | `read`/`ops`/`leave` | 600 por IP (hash) a cada 10 min | `rate_limited` |
 | `ops` | 60 lotes por minuto por sessão | `rate_limited` (`opIndex: null`) |
 | `read` | 60 leituras por minuto por sessão (a tela lê a cada 10 s) | `rate_limited` |
 | gerar link (dono) | 20 por dia por conta | `limit_reached` |
 | aparelhos por link | 5 | `share_full` |
+
+Não há freio global de códigos inválidos (saiu na 0018, QA-37): ele deixava duas
+conexões desligarem a abertura de links para todo mundo. O código de 256 bits torna
+o chute inviável com o limite por IP.
 
 ### Retenção, exportação e exclusão (D11, D12)
 

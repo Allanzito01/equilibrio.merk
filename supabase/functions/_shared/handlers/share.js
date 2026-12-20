@@ -34,6 +34,38 @@ export const SHARE_MAX_BODY_BYTES = 128 * 1024;
 export const SHARE_NICKNAME_MAX = 30;
 const NICKNAME_SANITY_MAX = 4 * SHARE_NICKNAME_MAX;
 const CODE_MAX = 200;
+
+/**
+ * QA-40: o jsonb recusa \u0000 e surrogate solto ANTES da função do banco; o PostgREST
+ * responderia 400 fora do envelope (internal 500, sem opIndex), e a fila do comprador
+ * trataria isso como "tentar de novo". Aqui a op vira invalid_input com o opIndex.
+ */
+const BAD_TEXT_RE = /\u0000|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+const LONE_SURROGATE_RE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+
+/**
+ * Algum texto (valor ou chave, em qualquer profundidade) que o jsonb recusaria?
+ * Iterativo: um lote muito aninhado não estoura a pilha.
+ * @param {unknown} v
+ */
+export function hasBadText(v) {
+  /** @type {unknown[]} */
+  const stack = [v];
+  while (stack.length > 0) {
+    const x = stack.pop();
+    if (typeof x === 'string') {
+      if (BAD_TEXT_RE.test(x)) return true;
+    } else if (Array.isArray(x)) {
+      for (const y of x) stack.push(y);
+    } else if (x !== null && typeof x === 'object') {
+      for (const [k, y] of Object.entries(x)) {
+        if (BAD_TEXT_RE.test(k)) return true;
+        stack.push(y);
+      }
+    }
+  }
+  return false;
+}
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 
 /** Códigos que o banco pode devolver ao comprador (o resto vira internal). */
@@ -96,9 +128,10 @@ async function route(b, ctx) {
     if (b.accept18 !== true || b.acceptTerms !== true) {
       throw new ApiError('invalid_input', 'Para continuar, confirme que tem 18 anos ou mais e aceite os Termos de Uso e a Política de Privacidade.');
     }
-    const nickname = requireText(b.nickname, { field: 'apelido', max: NICKNAME_SANITY_MAX, optional: true });
-    // Qualquer texto vira hash; formato estranho simplesmente não casa (e conta no
-    // freio global de códigos inválidos, no banco).
+    // QA-40: o surrogate solto sai do apelido (o \u0000 o cleanText já tira).
+    const rawNick = typeof b.nickname === 'string' ? b.nickname.replace(LONE_SURROGATE_RE, '') : b.nickname;
+    const nickname = requireText(rawNick, { field: 'apelido', max: NICKNAME_SANITY_MAX, optional: true });
+    // Qualquer texto vira hash; formato estranho simplesmente não casa.
     const codeHash = typeof b.code === 'string' && b.code.length <= CODE_MAX ? await sha256Hex(b.code) : null;
     const sessionToken = randomToken(32);
     const r = fromSql(await backend.rpc('share_open', {
@@ -118,6 +151,8 @@ async function route(b, ctx) {
     const hash = await sessionHash(b.sessionToken);
     await ipLimit(ctx);
     if (!Array.isArray(b.ops)) throw new ApiError('invalid_input', 'Envie as alterações em uma lista "ops".');
+    const bad = b.ops.findIndex(hasBadText);
+    if (bad >= 0) throw new ApiError('invalid_input', 'Um texto tem um caractere inválido. Apague e digite de novo.', { opIndex: bad });
     const r = fromSql(await backend.rpc('share_ops', { p_session_hash: hash, p_ops: b.ops }));
     return { applied: r.applied };
   }

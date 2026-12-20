@@ -794,7 +794,8 @@ describe('correções da revisão de QA da Parte 3 (0016)', () => {
     const keys = (await rows(db, 'select name_key from public.price_points where owner_id = $1 order by 1', [H])).map((r) => r.name_key);
     assert.deepEqual(keys, ['arroz', 'feijao', 'leite']);
     assert.equal((await summary(H, ['arroz'])).length, 1);
-    assert.deepEqual((await suggest(H, '\u200farr')).map((/** @type {any} */ x) => x.name), ['Arroz\u200e']);
+    // 0018 (QA-39): o nome também é gravado sem as marcas de direção.
+    assert.deepEqual((await suggest(H, '\u200farr')).map((/** @type {any} */ x) => x.name), ['Arroz']);
   });
 
   it('[QA-32] nome da lista, do item e do mercado e a observação juntam NBSP e U+2003 como espaço', async () => {

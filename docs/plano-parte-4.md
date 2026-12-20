@@ -56,7 +56,7 @@
   - se a sessão morrer, a fila é apagada com o aviso "O link foi cancelado ou expirou";
   - o dono continua com a fila dele.
 - **D10, limites:**
-  - abrir o link: no máximo 20 tentativas por IP (hash) a cada 10 minutos e 200 por hora no total do sistema para códigos inválidos, com resposta igual para código inexistente, cancelado ou expirado ("Este link não vale mais");
+  - abrir o link: no máximo 20 tentativas por IP (hash) a cada 10 minutos, com resposta igual para código inexistente, cancelado ou expirado ("Este link não vale mais"). **Sem freio global** (QA-37, decisão do líder, 0018): um teto de códigos inválidos no sistema todo deixava 2 conexões desligarem a abertura de links para todo mundo, sem fim. O código de 256 bits já torna o chute inviável;
   - ops do comprador: 60 lotes por minuto por sessão, com os mesmos tetos de linhas, itens e lista da Parte 2;
   - o dono gera no máximo 20 links por dia.
 - **D11, retenção:**

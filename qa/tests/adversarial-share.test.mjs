@@ -4,12 +4,11 @@
 // Relatório: docs/reviews/p4.md. Contrato: docs/plano-parte-4.md, docs/api.md
 // ("Link compartilhado (Parte 4)") e docs/security.md §7.
 //
-// Convenção: `finding('QA-xx', ...)` descreve o comportamento ESPERADO de um achado
-// ainda aberto. Ele roda e, enquanto o achado existir, aparece como "# TODO QA-xx
-// ABERTO" sem quebrar o `npm test` (support/finding.mjs). Corrigido, troque por test().
+// QA-37..40 foram corrigidos (migration 0018 e função share) e viraram test(). Achado
+// novo: use `finding('QA-xx', ...)` de support/finding.mjs, que aparece como TODO.
 //
 // SHR-1  código e token: entropia, formato, nunca gravados nem logados
-// SHR-2  força bruta: limite por IP (cabeçalho forjado), freio global, timing
+// SHR-2  força bruta: limite por IP (cabeçalho forjado), sem freio global (QA-37), timing
 // SHR-3  sessão do comprador: depois de cancelar/expirar/finalizar, 6ª sessão, troca de lista, leave
 // SHR-4  apply_shared_ops: ops fora do D4, ids de outra lista/conta, lixeira, campos extras, tetos
 // SHR-5  dono: share.create/cancel/status alheios, share_close direto, 20 por dia, marcas forjadas
@@ -28,9 +27,7 @@ import { as, asAnon, asService, asUser, createDb, createUser, resetListOpsRate, 
 import { setupEdge, ORIGIN, ANON_KEY } from '../../supabase/tests/support/edge.mjs';
 import { SHARE_OPEN_IP_LIMIT, SHARE_MAX_BODY_BYTES } from '../../supabase/functions/_shared/handlers/share.js';
 import { randomToken } from '../../supabase/functions/_shared/crypto.js';
-import { finding } from './support/finding.mjs';
 
-const REPORT = 'docs/reviews/p4.md';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 /** Mensagens de teste só com ASCII visível (o executor do node:test engole invisíveis). @param {unknown} s */
@@ -235,10 +232,10 @@ describe('SHR-2 · força bruta e timing', () => {
       codes.push((await e.call('share', { action: 'open', code: newToken(), accept18: true, acceptTerms: true },
         { ip: '203.0.113.60', headers: { 'cf-connecting-ip': `192.0.2.${i + 1}` } })).json.error.code);
     }
-    assert.deepEqual([...new Set(codes)], ['share_expired'], 'se a borda não sobrescrever o cabeçalho, o limite por IP some (só sobra o freio global)');
+    assert.deepEqual([...new Set(codes)], ['share_expired'], 'se a borda não sobrescrever o cabeçalho, o limite por IP some (o código de 256 bits continua inviável de chutar)');
   });
 
-  it('código inexistente, cancelado e expirado: mesma resposta, mesmo efeito no freio e tempo da mesma ordem', async (t) => {
+  it('código inexistente, cancelado e expirado: mesma resposta, nenhum rastro global e tempo da mesma ordem', async (t) => {
     const c = await newList(u.a);
     const cCode = await share(u.a, c.list);
     await ok(u.a, [{ op: 'share.cancel', listId: c.list }]);
@@ -259,8 +256,8 @@ describe('SHR-2 · força bruta e timing', () => {
         const { r } = await open(code);
         times[k].push(performance.now() - t0);
         assert.deepEqual(r, EXPIRED, k);
-        const [{ hits }] = await rows(db, `select hits from public.rate_limits where bucket = 'share_open_bad' and key = 'all'`);
-        assert.equal(hits, 1, `${k} conta 1 no freio`);
+        // QA-37: sem freio global; nenhum caso deixa contador no banco.
+        assert.deepEqual(await rows(db, `select bucket from public.rate_limits where bucket like 'share\\_open%'`), [], k);
       }
     }
     assert.deepEqual((await open(fCode)).r, EXPIRED, 'finalizado também');
@@ -272,7 +269,7 @@ describe('SHR-2 · força bruta e timing', () => {
     await resetShareRate();
   });
 
-  finding('QA-37', 'código válido abre mesmo depois de 200 códigos inválidos de outras conexões na última hora (o freio global não vira negação de serviço)', async () => {
+  test('[QA-37] código válido abre mesmo depois de 200 códigos inválidos de outras conexões na última hora (o freio global não vira negação de serviço)', async () => {
     const s = await newList(u.a);
     const code = await share(u.a, s.list);
     await resetShareRate();
@@ -282,8 +279,8 @@ describe('SHR-2 · força bruta e timing', () => {
     // Janela fixa que conta mesmo acima do teto: repetir a cada hora mantém o freio ligado.
     const r = (await open(code, 'Vítima')).r;
     await resetShareRate();
-    assert.equal(r.ok, true, `quem recebeu o link legítimo recebe ${esc(r.error?.code)}`);
-  }, REPORT);
+    assert.equal(r.ok, true, `quem recebeu o link legítimo recebe ${esc(String(r.error?.code))}`);
+  });
 });
 
 // ===========================================================================
@@ -373,7 +370,7 @@ describe('SHR-3 · sessão do comprador', () => {
     assert.deepEqual([await snapshot(other.list), await snapshot(foreign.list)], before);
   });
 
-  finding('QA-38', 'senha provisória (must_change_password) do dono derruba as sessões do link, como o is_active_user', async () => {
+  test('[QA-38] senha provisória (must_change_password) do dono derruba as sessões do link, como o is_active_user', async () => {
     const owner = await createUser(db, `qa.temp.${randomUUID().slice(0, 6)}`, { status: 'active' });
     const s = await sharedList(owner);
     await db.query('update public.profiles set must_change_password = true where id = $1', [owner]);
@@ -383,16 +380,16 @@ describe('SHR-3 · sessão do comprador', () => {
     // ...mas quem tem o link (que pode ter sido gerado por quem invadiu a conta) continua.
     assert.deepEqual(await read(s.token), EXPIRED, 'read');
     assert.deepEqual(await sops(s.token, [{ op: 'item.update', id: s.rice, checked: true }]), EXPIRED, 'ops');
-  }, REPORT);
+  });
 
-  finding('QA-38', 'sessão morta por dono desativado continua morta depois que o admin reativa a conta', async () => {
+  test('[QA-38] sessão morta por dono desativado continua morta depois que o admin reativa a conta', async () => {
     const owner = await createUser(db, `qa.reat.${randomUUID().slice(0, 6)}`, { status: 'active' });
     const s = await sharedList(owner);
     await db.query(`update public.profiles set status = 'disabled', disabled_reason = 'admin' where id = $1`, [owner]);
     assert.deepEqual(await read(s.token), EXPIRED, 'premissa: desativado mata');
     await db.query(`update public.profiles set status = 'active', disabled_reason = null where id = $1`, [owner]);
     assert.deepEqual(await read(s.token), EXPIRED, 'a sessão "morta" voltou a valer');
-  }, REPORT);
+  });
 });
 
 // ===========================================================================
@@ -520,7 +517,7 @@ describe('SHR-4 · apply_shared_ops', () => {
     }
   });
 
-  finding('QA-39', 'nome de item escrito pelo comprador e apelido não levam marcas de direção do texto (U+202A-202E, U+2066-2069, U+200E/200F, U+061C)', async () => {
+  test('[QA-39] nome de item escrito pelo comprador e apelido não levam marcas de direção do texto (U+202A-202E, U+2066-2069, U+200E/200F, U+061C)', async () => {
     const s = await sharedList(u.a);
     const bad = [];
     for (const mark of ['\u202e', '\u2066', '\u200f', '\u061c']) {
@@ -535,7 +532,7 @@ describe('SHR-4 · apply_shared_ops', () => {
     const [{ nickname }] = await rows(db, 'select nickname from public.share_sessions where session_hash = decode($1, \'hex\')', [h(o.token)]);
     if (nickname !== 'AnaMaria') bad.push(`apelido ${esc(nickname)}`);
     assert.deepEqual(bad, [], bad.join(' | '));
-  }, REPORT);
+  });
 });
 
 // ===========================================================================
@@ -747,7 +744,7 @@ describe('SHR-8 · conta: exportação e exclusão', () => {
 
 // ===========================================================================
 describe('SHR-9 · grants e exposição', () => {
-  it('funções da 0017: matriz exata de EXECUTE; nenhuma com EXECUTE para PUBLIC; definers com search_path vazio', async () => {
+  it('funções da 0017 e da 0018: matriz exata de EXECUTE; nenhuma com EXECUTE para PUBLIC; definers com search_path vazio', async () => {
     const fns = await rows(db, `
       select n.nspname || '.' || p.proname f, p.prosecdef d, p.proconfig cfg,
              p.proacl is null as default_acl,
@@ -761,6 +758,7 @@ describe('SHR-9 · grants e exposição', () => {
     const m = Object.fromEntries(fns.map((f) => [f.f, `${f.anon ? 'A' : '-'}${f.authd ? 'U' : '-'}${f.svc ? 'S' : '-'}${f.d ? ' definer' : ''}`]));
     assert.deepEqual(m, {
       'app_private.apply_shared_ops': '--S definer',
+      'app_private.share_cancel_owner_links': '--- definer', // 0018 (QA-38): só os triggers
       'app_private.share_close': '-U-',
       'app_private.share_create_rate_hit': '-U- definer',
       'app_private.share_hash': '---',
@@ -773,10 +771,12 @@ describe('SHR-9 · grants e exposição', () => {
       'public.export_lists': '--S',
       'public.job_purge_share_links': '---',
       'public.list_items_shopper_guard': '---',
+      'public.share_auth_password_cancel_links': '--- definer', // 0018 (QA-38): trigger em auth.users
       'public.share_guard': '---',
       'public.share_leave': '--S',
       'public.share_open': '--S',
       'public.share_ops': '--S',
+      'public.share_profiles_cancel_links': '--- definer', // 0018 (QA-38): trigger em profiles
       'public.share_read': '--S',
       'public.share_status': '-U-',
     });
@@ -915,7 +915,7 @@ describe('SHR-10 · Edge Function share', () => {
     assert.equal('opIndex' in x.json.error, false);
   });
 
-  finding('QA-40', 'op com \\u0000 ou surrogate solto num texto => invalid_input com opIndex (determinístico), não internal 500 (a fila do comprador trataria como "tentar de novo")', async () => {
+  test('[QA-40] op com \\u0000 ou surrogate solto num texto => invalid_input com opIndex (determinístico), não internal 500 (a fila do comprador trataria como "tentar de novo")', async () => {
     const a = await e.seedUser('qa.nul');
     const s = await e.newShare(a);
     const o = await e.call('share', { action: 'open', code: s.code, accept18: true, acceptTerms: true }, { ip: ip() });
@@ -929,7 +929,7 @@ describe('SHR-10 · Edge Function share', () => {
       got.push(`${r.status} ${r.json.error?.code} ${r.json.error?.opIndex}`);
     }
     assert.deepEqual(got, ['400 invalid_input 1', '400 invalid_input 1'], got.join(' | '));
-  }, REPORT);
+  });
 
   it('o internal da op envenenada não vaza detalhe nem o token no log (hoje: só "HTTP 400 PGRST")', async () => {
     const a = await e.seedUser('qa.log');

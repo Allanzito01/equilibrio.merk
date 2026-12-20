@@ -142,11 +142,17 @@ expõe; o Deno sim).
   - as marcas do comprador (forja e remoção);
   - os limites por sessão e o freio global;
   - isolamento de admin, outra conta, anon e `service_role`;
-  - retenção, exportação e exclusão.
+  - retenção, exportação e exclusão;
+  - correções da 0018: sem freio global (QA-37), conta do dono (senha provisória,
+    desativar/reativar, inatividade, troca de senha; QA-38) e marcas de direção nos
+    nomes (QA-39).
 - `edge-share.test.mjs`: a Edge Function `share` pela camada HTTP:
   - fluxo sem JWT;
   - envelope com `opIndex`;
   - 128 KB, CORS e 18+/aceite;
   - limite por IP em hash;
   - código, token e IP fora das requisições ao banco e do log;
-  - `account.export`/`account.delete`.
+  - `account.export`/`account.delete`;
+  - 0018: 2 IPs não bloqueiam um terceiro (QA-37), handlers `admin`/`account`
+    cancelam o link (QA-38), `\u0000`/surrogate solto nas ops e no apelido, no
+    PGlite e com um PostgREST simulado que responde 400 (QA-40).
