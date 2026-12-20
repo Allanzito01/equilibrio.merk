@@ -4,6 +4,12 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 0.7.1 — 20/12/2026
+
+- Ao adicionar um item, já dá para escolher a quantidade e a unidade (a
+  quantidade volta para 1 e a unidade fica a última usada). O botão
+  "Editar" continua igual.
+
 ## V 0.7.0 — 20/12/2026 — Parte 2 concluída
 
 - **Parte 2 (listas de compras) concluída e liberada pela revisão de
