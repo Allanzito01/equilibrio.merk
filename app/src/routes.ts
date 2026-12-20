@@ -14,6 +14,8 @@ import { HistoryPage, PurchasePage } from './pages/lists/HistoryPage';
 import { ComparePage } from './pages/lists/ComparePage';
 import { ListPage } from './pages/lists/ListPage';
 import { MarketsPage } from './pages/lists/MarketsPage';
+import { SharedListPage } from './pages/shared/SharedListPage';
+import { SHARED_PATH } from './lib/share/session';
 import { TrashPage } from './pages/lists/TrashPage';
 
 export interface RouteDef {
@@ -38,6 +40,8 @@ export const ROUTES: Record<string, RouteDef> = {
   [PATHS.account]: { component: AccountPage, access: 'user', title: 'Minha conta' },
   [PATHS.admin]: { component: AdminPage, access: 'admin', title: 'Painel do administrador' },
   [PATHS.contact]: { component: ContactPage, access: 'public', title: 'Fale com o administrador' },
+  // Parte 4: quem recebe o link (sem login). O código vem no fragmento #c= e sai da barra.
+  [SHARED_PATH]: { component: SharedListPage, access: 'public', title: 'Lista compartilhada' },
   [PATHS.terms]: { component: TermsPage, access: 'public', title: 'Termos de Uso' },
   [PATHS.privacy]: { component: PrivacyPage, access: 'public', title: 'Política de Privacidade' },
   '/exemplo': { component: ExemploPage, access: 'public', title: 'Exemplo do visual' },

@@ -10,7 +10,7 @@ import { listPath, PATHS } from '../lib/access';
 import { useProfile } from '../lib/auth-context';
 import { formatBRL } from '../lib/format';
 import { useListsState, useListsStore } from '../lib/lists/context';
-import { cleanName, LIST_NAME_MAX, MAX_LISTS } from '../lib/lists/ops';
+import { cleanName, isolate, LIST_NAME_MAX, MAX_LISTS } from '../lib/lists/ops';
 import { listItems, liveLists, summarize } from '../lib/lists/selectors';
 import { newId } from '../lib/lists/store';
 import { Link } from '../lib/router';
@@ -88,13 +88,13 @@ function MyLists() {
     }
     setError(null);
     setName('');
-    setStatus(`Lista "${cleanName(name)}" criada.`);
+    setStatus(`Lista "${isolate(cleanName(name))}" criada.`);
   };
 
   const onDelete = (id: string, listName: string) => {
     const result = store.mutate([{ op: 'list.delete', id }]);
     setEditing(null);
-    setStatus(result.ok ? `"${listName}" foi para a lixeira. Dá para restaurar por 30 dias.` : result.message);
+    setStatus(result.ok ? `"${isolate(listName)}" foi para a lixeira. Dá para restaurar por 30 dias.` : result.message);
   };
 
   return (
@@ -143,7 +143,7 @@ function MyLists() {
             return (
               <li key={list.id} className="card list-card">
                 <Link className="list-card__link" to={listPath(list.id)}>
-                  <span className="list-card__name">{list.name}</span>
+                  <span className="list-card__name"><bdi>{list.name}</bdi></span>
                   <span className="meta">
                     {sum.itemCount === 1 ? '1 item' : `${sum.itemCount} itens`} · {sum.checkedCount} no carrinho
                     {list.limitCents !== null ? ` · limite ${formatBRL(list.limitCents)}` : ''}

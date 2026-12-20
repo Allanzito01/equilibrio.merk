@@ -59,6 +59,11 @@ export interface ApplyContext {
   ownedByOther?: (id: string) => boolean;
   /** Orçamento de linhas alteradas no lote (QA-18). Omitido = sem conferência. */
   rowBudget?: number;
+  /**
+   * Parte 4 (D6): ops que vêm do link compartilhado (só o simulado usa). Os itens que elas
+   * criam/alteram ganham a marca do comprador. Sem isto (o dono), quem mexe no item tira a marca.
+   */
+  shopper?: { sessionId: string; nickname: string | null };
 }
 
 export const emptySnapshot = (): ListsSnapshot => ({ lists: [], sections: [], items: [], purchases: [], markets: [] });
@@ -95,6 +100,17 @@ export function cleanName(value: string): string {
       .replace(/^ +| +$/g, '')
   );
 }
+
+/**
+ * QA-39: nome digitado por alguém (item, sublista, lista, mercado, apelido) dentro de uma frase vai
+ * isolado (FSI … PDI), para que marcas de direção no nome não virem o resto da frase. No JSX, use `<bdi>`.
+ */
+export function isolate(name: string): string {
+  return `\u2068${name}\u2069`;
+}
+
+/** Marcas de direção do texto (as mesmas que o banco tira do apelido, mais U+061C — QA-39). */
+export const BIDI_MARKS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
 /** As ops com `name` levam o nome já limpo (o mesmo que a validação usa — QA-26). */
 export function withCleanNames(ops: readonly ListOp[]): ListOp[] {
@@ -542,6 +558,27 @@ function applyOne(s: ListsSnapshot, raw: ListOp, ctx: ApplyContext): ListsSnapsh
 }
 
 /**
+ * D6: itens criados ou alterados nesta op levam a marca do comprador (op pelo link) ou perdem a
+ * marca (op do dono). O retrato da compra não leva a marca (ele copia só os campos do item).
+ */
+function stampItems(before: ListsSnapshot, after: ListsSnapshot, shopper: ApplyContext['shopper']): ListsSnapshot {
+  if (before.items === after.items) return after;
+  const old = new Map(before.items.map((i) => [i.id, i]));
+  let touched = false;
+  const items = after.items.map((item) => {
+    if (old.get(item.id) === item) return item;
+    if (shopper) {
+      touched = true;
+      return { ...item, shopperMarked: true, shopperNickname: shopper.nickname, shopperSessionId: shopper.sessionId };
+    }
+    if (!item.shopperMarked && item.shopperNickname == null && item.shopperSessionId == null) return item;
+    touched = true;
+    return { ...item, shopperMarked: false, shopperNickname: null, shopperSessionId: null };
+  });
+  return touched ? { ...after, items } : after;
+}
+
+/**
  * Aplica as ops em ordem. Tudo ou nada: se uma falhar, lança OpError com o opIndex e o
  * retrato original não muda (as funções acima nunca alteram o objeto recebido).
  */
@@ -554,7 +591,7 @@ export function applyOps(snapshot: ListsSnapshot, ops: readonly ListOp[], ctx: A
   ops.forEach((op, index) => {
     try {
       if (typeof op !== 'object' || op === null) bad('Operação inválida.');
-      const next = applyOne(state, op, ctx);
+      const next = stampItems(state, applyOne(state, op, ctx), ctx.shopper);
       // trash.empty não conta no orçamento (igual ao banco); todas as outras contam o que alteram.
       if (ctx.rowBudget !== undefined && op.op !== 'trash.empty') {
         // market.delete conta 1: zerar o mercado de listas/compras/preços (a FK) fica fora (igual ao banco).
@@ -592,7 +629,7 @@ export function rowsChanged(before: ListsSnapshot, after: ListsSnapshot): number
 export function applyOpsLenient(snapshot: ListsSnapshot, ops: readonly ListOp[], now: string): ListsSnapshot {
   return ops.reduce((state, op) => {
     try {
-      return applyOne(state, op, { now });
+      return stampItems(state, applyOne(state, op, { now }), undefined);
     } catch {
       return state;
     }

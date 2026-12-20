@@ -52,6 +52,30 @@ for (const scheme of ['light', 'dark'] as const) {
       await audit(page, 'admin/mensagens');
     });
 
+    test('lista compartilhada: painel do dono com link, aviso e tela de quem recebe o link', async ({ page }) => {
+      await skipCookieNotice(page);
+      await loginOk(page, 'ana', PASS);
+      await page.getByRole('list', { name: 'Minhas listas' }).getByRole('link', { name: /Compra do mês/ }).click();
+      await page.getByTestId('shopper-mark').first().waitFor();
+      await page.getByRole('button', { name: 'Compartilhar' }).click();
+      await page.getByRole('button', { name: 'Gerar outro link' }).click();
+      await page.getByRole('button', { name: 'Sim, gerar outro link' }).click();
+      const url = await page.getByLabel('Link da lista').inputValue();
+      await audit(page, 'lista/compartilhar');
+      await page.goto(url);
+      await page.getByRole('heading', { name: 'Você recebeu uma lista de compras' }).waitFor();
+      await audit(page, 'compartilhada/aviso');
+      await page.getByRole('checkbox', { name: 'Tenho 18 anos ou mais.' }).check();
+      await page.getByRole('button', { name: 'Continuar' }).click();
+      await page.getByRole('heading', { name: 'Compra do mês', level: 1 }).waitFor();
+      await page.getByRole('button', { name: 'Editar Esponja' }).click();
+      await audit(page, 'compartilhada/lista');
+      await page.getByRole('button', { name: 'Sair desta lista' }).click();
+      await page.getByRole('button', { name: 'Sim, sair desta lista' }).click();
+      await page.getByText('Você saiu desta lista').waitFor();
+      await audit(page, 'compartilhada/saiu');
+    });
+
     test('listas: início, tela da lista (editar item, finalizar), lixeira, histórico e compra', async ({ page }) => {
       await skipCookieNotice(page); // o aviso já é auditado nas telas públicas
       await loginOk(page, 'ana', PASS);

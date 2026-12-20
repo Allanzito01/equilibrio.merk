@@ -1,4 +1,4 @@
-import type { ItemSuggestion, ListOp, ListsSnapshot, PriceSummaryRow } from '../api-types';
+import type { ItemSuggestion, ListOp, ListsSnapshot, PriceSummaryRow, ShareStatus } from '../api-types';
 import { friendlyError } from '../errors';
 import type { ListsBackend } from './backend';
 import { applyOps, applyOpsLenient, emptySnapshot, isLiveItem, OpError, withCleanNames, withDefaults } from './ops';
@@ -32,12 +32,25 @@ import { PRICE_SUMMARY_MAX_KEYS, SUGGESTION_PREFIX_MAX } from './prices';
  *  - Parte 3: o resumo de preços (price_summary) fica em cache POR LISTA, da mesma conta, e é
  *    atualizado ao abrir a lista com internet; sem internet, a tela usa o cache e mostra a data.
  *    Sugestões (item_suggestions) só com internet; qualquer falha = sem sugestões.
+ *  - Parte 4: gerar/cancelar o link (share.create/share.cancel) só com internet, fora da fila.
+ *    O código do link volta uma única vez e vai direto para a tela (não fica no estado nem no
+ *    aparelho). A situação do link (share_status) fica só em memória.
+ *  - A mesma loja serve à tela de quem recebe o link (`keys` próprias e outro "servidor"): a fila
+ *    dele segue as mesmas regras (QA-17/26/28), presa à sessão do link.
  */
+
+/** Onde a loja guarda o cache, a fila e o resumo de preços no aparelho. */
+export interface StoreKeys {
+  cache: string;
+  queue: string;
+  prices: string;
+}
 
 export const CACHE_KEY = 'equilibrio-merk-lists-cache';
 export const QUEUE_KEY = 'equilibrio-merk-lists-queue';
 /** Parte 3: resumo de preços por lista (sai junto com o cache das listas). */
 export const PRICES_KEY = 'equilibrio-merk-lists-prices';
+export const OWNER_KEYS: StoreKeys = { cache: CACHE_KEY, queue: QUEUE_KEY, prices: PRICES_KEY };
 /** Listas com resumo de preços guardado no aparelho (as mais recentes ficam). */
 export const PRICE_CACHE_LISTS = 50;
 /** Lote máximo enviado ao servidor (o banco aceita 200; 50 reduz o peso de cada chamada — QA-18). */
@@ -81,7 +94,12 @@ export interface ListsState {
   stuck: boolean;
   /** Parte 3: resumo de preços por lista (id da lista → resumo). */
   prices: Record<string, PriceCache>;
+  /** Parte 4: situação do link de cada lista (só em memória; null = sem link). */
+  shares: Record<string, ShareStatus | null>;
 }
+
+/** Resultado de gerar o link: o código só existe aqui (a tela mostra e esquece). */
+export type ShareCreateResult = { ok: true; code: string } | { ok: false; message: string };
 
 export type MutateResult = { ok: true } | { ok: false; message: string };
 
@@ -125,8 +143,8 @@ const expired = (p: Persisted<unknown>, now: number) => typeof p.keptAt === 'num
  * Ao abrir a loja de uma conta: o que for de OUTRA conta sai do aparelho (QA-20/25); o formato
  * antigo (dono = username) é migrado se for do mesmo usuário; fila guardada vencida sai.
  */
-function adoptStorage(userId: string, username: string | undefined, now: number): void {
-  for (const key of [CACHE_KEY, QUEUE_KEY, PRICES_KEY]) {
+function adoptStorage(userId: string, username: string | undefined, now: number, keys: StoreKeys): void {
+  for (const key of [keys.cache, keys.queue, keys.prices]) {
     const stored = parse(key);
     if (!stored) {
       localStorage.removeItem(key);
@@ -191,6 +209,9 @@ export function newId(): string {
 const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
 
 export const OFFLINE_FINALIZE = 'Para finalizar a compra é preciso estar com internet. Suas alterações continuam salvas no aparelho.';
+/** Recusas do servidor ao gerar/cancelar o link que a tela explica (o resto: "tente de novo"). */
+const SHARE_SHOWN_CODES: ReadonlySet<string> = new Set(['forbidden', 'rate_limited', 'limit_reached', 'not_found', 'invalid_input']);
+export const OFFLINE_SHARE = 'Para gerar ou cancelar o link é preciso estar com internet.';
 
 export class ListsStore {
   private server: ListsSnapshot | null;
@@ -218,22 +239,30 @@ export class ListsStore {
    * `account`: o user.id (texto) ou `{ userId, username }` — o username só serve para migrar a
    * chave antiga (QA-25).
    */
+  private keys: StoreKeys;
+
+  /**
+   * `options.keys`: onde guardar no aparelho (a tela do link usa chaves próprias, separadas da
+   * conta — Parte 4).
+   */
   constructor(
     account: string | { userId: string; username?: string },
     private backend: ListsBackend,
     private now: () => string = () => new Date().toISOString(),
+    options: { keys?: StoreKeys } = {},
   ) {
     const { userId, username } = typeof account === 'string' ? { userId: account, username: undefined } : account;
     this.owner = userId;
-    adoptStorage(userId, username, Date.now());
-    const cached = read<ListsSnapshot>(CACHE_KEY, userId);
+    this.keys = options.keys ?? OWNER_KEYS;
+    adoptStorage(userId, username, Date.now(), this.keys);
+    const cached = read<ListsSnapshot>(this.keys.cache, userId);
     this.server = cached ? withDefaults(cached) : null; // cache salvo antes da Parte 3 não tem mercados
-    this.queue = read<ListOp[]>(QUEUE_KEY, userId) ?? [];
+    this.queue = read<ListOp[]>(this.keys.queue, userId) ?? [];
     const prices: Record<string, PriceCache> = {};
-    for (const [listId, entry] of Object.entries(read<Record<string, Omit<PriceCache, 'fresh'>>>(PRICES_KEY, userId) ?? {})) {
+    for (const [listId, entry] of Object.entries(read<Record<string, Omit<PriceCache, 'fresh'>>>(this.keys.prices, userId) ?? {})) {
       if (entry && typeof entry.at === 'string' && Array.isArray(entry.rows)) prices[listId] = { at: entry.at, rows: entry.rows, fresh: false };
     }
-    this.state = { view: null, pending: 0, online: !isOffline(), loadError: null, notices: [], stuck: false, prices };
+    this.state = { view: null, pending: 0, online: !isOffline(), loadError: null, notices: [], stuck: false, prices, shares: {} };
     this.recompute();
   }
 
@@ -259,8 +288,8 @@ export class ListsStore {
 
   private persist(): void {
     if (this.stopped) return;
-    if (this.server) write(CACHE_KEY, this.owner, this.server);
-    write(QUEUE_KEY, this.owner, this.queue);
+    if (this.server) write(this.keys.cache, this.owner, this.server);
+    write(this.keys.queue, this.owner, this.queue);
   }
 
   private notify(text: string): void {
@@ -588,7 +617,80 @@ export class ListsStore {
       .sort(([, a], [, b]) => b.at.localeCompare(a.at))
       .slice(0, PRICE_CACHE_LISTS)
       .map(([id, { at, rows: r }]) => [id, { at, rows: r }]);
-    write(PRICES_KEY, this.owner, Object.fromEntries(kept));
+    write(this.keys.prices, this.owner, Object.fromEntries(kept));
+  }
+
+  /** Pendências do aparelho (para quem recebe o link avisar antes de sair). */
+  get pendingCount(): number {
+    return this.queue.length;
+  }
+
+  /** Descarta a fila e para de enviar (sessão do link que morreu — D9). */
+  discard(): void {
+    this.stop();
+    this.queue = [];
+    this.recompute();
+  }
+
+  /* ---------- Parte 4: link compartilhado (dono; fora da fila) ---------- */
+
+  /** Atualiza a situação do link da lista. Falha ou sem internet: fica a última conhecida. */
+  async loadShare(listId: string): Promise<ShareStatus | null | undefined> {
+    if (isOffline() || !this.backend.shareStatus) return this.state.shares[listId];
+    const result = await this.backend.shareStatus(listId);
+    if (this.stopped) return this.state.shares[listId];
+    if (result.kind === 'ok') {
+      this.set({ shares: { ...this.state.shares, [listId]: result.data } });
+      return result.data;
+    }
+    if (result.kind === 'network') this.set({ online: false });
+    return this.state.shares[listId];
+  }
+
+  /**
+   * Envia share.create/share.cancel: antes, as pendências (a lista pode ainda não existir no
+   * servidor). Renova a sessão num 401, como o finalizar.
+   */
+  private async sendShareOp(op: Parameters<NonNullable<ListsBackend['shareOp']>>[0]): Promise<{ ok: true; code: string | null } | { ok: false; message: string }> {
+    if (!this.backend.shareOp || isOffline()) return { ok: false, message: OFFLINE_SHARE };
+    if (this.queue.length) await this.sendNow();
+    if (this.queue.length) return { ok: false, message: `${OFFLINE_SHARE} Suas alterações continuam salvas no aparelho.` };
+    let result = await this.backend.shareOp(op);
+    if (result.kind === 'auth' && this.backend.refreshAuth) {
+      const refreshed = await this.backend.refreshAuth();
+      if (refreshed === 'ok') result = await this.backend.shareOp(op);
+      else if (refreshed === 'ended') {
+        this.onSessionEnded?.();
+        return { ok: false, message: 'Sua sessão terminou. Entre de novo.' };
+      }
+    }
+    if (result.kind === 'ok') return { ok: true, code: result.shareCode };
+    if (result.kind === 'network') {
+      this.set({ online: false });
+      return { ok: false, message: OFFLINE_SHARE };
+    }
+    if (result.kind === 'rejected' || (result.kind === 'retry' && SHARE_SHOWN_CODES.has(result.code))) {
+      return { ok: false, message: friendlyError({ code: result.code as never, message: result.message }) };
+    }
+    if (result.kind === 'bad_request') return { ok: false, message: friendlyError({ code: 'invalid_input', message: '' }) };
+    return { ok: false, message: 'Não foi possível falar com o servidor agora. Tente de novo em instantes.' };
+  }
+
+  /** Gera o link da lista (D1: cancela o anterior). O código volta só aqui, uma vez. */
+  async createShare(listId: string): Promise<ShareCreateResult> {
+    const result = await this.sendShareOp({ op: 'share.create', id: newId(), listId });
+    if (!result.ok) return result;
+    await this.loadShare(listId);
+    if (!result.code) return { ok: false, message: 'O link foi gerado, mas a resposta veio incompleta. Gere outro.' };
+    return { ok: true, code: result.code };
+  }
+
+  /** Cancela o link ativo da lista (quem tiver o link perde o acesso na hora). */
+  async cancelShare(listId: string): Promise<MutateResult> {
+    const result = await this.sendShareOp({ op: 'share.cancel', listId });
+    if (!result.ok) return result;
+    await this.loadShare(listId);
+    return { ok: true };
   }
 
   /** Sugestões para o "Adicionar item" (D7): sem internet ou com falha → nenhuma. */

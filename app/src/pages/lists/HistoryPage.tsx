@@ -39,10 +39,15 @@ export function HistoryPage() {
             {purchases.map((p) => (
               <li key={p.id}>
                 <Link className="card list-card__link purchase-card" to={purchasePath(p.id)}>
-                  <span className="list-card__name">{p.listName}</span>
+                  <span className="list-card__name"><bdi>{p.listName}</bdi></span>
                   <span className="meta">
                     {formatDateTime(p.finishedAt)} · {p.items.length === 1 ? '1 item' : `${p.items.length} itens`}
-                    {p.marketName ? ` · ${p.marketName}` : ''}
+                    {p.marketName ? (
+                      <>
+                        {' · '}
+                        <bdi>{p.marketName}</bdi>
+                      </>
+                    ) : null}
                   </span>
                   <span className="list-card__total">
                     {formatBRL(p.totalCents)} {isOver(p) && <Badge variant="danger">acima do limite</Badge>}
@@ -92,7 +97,12 @@ export function PurchasePage() {
             <div className="card stack-sm">
               <p className="meta">
                 Finalizada em {formatDateTime(purchase.finishedAt)}
-                {purchase.marketName ? ` · ${purchase.marketName}` : ''}
+                {purchase.marketName ? (
+                  <>
+                    {' · '}
+                    <bdi>{purchase.marketName}</bdi>
+                  </>
+                ) : null}
               </p>
               <p className="purchase__total">
                 Total <strong>{formatBRL(purchase.totalCents)}</strong>
@@ -106,7 +116,7 @@ export function PurchasePage() {
               {purchase.items.map((item, index) => (
                 <li key={index} className="row row--between purchase__item">
                   <div>
-                    <p className="purchase__item-name">{item.name}</p>
+                    <p className="purchase__item-name"><bdi>{item.name}</bdi></p>
                     <p className="meta">
                       {formatQuantity(item.quantity)} {UNIT_LABEL[item.unit]}
                       {item.price_cents !== null ? ` × ${formatBRL(item.price_cents)}` : ' · sem preço'}

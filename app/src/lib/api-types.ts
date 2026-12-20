@@ -18,6 +18,10 @@ export type ApiErrorCode =
   | 'limit_reached'
   | 'nothing_checked'
   | 'batch_too_large'
+  /** Parte 4 (função `share`): 6º aparelho no mesmo link. */
+  | 'share_full'
+  /** Parte 4: código ou sessão do link que não vale mais (sempre a mesma mensagem). */
+  | 'share_expired'
   | 'internal';
 
 export interface ApiError {
@@ -187,6 +191,12 @@ export interface ListItem {
   deletedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Parte 4 (D6): criado/alterado pelo link compartilhado (o dono vê "alterado por …"). */
+  shopperMarked?: boolean;
+  /** Apelido de quem alterou pelo link (até 30) ou null ("alterado pelo comprador"). */
+  shopperNickname?: string | null;
+  /** Só no "servidor" simulado: a sessão do comprador que alterou. */
+  shopperSessionId?: string | null;
 }
 
 /** Linha do retrato da compra (jsonb `purchases.items`, chaves em snake_case como no banco). */
@@ -335,9 +345,60 @@ export type ListOpErrorCode =
   | 'batch_too_large'
   /** Mais de 60 lotes/min (opIndex null, nada aplicado): tentar de novo depois. */
   | 'rate_limited'
+  /** Parte 4 (função `share`): o link ou a sessão não vale mais. */
+  | 'share_expired'
   | 'internal';
 
 /** Envelope devolvido pela RPC (sempre como dado, status 200). */
 export type ApplyOpsResponse =
-  | { ok: true; applied: number }
+  | { ok: true; applied: number; /** Parte 4: o código do link, só na resposta do share.create. */ shareCode?: string }
   | { ok: false; error: { code: ListOpErrorCode; message: string; opIndex: number | null } };
+
+/* ===== Parte 4 — link compartilhado ===== */
+
+/** Ops do DONO que mexem no link: vão sozinhas pela apply_list_ops, SÓ com internet (fora da fila). */
+export type ShareOwnerOp = { op: 'share.create'; id: string; listId: string } | { op: 'share.cancel'; listId: string };
+
+export type ShareLinkStatus = 'active' | 'cancelled' | 'expired';
+
+export interface ShareDevice {
+  nickname: string | null;
+  createdAt: string;
+  lastSeenAt: string;
+}
+
+/** share_status(list_id): o link mais recente da lista (nunca o código nem hash). */
+export interface ShareStatus {
+  id: string;
+  status: ShareLinkStatus;
+  expiresAt: string;
+  createdAt: string;
+  cancelledAt: string | null;
+  expiredAt: string | null;
+  sessions: number;
+  devices: ShareDevice[];
+}
+
+/** Função `share`, ação `open`. */
+export interface ShareOpenOutput {
+  sessionToken: string;
+  expiresAt: string;
+}
+
+/** Função `share`, ação `read`: só a lista do link (D5). */
+export interface ShareReadOutput {
+  list: { id: string; name: string; limitCents: number | null; marketName: string | null };
+  sections: { id: string; name: string; position: number }[];
+  items: {
+    id: string;
+    sectionId: string | null;
+    name: string;
+    quantity: number;
+    unit: Unit;
+    priceCents: number | null;
+    checked: boolean;
+    position: number;
+    updatedAt: string;
+  }[];
+  expiresAt: string;
+}

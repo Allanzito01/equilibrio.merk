@@ -8,7 +8,7 @@ import { PageLayout } from '../../components/PageLayout';
 import { PATHS } from '../../lib/access';
 import type { ListOp } from '../../lib/api-types';
 import { useListsState, useListsStore } from '../../lib/lists/context';
-import { daysLeftInTrash, TRASH_DAYS } from '../../lib/lists/ops';
+import { daysLeftInTrash, isolate, TRASH_DAYS } from '../../lib/lists/ops';
 import { trashEntries, type TrashEntry } from '../../lib/lists/selectors';
 
 const KIND_LABEL: Record<TrashEntry['kind'], string> = { list: 'Listas', section: 'Sublistas', item: 'Itens' };
@@ -30,7 +30,7 @@ export function TrashPage() {
   const restore = (entry: TrashEntry) => {
     const op: ListOp = { op: `${entry.kind}.restore`, id: entry.id } as ListOp;
     const result = store.mutate([op]);
-    setStatus(result.ok ? `"${entry.name}" foi restaurado.` : result.message);
+    setStatus(result.ok ? `"${isolate(entry.name)}" foi restaurado.` : result.message);
   };
 
   const empty = () => {
@@ -66,7 +66,7 @@ export function TrashPage() {
                 {group.map((entry) => (
                   <li key={entry.id} className="card row row--between trash-item">
                     <div>
-                      <p className="trash-item__name">{entry.name}</p>
+                      <p className="trash-item__name"><bdi>{entry.name}</bdi></p>
                       <p className="meta">
                         {entry.detail} · {leftText(entry.deletedAt)}
                       </p>

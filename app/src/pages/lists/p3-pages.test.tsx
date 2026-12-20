@@ -204,7 +204,7 @@ describe('mercados (D1, D2)', () => {
     await userEvent.type(form.getByLabelText('Nome do mercado'), '  Feira   livre ');
     await userEvent.type(form.getByLabelText('Observação (opcional)'), 'Sábado');
     await userEvent.click(form.getByRole('button', { name: 'Cadastrar mercado' }));
-    expect(await screen.findByText('Mercado "Feira livre" criado.')).toBeInTheDocument();
+    expect(await screen.findByText('Mercado "\u2068Feira livre\u2069" criado.')).toBeInTheDocument();
     await waitFor(() => expect(lists.snapshot.markets.find((m) => m.name === 'Feira livre')?.note).toBe('Sábado'));
 
     await userEvent.click(screen.getByRole('button', { name: 'Editar Central' }));

@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, useRef, useState, type FormEvent } from 'react';
+import { createContext, useContext, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Alert } from '../../components/Alert';
 import { Button } from '../../components/Button';
 import { Checkbox } from '../../components/Checkbox';
@@ -27,7 +27,7 @@ import {
   quantityInputProblem,
   UNIT_LABEL,
 } from '../../lib/lists/money';
-import { cleanName, ITEM_NAME_MAX, LIST_NAME_MAX } from '../../lib/lists/ops';
+import { cleanName, isolate, ITEM_NAME_MAX, LIST_NAME_MAX } from '../../lib/lists/ops';
 import { formatDayMonth, formatUnitPrice } from '../../lib/lists/price-format';
 import { estimateWithHistory, lastPriceFor, lastPriceUse, type LastPrice, type LastPriceUse, type PriceIndex } from '../../lib/lists/prices';
 import { listContent, marketById, sortedMarkets, summarize, type ListContent } from '../../lib/lists/selectors';
@@ -36,6 +36,8 @@ import { newId } from '../../lib/lists/store';
 import { useRouter, useSearchParam } from '../../lib/navigation';
 import { Link } from '../../lib/router';
 import { ListSettings } from './ListSettings';
+import { SharePanel } from './SharePanel';
+import { shopperMark, useSharePolling } from '../../lib/share/owner';
 
 const NO_SECTION = '';
 const NO_MARKET = '';
@@ -49,6 +51,14 @@ interface PriceInfo {
   staleSince: string | null;
 }
 const PriceContext = createContext<PriceInfo>({ index: new Map(), marketId: null, staleSince: null });
+
+/**
+ * Parte 4: a mesma tela serve ao dono e a quem recebe o link. No modo `shopper` somem o que é só
+ * do dono (D4/D5): sublistas (criar/renomear/apagar), mercados, comparar, último preço, ajustes,
+ * finalizar e compartilhar.
+ */
+type ListMode = 'owner' | 'shopper';
+const ModeContext = createContext<ListMode>('owner');
 
 const historyNote = (n: number) => (n === 0 ? undefined : n === 1 ? 'inclui 1 preço do histórico' : `inclui ${n} preços do histórico`);
 
@@ -84,8 +94,20 @@ export function ListPage() {
   return <ListScreen content={content} />;
 }
 
-function ListScreen({ content }: { content: ListContent }) {
+export function ListScreen({
+  content,
+  mode = 'owner',
+  top,
+  bottom,
+}: {
+  content: ListContent;
+  mode?: ListMode;
+  /** Modo shopper: avisos no topo e ações no fim (sair, fale com o administrador). */
+  top?: ReactNode;
+  bottom?: ReactNode;
+}) {
   const { list, sections, loose, items } = content;
+  const owner = mode === 'owner';
   const store = useListsStore();
   const [status, setStatus] = useState('');
   const [editingList, setEditingList] = useState(false);
@@ -96,6 +118,7 @@ function ListScreen({ content }: { content: ListContent }) {
   const market = view ? marketById(view, marketId) : null;
   const estimate = estimateWithHistory(items, prices.index, marketId);
   const priceInfo: PriceInfo = { index: prices.index, marketId, staleSince: prices.staleSince };
+  useSharePolling(list.id, owner); // D7: com o link ativo, busca as mudanças a cada 10 s
 
   const mutate = (ops: ListOp[], ok?: string) => {
     const result = store.mutate(ops);
@@ -105,7 +128,7 @@ function ListScreen({ content }: { content: ListContent }) {
 
   return (
     <PageLayout
-      header={<Header title={list.name} backTo={PATHS.home} />}
+      header={<Header title={list.name} backTo={owner ? PATHS.home : undefined} />}
       dock={
         <TotalFooter
           totalLabel="No carrinho"
@@ -116,9 +139,11 @@ function ListScreen({ content }: { content: ListContent }) {
         />
       }
     >
+      <ModeContext.Provider value={mode}>
       <PriceContext.Provider value={priceInfo}>
       <div className="stack">
         <SyncStatus />
+        {top}
         <QuickAdd listId={list.id} sections={sections.map((s) => s.section)} status={status} onStatus={setStatus} />
 
         {items.length === 0 && <p className="muted">A lista está vazia. Adicione o primeiro item acima.</p>}
@@ -145,12 +170,17 @@ function ListScreen({ content }: { content: ListContent }) {
           />
         ))}
 
-        <NewSection listId={list.id} mutate={mutate} />
+        {owner && <NewSection listId={list.id} mutate={mutate} />}
 
-        <Link className="btn btn--secondary btn--block" to={comparePath(list.id)}>
-          Comparar mercados
-        </Link>
+        {owner && <SharePanel listId={list.id} />}
 
+        {owner && (
+          <Link className="btn btn--secondary btn--block" to={comparePath(list.id)}>
+            Comparar mercados
+          </Link>
+        )}
+
+        {owner && (
         <div className="card stack-sm">
           <p className="meta" data-testid="list-market">
             Onde vou comprar: <strong>{market ? market.name : 'sem mercado definido'}</strong>
@@ -168,16 +198,20 @@ function ListScreen({ content }: { content: ListContent }) {
             />
           )}
         </div>
-
-        {!finalizing ? (
-          <Button block onClick={() => setFinalizing(true)}>
-            Finalizar compra
-          </Button>
-        ) : (
-          <FinalizePanel content={content} onCancel={() => setFinalizing(false)} />
         )}
+
+        {owner &&
+          (!finalizing ? (
+            <Button block onClick={() => setFinalizing(true)}>
+              Finalizar compra
+            </Button>
+          ) : (
+            <FinalizePanel content={content} onCancel={() => setFinalizing(false)} />
+          ))}
+        {bottom}
       </div>
       </PriceContext.Provider>
+      </ModeContext.Provider>
     </PageLayout>
   );
 }
@@ -332,6 +366,7 @@ function SectionBlock({
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(section.name);
   const [error, setError] = useState<string | null>(null);
+  const owner = useContext(ModeContext) === 'owner';
   const bodyId = `sub-${section.id}`;
 
   const onRename = (event: FormEvent) => {
@@ -354,7 +389,7 @@ function SectionBlock({
             <span aria-hidden="true" className="sublist__chevron">
               {open ? '▾' : '▸'}
             </span>
-            {section.name}
+            <bdi>{section.name}</bdi>
           </button>
         </h2>
         <SectionMeta items={items} />
@@ -362,6 +397,7 @@ function SectionBlock({
       <div id={bodyId} hidden={!open}>
         {items.length === 0 && <p className="muted sublist__empty">Nenhum item nesta sublista.</p>}
         <ItemList items={items} sections={allSections} mutate={mutate} />
+        {owner && (
         <div className="sublist__actions">
           {renaming ? (
             <form className="stack-sm" onSubmit={onRename} noValidate aria-label={`Renomear sublista ${section.name}`}>
@@ -382,13 +418,14 @@ function SectionBlock({
                 variant="ghost"
                 className="btn--ghost-danger"
                 aria-label={`Apagar sublista ${section.name}`}
-                onClick={() => mutate([{ op: 'section.delete', id: section.id }], `Sublista "${section.name}" e os itens dela foram para a lixeira.`)}
+                onClick={() => mutate([{ op: 'section.delete', id: section.id }], `Sublista "${isolate(section.name)}" e os itens dela foram para a lixeira.`)}
               >
                 Apagar sublista
               </Button>
             </div>
           )}
         </div>
+        )}
       </div>
     </section>
   );
@@ -442,15 +479,36 @@ function describe(item: ListItem, last: LastPrice | null): string {
 function ItemRow({ item, sections, mutate }: { item: ListItem; sections: ListSection[]; mutate: Mutate }) {
   const [editing, setEditing] = useState(false);
   const prices = useContext(PriceContext);
+  const owner = useContext(ModeContext) === 'owner';
   const last = item.priceCents === null ? lastPriceFor(prices.index, item, prices.marketId) : null;
+  const mark = owner ? shopperMark(item) : null;
   return (
     <li className={item.checked ? 'item item--picked' : 'item'}>
       <Checkbox
         className="item__check"
         checked={item.checked}
         onChange={(e) => mutate([{ op: 'item.update', id: item.id, checked: e.target.checked }])}
-        label={<span className="item__name">{item.name}</span>}
-        description={describe(item, last)}
+        label={
+          <span className="item__name">
+            <bdi>{item.name}</bdi>
+          </span>
+        }
+        description={
+          <>
+            {describe(item, last)}
+            {mark && (
+              <span className="item__mark" data-testid="shopper-mark">
+                {mark.by ? (
+                  <>
+                    alterado por <bdi>{mark.by}</bdi>
+                  </>
+                ) : (
+                  'alterado pelo comprador'
+                )}
+              </span>
+            )}
+          </>
+        }
       />
       <div className="item__side">
         <span className="item__price">{item.priceCents === null ? '—' : formatBRL(lineCents(item.quantity, item.priceCents))}</span>
@@ -560,7 +618,7 @@ function ItemEditor({ item, sections, mutate, onClose }: { item: ListItem; secti
         variant="ghost"
         className="btn--ghost-danger"
         block
-        onClick={() => mutate([{ op: 'item.delete', id: item.id }], `"${item.name}" foi para a lixeira.`)}
+        onClick={() => mutate([{ op: 'item.delete', id: item.id }], `"${isolate(item.name)}" foi para a lixeira.`)}
       >
         Apagar item
       </Button>
@@ -592,7 +650,7 @@ function LastPriceBox({
     <div className="last-price" role="group" aria-label="Último preço pago">
       <div>
         <p>
-          Último: <strong>{formatUnitPrice(last.unitPriceCents, last.baseUnit)}</strong> · {where} · {formatDayMonth(last.boughtAt)}
+          Último: <strong>{formatUnitPrice(last.unitPriceCents, last.baseUnit)}</strong> · <bdi>{where}</bdi> · {formatDayMonth(last.boughtAt)}
         </p>
         <p className="meta">
           {last.sameMarket ? 'No mercado desta lista.' : 'Em qualquer mercado.'}
@@ -711,7 +769,7 @@ function FinalizePanel({ content, onCancel }: { content: ListContent; onCancel: 
             </Button>
           ) : (
             <ConfirmBox
-              text={`A lista "${content.list.name}" será apagada de vez depois de finalizar.`}
+              text={`A lista "${isolate(content.list.name)}" será apagada de vez depois de finalizar.`}
               yes="Finalizar e encerrar a lista"
               busy={busy}
               onYes={() => (offline ? setError('Para finalizar a compra é preciso estar com internet.') : void onConfirm())}

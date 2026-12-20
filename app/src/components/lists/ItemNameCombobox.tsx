@@ -124,7 +124,7 @@ export function ItemNameCombobox({ label, value, onChange, onChoose, inputRef, e
                 choose(option);
               }}
             >
-              <span>{option.name}</span>
+              <span><bdi>{option.name}</bdi></span>
               <span className="combo__unit">{UNIT_LABEL[option.unit]}</span>
             </div>
           ))}

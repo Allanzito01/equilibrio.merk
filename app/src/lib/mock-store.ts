@@ -31,7 +31,42 @@ export interface MockDb {
   seq: number;
   /** Parte 2: listas, sublistas, itens e compras de cada usuário (chave = id do usuário). */
   lists: Record<string, ListsSnapshot>;
+  /** Parte 4: links compartilhados e sessões de comprador (simulados). */
+  shareLinks?: MockShareLink[];
+  shareSessions?: MockShareSession[];
 }
+
+/**
+ * Link compartilhado SIMULADO. O banco de verdade guarda só sha256(código); aqui, que é só para
+ * desenvolver (nunca entra no build de produção), o código fica em claro para o exemplo abrir.
+ */
+export interface MockShareLink {
+  id: string;
+  ownerId: string;
+  listId: string;
+  code: string;
+  status: 'active' | 'cancelled' | 'expired';
+  expiresAt: string;
+  createdAt: string;
+  cancelledAt: string | null;
+  expiredAt: string | null;
+}
+
+export interface MockShareSession {
+  id: string;
+  linkId: string;
+  token: string;
+  nickname: string | null;
+  createdAt: string;
+  lastSeenAt: string;
+}
+
+/** Validade do link (D2): 7 dias. */
+export const SHARE_DAYS = 7;
+/** Código do link de exemplo da "ana" (43 caracteres base64url, como os de verdade). */
+export const SAMPLE_SHARE_CODE = 'exemplo-de-link-do-comprador-ana-0123456789';
+export const SAMPLE_SHARE_LINK_ID = '35000000-0000-4000-8000-000000000001';
+export const SAMPLE_SHARE_SESSION_ID = '36000000-0000-4000-8000-000000000001';
 
 export const ANA_ID = '00000000-0000-4000-8000-000000000002';
 export const SAMPLE_LIST_ID = '30000000-0000-4000-8000-000000000001';
@@ -110,6 +145,8 @@ export function seedAnaLists(): ListsSnapshot {
   const S1 = '31000000-0000-4000-8000-000000000001';
   const S2 = '31000000-0000-4000-8000-000000000002';
   let n = 0;
+  // Parte 4: alterações feitas pelo link de exemplo ("Maria") e por um comprador que já saiu.
+  const maria = { shopperMarked: true, shopperNickname: 'Maria', shopperSessionId: SAMPLE_SHARE_SESSION_ID };
   const item = (listId: string, sectionId: string | null, name: string, quantity: number, unit: Unit, priceCents: number | null, checked = false): ListItem => {
     n += 1;
     return { ...row, id: `32000000-0000-4000-8000-${String(n).padStart(12, '0')}`, listId, sectionId, name, quantity, unit, priceCents, checked, position: n };
@@ -125,12 +162,12 @@ export function seedAnaLists(): ListsSnapshot {
     ],
     items: [
       item(L1, null, 'Arroz 5 kg', 1, 'pacote', 2490, true),
-      item(L1, null, 'Feijão carioca 1 kg', 2, 'pacote', 899),
+      { ...item(L1, null, 'Feijão carioca 1 kg', 2, 'pacote', 899), ...maria },
       item(L1, S1, 'Sabão líquido 3 L', 1, 'un', 4290, true),
       item(L1, S1, 'Detergente 500 ml', 5, 'un', 249),
       item(L1, S1, 'Esponja', 1, 'pacote', null),
       item(L1, S2, 'Pão francês', 0.5, 'kg', 1790),
-      item(L1, S2, 'Ovos', 1, 'duzia', 1290),
+      { ...item(L1, S2, 'Ovos', 1, 'duzia', 1290), shopperMarked: true, shopperNickname: null, shopperSessionId: null },
       item(L2, null, 'Tomate', 1.2, 'kg', 899),
       item(L2, null, 'Banana', 1, 'duzia', null),
     ],
@@ -168,6 +205,31 @@ function seed(): MockDb {
     failures: {},
     seq: 100,
     lists: { [ANA_ID]: seedAnaLists() },
+    ...seedAnaShare(),
+  };
+}
+
+/** Parte 4: um link ativo da "Compra do mês", aberto num aparelho com o apelido "Maria". */
+function seedAnaShare(now: number = Date.now()): Pick<MockDb, 'shareLinks' | 'shareSessions'> {
+  const created = new Date(now - 60 * 60_000).toISOString();
+  return {
+    shareLinks: [
+      {
+        id: SAMPLE_SHARE_LINK_ID,
+        ownerId: ANA_ID,
+        listId: SAMPLE_LIST_ID,
+        code: SAMPLE_SHARE_CODE,
+        status: 'active',
+        expiresAt: new Date(now - 60 * 60_000 + SHARE_DAYS * 86_400_000).toISOString(),
+        createdAt: created,
+        cancelledAt: null,
+        expiredAt: null,
+      },
+    ],
+    shareSessions: [
+      // O token de exemplo não serve para nada fora do simulado (quem abre o link ganha outro).
+      { id: SAMPLE_SHARE_SESSION_ID, linkId: SAMPLE_SHARE_LINK_ID, token: 'sessao-de-exemplo-da-maria', nickname: 'Maria', createdAt: created, lastSeenAt: new Date(now - 5 * 60_000).toISOString() },
+    ],
   };
 }
 
@@ -181,6 +243,8 @@ export function loadDb(): MockDb {
         snapshot.markets ??= []; // banco salvo antes da Parte 3
         snapshot.pricePoints ??= [];
       }
+      db.shareLinks ??= []; // banco salvo antes da Parte 4
+      db.shareSessions ??= [];
       return db;
     }
   } catch {

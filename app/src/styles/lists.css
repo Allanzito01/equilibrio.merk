@@ -387,3 +387,48 @@
 .total-footer__estimate-note {
   color: var(--text-muted);
 }
+
+/* ---------- Parte 4: link compartilhado ---------- */
+
+/* "alterado por Maria" (D6): na linha de baixo da descrição do item. */
+.item__mark {
+  display: block;
+  margin-top: 2px;
+  color: var(--info-text);
+  font-weight: 600;
+}
+
+.share__link .field__input {
+  font-size: 0.95rem;
+  text-overflow: ellipsis;
+}
+
+.share__actions {
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.share__devices-title {
+  font-size: 1rem;
+  margin: 0;
+}
+
+.share__devices {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+
+.shared-notice__list {
+  margin: 0;
+  padding-left: 1.25rem;
+  display: grid;
+  gap: var(--space-1);
+}
+
+.shared-info p,
+.shared__links {
+  margin: 0;
+}

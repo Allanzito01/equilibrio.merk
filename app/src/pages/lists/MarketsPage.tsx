@@ -10,7 +10,7 @@ import { PATHS } from '../../lib/access';
 import type { Market } from '../../lib/api-types';
 import { useListsState, useListsStore } from '../../lib/lists/context';
 import { marketFormErrors } from '../../lib/lists/markets';
-import { cleanName, MARKET_NAME_MAX, MARKET_NOTE_MAX, MAX_MARKETS } from '../../lib/lists/ops';
+import { cleanName, isolate, MARKET_NAME_MAX, MARKET_NOTE_MAX, MAX_MARKETS } from '../../lib/lists/ops';
 import { sortedMarkets } from '../../lib/lists/selectors';
 import { newId } from '../../lib/lists/store';
 
@@ -36,7 +36,7 @@ export function MarketsPage() {
             count={markets.length}
             onCreate={(name, note) => {
               const result = store.mutate([{ op: 'market.create', id: newId(), name, note }]);
-              setStatus(result.ok ? `Mercado "${name}" criado.` : result.message);
+              setStatus(result.ok ? `Mercado "${isolate(name)}" criado.` : result.message);
               return result.ok;
             }}
           />
@@ -138,14 +138,14 @@ function MarketRow({ market, onStatus }: { market: Market; onStatus: (s: string)
   const onDelete = () => {
     const result = store.mutate([{ op: 'market.delete', id: market.id }]);
     setConfirming(false);
-    onStatus(result.ok ? `Mercado "${market.name}" apagado.` : result.message);
+    onStatus(result.ok ? `Mercado "${isolate(market.name)}" apagado.` : result.message);
   };
 
   return (
     <li className="card stack-sm market">
       <div className="row row--between">
         <div>
-          <p className="market__name">{market.name}</p>
+          <p className="market__name"><bdi>{market.name}</bdi></p>
           {market.note && <p className="meta">{market.note}</p>}
         </div>
         <Button variant="ghost" aria-expanded={editing} aria-label={`${editing ? 'Fechar' : 'Editar'} ${market.name}`} onClick={() => setEditing((v) => !v)}>
@@ -161,7 +161,7 @@ function MarketRow({ market, onStatus }: { market: Market; onStatus: (s: string)
           </Button>
           {confirming ? (
             <ConfirmBox
-              text={`"${market.name}" será apagado de vez. As listas que usam esse mercado ficam sem mercado; as compras do histórico continuam com o nome dele.`}
+              text={`"${isolate(market.name)}" será apagado de vez. As listas que usam esse mercado ficam sem mercado; as compras do histórico continuam com o nome dele.`}
               yes="Sim, apagar o mercado"
               onYes={onDelete}
               onCancel={() => setConfirming(false)}

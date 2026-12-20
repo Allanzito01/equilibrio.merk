@@ -10,6 +10,8 @@ import type {
   PriceSummaryRow,
   Purchase,
   PurchaseItem,
+  ShareOwnerOp,
+  ShareStatus,
   ShoppingList,
   Unit,
 } from '../api-types';
@@ -69,7 +71,16 @@ export interface ListsBackend {
   priceSummary?(keys: string[]): Promise<ReadResult<PriceSummaryRow[]>>;
   /** Parte 3: até 8 nomes já comprados que começam com o texto. */
   itemSuggestions?(prefix: string): Promise<ReadResult<ItemSuggestion[]>>;
+  /**
+   * Parte 4: share.create / share.cancel, SOZINHAS e fora da fila (só com internet). O código do
+   * link vem só na resposta do share.create e não é guardado em lugar nenhum.
+   */
+  shareOp?(op: ShareOwnerOp): Promise<ShareOpResult>;
+  /** Parte 4: share_status(list_id) — o link mais recente da lista (null = nenhum). */
+  shareStatus?(listId: string): Promise<ReadResult<ShareStatus | null>>;
 }
+
+export type ShareOpResult = { kind: 'ok'; shareCode: string | null } | Exclude<SendResult, { kind: 'ok' }>;
 
 /* ---------- conversão das linhas (snake_case → camelCase) ---------- */
 
@@ -130,6 +141,8 @@ export function mapItem(r: Row): ListItem {
     deletedAt: strOrNull(r.deleted_at),
     createdAt: str(r.created_at),
     updatedAt: str(r.updated_at),
+    shopperMarked: r.shopper_marked === true,
+    shopperNickname: strOrNull(r.shopper_nickname),
   };
 }
 
@@ -200,6 +213,36 @@ function readRows<T>(data: unknown, error: unknown, status: number, map: (r: unk
   return { kind: 'ok', data: data.map(map).filter((x): x is T => x !== null) };
 }
 
+const LINK_STATUS = new Set(['active', 'cancelled', 'expired']);
+
+/** share_status → ShareStatus; formato estranho → null (a tela mostra "sem link"). */
+export function mapShareStatus(r: unknown): ShareStatus | null {
+  if (!isObject(r) || typeof r.id !== 'string' || !LINK_STATUS.has(String(r.status)) || typeof r.expiresAt !== 'string') return null;
+  const devices = (Array.isArray(r.devices) ? r.devices : []).flatMap((d) =>
+    isObject(d) && typeof d.createdAt === 'string'
+      ? [{ nickname: strOrNull(d.nickname), createdAt: d.createdAt, lastSeenAt: typeof d.lastSeenAt === 'string' ? d.lastSeenAt : d.createdAt }]
+      : [],
+  );
+  return {
+    id: r.id,
+    status: r.status as ShareStatus['status'],
+    expiresAt: r.expiresAt,
+    createdAt: str(r.createdAt),
+    cancelledAt: strOrNull(r.cancelledAt),
+    expiredAt: strOrNull(r.expiredAt),
+    sessions: Number.isSafeInteger(num(r.sessions)) ? num(r.sessions) : devices.length,
+    devices,
+  };
+}
+
+/** Resposta de share.create/share.cancel: o envelope da RPC + o código (só no create). */
+export function interpretShareRpc(data: unknown, error: { message?: string; code?: string } | null, status: number): ShareOpResult {
+  const result = interpretRpc(data, error, status);
+  if (result.kind !== 'ok') return result;
+  const code = (data as { shareCode?: unknown }).shareCode;
+  return { kind: 'ok', shareCode: typeof code === 'string' && /^[A-Za-z0-9_-]{43}$/.test(code) ? code : null };
+}
+
 /**
  * Interpreta a resposta da RPC (QA-17). Só descarta o que o servidor apontou como inválido;
  * todo o resto mantém a fila para tentar de novo.
@@ -227,7 +270,7 @@ export function interpretRpc(data: unknown, error: { message?: string; code?: st
 const COLUMNS = {
   shopping_lists: 'id, name, limit_cents, market_id, position, deleted_at, created_at, updated_at',
   list_sections: 'id, list_id, name, position, deleted_at, created_at, updated_at',
-  list_items: 'id, list_id, section_id, name, quantity, unit, price_cents, checked, position, deleted_at, created_at, updated_at',
+  list_items: 'id, list_id, section_id, name, quantity, unit, price_cents, checked, position, deleted_at, created_at, updated_at, shopper_marked, shopper_nickname',
   purchases: 'id, list_name, finished_at, total_cents, limit_cents, market_id, market_name, items',
   markets: 'id, name, note, position, created_at, updated_at',
 } as const;
@@ -308,6 +351,24 @@ export const supabaseListsBackend: ListsBackend = {
       return { kind: 'network' };
     }
   },
+  async shareOp(op) {
+    try {
+      const { data, error, status } = await getSupabase().rpc('apply_list_ops', { ops: [op] });
+      return interpretShareRpc(data, error, status);
+    } catch {
+      return { kind: 'network' };
+    }
+  },
+  async shareStatus(listId) {
+    try {
+      const { data, error, status } = await getSupabase().rpc('share_status', { list_id: listId });
+      if (status === 0 || navigator.onLine === false) return { kind: 'network' };
+      if (error) return { kind: 'unavailable' };
+      return { kind: 'ok', data: data === null ? null : mapShareStatus(data) };
+    } catch {
+      return { kind: 'network' };
+    }
+  },
   async refreshAuth() {
     try {
       const { data, error } = await getSupabase().auth.refreshSession();
@@ -345,6 +406,17 @@ export const mockListsBackend: ListsBackend = {
     if (navigator.onLine === false) return { kind: 'network' };
     const { mockItemSuggestions } = await import('../api-mock');
     const result = mockItemSuggestions(prefix);
+    return result.ok ? { kind: 'ok', data: result.data } : { kind: 'unavailable' };
+  },
+  async shareOp(op) {
+    if (navigator.onLine === false) return { kind: 'network' };
+    const { mockApplyListOps } = await import('../api-mock');
+    return interpretShareRpc(mockApplyListOps([op]), null, 200);
+  },
+  async shareStatus(listId) {
+    if (navigator.onLine === false) return { kind: 'network' };
+    const { mockShareStatus } = await import('../api-mock');
+    const result = mockShareStatus(listId);
     return result.ok ? { kind: 'ok', data: result.data } : { kind: 'unavailable' };
   },
 };

@@ -57,7 +57,7 @@ function Comparison({ content }: { content: ListContent }) {
       <div className="stack">
         <SyncStatus />
         <p className="muted">
-          Quanto a lista <strong>{list.name}</strong> custaria em cada mercado, pelo último preço que você pagou lá. É só uma
+          Quanto a lista <strong><bdi>{list.name}</bdi></strong> custaria em cada mercado, pelo último preço que você pagou lá. É só uma
           referência: <strong>confira no caixa</strong>.
         </p>
         {staleSince && (
@@ -88,7 +88,7 @@ function Comparison({ content }: { content: ListContent }) {
               {result.markets.map((m) => (
                 <li key={m.marketId} className={m.cheapest ? 'card compare compare--best' : 'card compare'}>
                   <div className="row row--between">
-                    <p className="compare__name">{m.marketName}</p>
+                    <p className="compare__name"><bdi>{m.marketName}</bdi></p>
                     {m.cheapest && (
                       <Badge variant="success">
                         <IconCheck width={16} height={16} aria-hidden="true" /> Mais barato
@@ -117,7 +117,7 @@ function Comparison({ content }: { content: ListContent }) {
               {result.items.map(({ item, best }) => (
                 <li key={item.id} className="compare-items__row">
                   <div>
-                    <p className="compare-items__name">{item.name}</p>
+                    <p className="compare-items__name"><bdi>{item.name}</bdi></p>
                     <p className="meta">
                       {formatQuantity(item.quantity)} {UNIT_LABEL[item.unit]}
                       {best ? ` · ${formatUnitPrice(best.unitPriceCents, best.baseUnit)}` : ''}
@@ -126,7 +126,7 @@ function Comparison({ content }: { content: ListContent }) {
                   <div className="compare-items__best">
                     {best ? (
                       <>
-                        <span className="compare-items__market">{best.marketName}</span>
+                        <span className="compare-items__market"><bdi>{best.marketName}</bdi></span>
                         <strong>{formatBRL(best.lineCents)}</strong>
                       </>
                     ) : (

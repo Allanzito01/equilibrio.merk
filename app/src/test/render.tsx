@@ -5,9 +5,9 @@ import { COOKIE_NOTICE_KEY } from '../components/CookieNotice';
 import { NOTICE_VERSION } from '../lib/legal';
 import type { LoginOutput, ProfileSummary } from '../lib/api-types';
 import type { AuthBackend } from '../lib/auth-backend';
-import { interpretRpc, type FetchResult, type ListsBackend, type ReadResult, type SendResult } from '../lib/lists/backend';
+import { interpretRpc, type FetchResult, type ListsBackend, type ReadResult, type SendResult, type ShareOpResult } from '../lib/lists/backend';
 import { ListsBackendContext } from '../lib/lists/context';
-import type { ItemSuggestion, ListOp, ListsSnapshot, PriceSummaryRow } from '../lib/api-types';
+import type { ItemSuggestion, ListOp, ListsSnapshot, PriceSummaryRow, ShareOwnerOp, ShareStatus } from '../lib/api-types';
 import { applyOps, emptySnapshot, MAX_ROWS_PER_BATCH, type OpError } from '../lib/lists/ops';
 import { priceSummaryFrom, ReadInputError, suggestionsFrom } from '../lib/lists/prices';
 import { RouterProvider } from '../lib/router';
@@ -46,7 +46,30 @@ export class FakeListsBackend implements ListsBackend {
   summaryCalls: string[][] = [];
   suggestCalls: string[] = [];
   readsFail = false;
+  /** Parte 4: o link da lista (um só, para os testes) e as ops de link enviadas. */
+  share: ShareStatus | null = null;
+  shareCalls: ShareOwnerOp[] = [];
+  shareCodes = 0;
   constructor(public snapshot: ListsSnapshot = emptySnapshot()) {}
+  async shareOp(op: ShareOwnerOp): Promise<ShareOpResult> {
+    if (this.offline) return { kind: 'network' };
+    this.shareCalls.push(op);
+    const now = new Date().toISOString();
+    if (op.op === 'share.cancel') {
+      if (this.share?.status === 'active') this.share = { ...this.share, status: 'cancelled', cancelledAt: now, sessions: 0, devices: [] };
+      return { kind: 'ok', shareCode: null };
+    }
+    if (!this.snapshot.lists.some((l) => l.id === op.listId && !l.deletedAt)) {
+      return { kind: 'rejected', code: 'not_found', message: 'Lista não encontrada.', opIndex: 0 };
+    }
+    this.shareCodes += 1;
+    this.share = { id: op.id, status: 'active', expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(), createdAt: now, cancelledAt: null, expiredAt: null, sessions: 0, devices: [] };
+    return { kind: 'ok', shareCode: `codigo-de-teste-${String(this.shareCodes).padStart(27, '0')}` };
+  }
+  async shareStatus(): Promise<ReadResult<ShareStatus | null>> {
+    if (this.offline) return { kind: 'network' };
+    return { kind: 'ok', data: this.share };
+  }
   async fetchAll(): Promise<FetchResult> {
     if (this.offline) return { kind: 'network' as const };
     const { pricePoints: _p, ...rest } = this.snapshot; // o select não traz os preços pagos

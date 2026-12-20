@@ -364,7 +364,7 @@ describe('Lixeira e histórico', () => {
     const items = await screen.findByRole('list', { name: 'Itens' });
     expect(items).toHaveTextContent(/Arroz.*apagado de vez em 30 dias/);
     await userEvent.click(screen.getByRole('button', { name: 'Restaurar Arroz' }));
-    expect(await screen.findByText('"Arroz" foi restaurado.')).toBeInTheDocument();
+    expect(await screen.findByText('"\u2068Arroz\u2069" foi restaurado.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Esvaziar lixeira' }));
     await userEvent.click(screen.getByRole('button', { name: 'Sim, esvaziar a lixeira' }));
     expect(await screen.findByText('A lixeira está vazia.')).toBeInTheDocument();

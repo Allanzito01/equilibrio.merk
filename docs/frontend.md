@@ -80,6 +80,7 @@ Rotas em `src/routes.ts`; o id vai na query (`useSearchParam`), exceto `/listas/
 | `/`, `/conta`, `/trocar-senha` | Início (Minhas listas), Minha conta, Trocar senha | logado |
 | `/lista?id=…`, `/lixeira`, `/historico`, `/compra?id=…` | Lista, Lixeira, Histórico de compras, Detalhe da compra | logado |
 | `/mercados`, `/listas/:id/comparar` | Meus mercados, Comparar mercados (Parte 3) | logado |
+| `/compartilhada#c=…` | Lista compartilhada — tela de quem recebe o link (Parte 4) | público (sem login) |
 | `/admin` | Painel do administrador (ativar, desativar, senha provisória, recusar cadastro / excluir conta) | só papel `admin` |
 
 Guardas (`src/lib/access.ts`, testadas em `access.test.ts`): sem login → `/entrar`;
@@ -261,6 +262,61 @@ Contrato: [`plano-parte-3.md`](plano-parte-3.md) (D1–D9) e [`api.md`](api.md#m
   `pages/lists/p3-pages.test.tsx`; E2E `flows` (último preço → comparar → Usar → sugestão →
   finalizar em outro mercado → Meus mercados) e `a11y` (mercados, sugestões, editor, finalizar e
   comparar, claro e escuro). Capturas 390 px: `docs/design/p3/` (`screenshots-p3`).
+
+## Lista compartilhada por link (Parte 4)
+
+Contrato: `docs/api.md` ("Link compartilhado (Parte 4)"); decisões em `docs/plano-parte-4.md`.
+
+- **Dono** (`pages/lists/SharePanel.tsx`, cartão "Compartilhar a lista" na tela da lista): gerar link
+  (só com internet; com alterações na fila, a fila é enviada antes), **Copiar link**, **Enviar…**
+  (`navigator.share`, só onde existe), validade, **Gerar outro link** e **Cancelar link** (com
+  confirmação), aparelhos que abriram (`share_status`: apelido, quando abriu, último acesso; até 5) e o
+  aviso "Quem tiver o link pode ver e alterar esta lista". As operações `share.create`/`share.cancel`
+  vão sozinhas para `apply_list_ops` (`ListsStore.createShare/cancelShare`), **fora da fila offline**.
+- **O código aparece uma vez só:** fica no estado do painel (memória) e some ao fechar; nunca vai para
+  `localStorage`, cache do store, log ou URL de navegação (um teste confere o `localStorage`).
+- **Marcas:** itens com `shopper_marked` mostram "alterado por <apelido>" / "alterado pelo comprador"
+  (`lib/share/owner.ts`). Qualquer alteração do dono no item limpa a marca (mesma regra no banco e no
+  simulado, `stampItems` em `ops.ts`).
+- **Atualização a cada 10 s** (`useSharePolling`): só com link ativo, tela aberta, aba visível e
+  internet; relê a lista (`store.refresh`) e o `share_status`. Do lado de quem recebe, o mesmo intervalo
+  com `share.read` (limite do servidor: 60/min por sessão).
+- **Quem recebe** (`pages/shared/SharedListPage.tsx`, rota pública `/compartilhada`): `main.tsx`
+  chama `captureShareCode()` antes de renderizar — lê `#c=`, guarda o código **só em memória** e apaga
+  o fragmento com `history.replaceState` (código malformado vira "link inválido"). Mostra o
+  `aviso-comprador-link` (texto exato de `docs/legal/avisos.md` §5), apelido opcional (≤ 30),
+  confirmação de 18+, links para Termos/Política e "Fale com o administrador". Depois, `share.open`
+  devolve o token da sessão (guardado em `equilibrio-merk-shared-session`; o código não).
+- **Tela enxuta:** reaproveita `ListScreen` em `mode="shopper"` — marcar, preço, quantidade/unidade,
+  incluir e mandar para a lixeira; sem histórico, mercados, último preço, sublistas novas, ajustes da
+  lista ou finalizar. Aviso "avise quem enviou a lista para finalizar a compra", mercado e validade.
+- **Fila offline própria:** um `ListsStore` com chaves próprias (`SHOPPER_KEYS`:
+  `equilibrio-merk-shared-cache|queue|prices`) e backend `lib/share/backend.ts` (`share.ops`/`read`),
+  então valem as mesmas regras QA-17/26/28 (descarta só a operação apontada, bisseção do 400, lotes
+  grandes divididos). `share_expired`/sessão inválida → a fila é apagada e a tela diz "Este link não
+  vale mais", com quantas alterações não foram enviadas. **Sair desta lista** chama `share.leave` e
+  apaga tudo do aparelho.
+- **Cliente:** `lib/share/client.ts` chama a função `share` só com a chave pública (sem JWT de
+  usuário), `credentials: 'omit'`, `cache: 'no-store'`, `referrerPolicy: 'no-referrer'`.
+  `Referrer-Policy: no-referrer` já é global (`public/_headers` + `<meta name="referrer">` no
+  `index.html`), então vale também nesta rota.
+- **Modo simulado:** `share.*` em `mockApplyListOps`, `mockShareStatus` e `mockShareCall` com as
+  mesmas regras (20 links/dia, 5 aparelhos, gerar de novo cancela o anterior, finalizar expira, apagar
+  cancela, só `item.create/update/delete` sem `position`). O código fica em texto no banco simulado
+  (só no modo simulado). A "ana" já tem um link ativo na "Compra do mês" com a "Maria" e duas marcas;
+  o aviso "Modo de teste" tem o botão **Abrir o link de exemplo do comprador** (import dinâmico, fora
+  do pacote de produção).
+- **Nomes isolados (QA-39):** nome de item, sublista, lista, mercado e apelido aparecem em `<bdi>` em
+  todas as telas (inclusive "alterado por <apelido>"); dentro de frases (avisos de status,
+  confirmações) vão entre FSI/PDI com `isolate()` de `ops.ts`. Assim uma marca de direção no nome
+  (U+202E etc.) não vira o texto ao lado. O apelido sai do aparelho já sem essas marcas (`BIDI_MARKS`).
+- **Nomes limpos na fila do comprador (QA-40):** a fila de quem recebe usa o mesmo `ListsStore.mutate`
+  do dono, então toda op entra com `withCleanNames` (`\u0000` e surrogate solto viram espaço); um
+  400/413/422 fora do envelope segue as regras QA-26/28 (`bad_request` → bisseção).
+- **Testes:** `lib/share/share-mock|session.test.ts`, `pages/shared/p4-pages.test.tsx`; E2E `flows`
+  (dono gera → comprador abre e marca → dono vê a marca → dono cancela → comprador vê "não vale mais")
+  e `a11y` (painel, aviso, lista e saída, claro e escuro). Capturas 390 px: `docs/design/p4/`
+  (`screenshots-p4`).
 
 ## API (Edge Functions)
 

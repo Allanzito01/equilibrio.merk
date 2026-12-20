@@ -21,6 +21,8 @@ export const ERROR_TEXT: Record<ApiErrorCode, string> = {
   limit_reached: 'Você chegou ao limite permitido.',
   nothing_checked: 'Marque pelo menos 1 item antes de finalizar a compra.',
   batch_too_large: 'Alterações demais de uma vez. Tente de novo em partes.',
+  share_full: 'Este link já foi aberto em muitos aparelhos.',
+  share_expired: 'Este link não vale mais.',
   internal: 'Algo deu errado do nosso lado. Tente de novo em instantes.',
 };
 

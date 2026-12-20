@@ -304,7 +304,7 @@ test('listas: criar → sublista → itens → marcar → limite muda de cor →
   await page.goto('/lixeira');
   await expect(page.getByRole('list', { name: 'Itens' })).toContainText('Carvão');
   await page.getByRole('button', { name: 'Restaurar Carvão' }).click();
-  await expect(page.getByText('"Carvão" foi restaurado.')).toBeVisible();
+  await expect(page.getByText('"\u2068Carvão\u2069" foi restaurado.')).toBeVisible();
   await page.goto('/');
   await page.getByRole('list', { name: 'Minhas listas' }).getByRole('link', { name: /Churrasco/ }).click();
   await expect(page.getByRole('checkbox', { name: /Carvão/ })).toBeVisible();
@@ -403,4 +403,50 @@ test('mercados: último preço na lista → comparar mercados → "Usar" → sug
   await expect(page.getByRole('list', { name: 'Mercados' })).toContainText('Feira livre');
   await expect(page.getByText('4 de 30')).toBeVisible();
   expect(problems).toEqual([]);
+});
+
+test('lista compartilhada: dono gera → comprador abre e marca → dono vê a marca → dono cancela → comprador vê "não vale mais"', async ({ page, context }) => {
+  const problems = collectProblems(page);
+  await loginOk(page, 'ana', PASS);
+  await page.getByRole('list', { name: 'Minhas listas' }).getByRole('link', { name: /Feira de sábado/ }).click();
+  await expect(page.getByTestId('share-status')).toHaveText('Esta lista ainda não tem link.');
+  await page.getByRole('button', { name: 'Compartilhar' }).click();
+  const panel = page.getByRole('region', { name: 'Compartilhar a lista' });
+  await expect(panel.getByText('Quem tiver o link pode ver e alterar esta lista')).toBeVisible();
+  await panel.getByRole('button', { name: 'Gerar link' }).click();
+  const url = await panel.getByLabel('Link da lista').inputValue();
+  expect(url).toMatch(/\/compartilhada#c=[A-Za-z0-9_-]{43}$/);
+  await expect(page.getByTestId('share-status')).toContainText('Link ativo');
+
+  // Quem recebe o link: outra aba, sem login (o fragmento sai da barra na hora).
+  const buyer = await context.newPage();
+  const buyerProblems = collectProblems(buyer);
+  await skipCookieNotice(buyer);
+  await buyer.goto(url);
+  await expect(buyer.getByRole('heading', { name: 'Você recebeu uma lista de compras' })).toBeVisible();
+  await expect(buyer).toHaveURL(/\/compartilhada$/);
+  await buyer.getByLabel('Apelido (opcional)').fill('Joana');
+  await buyer.getByRole('checkbox', { name: 'Tenho 18 anos ou mais.' }).check();
+  await buyer.getByRole('button', { name: 'Continuar' }).click();
+  await expect(buyer.getByRole('heading', { name: 'Feira de sábado', level: 1 })).toBeVisible();
+  await expect(buyer.getByText(/avise quem enviou a lista para finalizar a compra/)).toBeVisible();
+  await expect(buyer.getByRole('button', { name: 'Finalizar compra' })).toHaveCount(0);
+  await buyer.getByRole('checkbox', { name: /Tomate/ }).check();
+  await expect(buyer.getByText(/Salvando/)).toHaveCount(0);
+
+  // O dono vê a marca (busca a cada 10 s com o link ativo) e o aparelho com o apelido.
+  await expect(page.getByTestId('shopper-mark')).toHaveText('alterado por Joana', { timeout: 15_000 });
+  await expect(page.getByRole('checkbox', { name: /Tomate/ })).toBeChecked();
+  await expect(panel.getByText('Aparelhos que abriram (1 de 5)')).toBeVisible();
+  await expect(panel.getByRole('listitem')).toContainText('Joana');
+
+  // O dono cancela: o comprador perde o acesso na próxima leitura (10 s).
+  await panel.getByRole('button', { name: 'Cancelar link' }).click();
+  await panel.getByRole('button', { name: 'Sim, cancelar o link' }).click();
+  await expect(page.getByTestId('share-status')).toContainText('cancelado');
+  await expect(buyer.getByText('Este link não vale mais')).toBeVisible({ timeout: 15_000 });
+  await expect(buyer.getByText(/O link foi cancelado ou expirou/)).toBeVisible();
+  expect(await buyer.evaluate(() => localStorage.getItem('equilibrio-merk-shared-session'))).toBeNull();
+  expect(problems).toEqual([]);
+  expect(buyerProblems).toEqual([]);
 });
