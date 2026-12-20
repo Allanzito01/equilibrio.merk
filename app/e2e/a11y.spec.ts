@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { ADMIN_PASS, PASS, loginOk } from './support/helpers';
+import { ADMIN_PASS, PASS, loginOk, skipCookieNotice } from './support/helpers';
 
 // Acessibilidade (axe, regras WCAG 2.x A/AA): nenhuma violação séria ou crítica.
 async function audit(page: Page, label: string) {
@@ -50,6 +50,32 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.getByRole('tab', { name: /Mensagens/ }).click();
       await page.getByLabel('Sua resposta', { exact: true }).first().waitFor();
       await audit(page, 'admin/mensagens');
+    });
+
+    test('listas: início, tela da lista (editar item, finalizar), lixeira, histórico e compra', async ({ page }) => {
+      await skipCookieNotice(page); // o aviso já é auditado nas telas públicas
+      await loginOk(page, 'ana', PASS);
+      await page.getByRole('list', { name: 'Minhas listas' }).waitFor();
+      await page.getByRole('button', { name: 'Opções da lista Compra do mês' }).click();
+      await audit(page, 'início/listas');
+      await page.getByRole('list', { name: 'Minhas listas' }).getByRole('link', { name: /Compra do mês/ }).click();
+      await page.getByRole('region', { name: 'Total da compra' }).waitFor();
+      await audit(page, 'lista');
+      await page.getByRole('button', { name: 'Editar Arroz 5 kg' }).click();
+      await page.getByRole('button', { name: 'Finalizar compra' }).click();
+      await page.getByRole('radio', { name: 'Encerrar a lista' }).check();
+      await audit(page, 'lista/editar item + finalizar');
+      await page.getByRole('button', { name: 'Apagar sublista Limpeza' }).click();
+      await page.goto('/lixeira');
+      await page.getByRole('list', { name: 'Sublistas' }).waitFor();
+      await page.getByRole('button', { name: 'Esvaziar lixeira' }).click();
+      await audit(page, 'lixeira');
+      await page.goto('/historico');
+      await page.getByRole('list', { name: 'Compras finalizadas' }).waitFor();
+      await audit(page, 'histórico');
+      await page.getByRole('list', { name: 'Compras finalizadas' }).getByRole('link').first().click();
+      await page.getByRole('list', { name: 'Itens da compra' }).waitFor();
+      await audit(page, 'compra');
     });
 
     test('mensagens de erro e confirmação de exclusão', async ({ page }) => {

@@ -1,4 +1,4 @@
-import type { AdminMessage, AdminUser, AuditEntry, AuditEvent } from './api-types';
+import type { AdminMessage, AdminUser, AuditEntry, AuditEvent, ListItem, ListsSnapshot, Unit } from './api-types';
 
 /*
  * "Banco" do modo SIMULADO (VITE_API_MOCK=true, só fora de produção). Guardado no
@@ -27,6 +27,61 @@ export interface MockDb {
   audit: MockAuditEntry[];
   failures: Record<string, { count: number; lockedUntil: number }>;
   seq: number;
+  /** Parte 2: listas, sublistas, itens e compras de cada usuário (chave = id do usuário). */
+  lists: Record<string, ListsSnapshot>;
+}
+
+export const ANA_ID = '00000000-0000-4000-8000-000000000002';
+export const SAMPLE_LIST_ID = '30000000-0000-4000-8000-000000000001';
+
+/** Listas de exemplo da conta "ana" (dados fictícios). */
+export function seedAnaLists(): ListsSnapshot {
+  const at = '2026-12-18T10:00:00.000Z';
+  const row = { deletedAt: null, createdAt: at, updatedAt: at };
+  const L1 = SAMPLE_LIST_ID;
+  const L2 = '30000000-0000-4000-8000-000000000002';
+  const S1 = '31000000-0000-4000-8000-000000000001';
+  const S2 = '31000000-0000-4000-8000-000000000002';
+  let n = 0;
+  const item = (listId: string, sectionId: string | null, name: string, quantity: number, unit: Unit, priceCents: number | null, checked = false): ListItem => {
+    n += 1;
+    return { ...row, id: `32000000-0000-4000-8000-${String(n).padStart(12, '0')}`, listId, sectionId, name, quantity, unit, priceCents, checked, position: n };
+  };
+  return {
+    lists: [
+      { ...row, id: L1, name: 'Compra do mês', limitCents: 30000, position: 0 },
+      { ...row, id: L2, name: 'Feira de sábado', limitCents: null, position: 1 },
+    ],
+    sections: [
+      { ...row, id: S1, listId: L1, name: 'Limpeza', position: 0 },
+      { ...row, id: S2, listId: L1, name: 'Padaria', position: 1 },
+    ],
+    items: [
+      item(L1, null, 'Arroz 5 kg', 1, 'pacote', 2490, true),
+      item(L1, null, 'Feijão carioca 1 kg', 2, 'pacote', 899),
+      item(L1, S1, 'Sabão líquido 3 L', 1, 'un', 4290, true),
+      item(L1, S1, 'Detergente 500 ml', 5, 'un', 249),
+      item(L1, S1, 'Esponja', 1, 'pacote', null),
+      item(L1, S2, 'Pão francês', 0.5, 'kg', 1790),
+      item(L1, S2, 'Ovos', 1, 'duzia', 1290),
+      item(L2, null, 'Tomate', 1.2, 'kg', 899),
+      item(L2, null, 'Banana', 1, 'duzia', null),
+    ],
+    purchases: [
+      {
+        id: '33000000-0000-4000-8000-000000000001',
+        listName: 'Compra do mês',
+        finishedAt: '2026-11-21T15:30:00.000Z',
+        totalCents: 8178,
+        limitCents: 30000,
+        items: [
+          { name: 'Arroz 5 kg', section: null, quantity: 1, unit: 'pacote', price_cents: 2390, line_cents: 2390 },
+          { name: 'Sabão líquido 3 L', section: 'Limpeza', quantity: 1, unit: 'un', price_cents: 4190, line_cents: 4190 },
+          { name: 'Pão francês', section: 'Padaria', quantity: 1, unit: 'kg', price_cents: 1598, line_cents: 1598 },
+        ],
+      },
+    ],
+  };
 }
 
 function seed(): MockDb {
@@ -58,13 +113,18 @@ function seed(): MockDb {
     ],
     failures: {},
     seq: 100,
+    lists: { [ANA_ID]: seedAnaLists() },
   };
 }
 
 export function loadDb(): MockDb {
   try {
     const raw = localStorage.getItem(DB_KEY);
-    if (raw) return JSON.parse(raw) as MockDb;
+    if (raw) {
+      const db = JSON.parse(raw) as MockDb;
+      db.lists ??= { [ANA_ID]: seedAnaLists() }; // banco salvo antes da Parte 2
+      return db;
+    }
   } catch {
     /* recomeça */
   }

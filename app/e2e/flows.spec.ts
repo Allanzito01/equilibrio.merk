@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { ADMIN_PASS, PASS, collectProblems, login, loginOk, logout, skipCookieNotice } from './support/helpers';
 
 // Fluxos principais da Parte 1 no build "e2e" (API simulada no navegador, mesma CSP).
@@ -223,4 +223,121 @@ test('Termos e Política abrem sem login e o link interno funciona', async ({ pa
   await expect(page.getByText('NOTA PARA O DONO')).toHaveCount(0);
   await page.goto('/politica');
   await expect(page.getByRole('heading', { name: 'Política de Privacidade', level: 1 })).toBeVisible();
+});
+
+/* ===== Parte 2 — listas ===== */
+
+async function editItem(page: Page, name: string, fields: { quantity?: string; unit?: string; price?: string }) {
+  await page.getByRole('button', { name: `Editar ${name}` }).click();
+  const form = page.getByRole('form', { name: `Editar o item ${name}` });
+  if (fields.unit) await form.getByLabel('Unidade', { exact: true }).selectOption(fields.unit);
+  if (fields.quantity) await form.getByLabel('Quantidade', { exact: true }).fill(fields.quantity);
+  if (fields.price) await form.getByLabel('Preço por unidade (R$)').fill(fields.price);
+  await form.getByRole('button', { name: 'Salvar item' }).click();
+  await expect(form).toHaveCount(0);
+}
+
+async function setLimit(page: Page, value: string) {
+  await page.getByRole('button', { name: 'Editar nome e limite' }).click();
+  await page.getByLabel('Limite de gasto (R$)').fill(value);
+  await page.getByRole('button', { name: 'Salvar lista' }).click();
+}
+
+test('listas: criar → sublista → itens → marcar → limite muda de cor → finalizar (reaproveitar) → histórico → lixeira/restaurar', async ({ page }) => {
+  const problems = collectProblems(page);
+  await loginOk(page, 'ana', PASS);
+  await expect(page.getByRole('heading', { name: 'Minhas listas' })).toBeVisible();
+
+  await page.getByLabel('Nova lista').fill('Churrasco');
+  await page.getByRole('button', { name: 'Criar lista' }).click();
+  await page.getByRole('list', { name: 'Minhas listas' }).getByRole('link', { name: /Churrasco/ }).click();
+  await expect(page.getByRole('heading', { name: 'Churrasco', level: 1 })).toBeVisible();
+  await setLimit(page, '120');
+
+  await page.getByLabel('Nova sublista').fill('Carnes');
+  await page.getByRole('button', { name: 'Criar sublista' }).click();
+  await expect(page.getByRole('button', { name: 'Carnes', expanded: true })).toBeVisible();
+
+  await page.getByLabel('Adicionar item').fill('Picanha');
+  await page.getByLabel('Em qual sublista').selectOption({ label: 'Carnes' });
+  await page.getByRole('button', { name: 'Adicionar', exact: true }).click();
+  await page.getByLabel('Adicionar item').fill('Carvão');
+  await page.getByLabel('Em qual sublista').selectOption({ label: 'Sem sublista' });
+  await page.getByRole('button', { name: 'Adicionar', exact: true }).click();
+
+  await editItem(page, 'Picanha', { unit: 'kg', quantity: '1,2', price: '69,90' });
+  await editItem(page, 'Carvão', { price: '25' });
+  await expect(page.getByText('1,2 kg × R$ 69,90')).toBeVisible();
+  await expect(page.getByTestId('estimate-value')).toHaveText('R$ 108,88');
+
+  const footer = page.getByRole('region', { name: 'Total da compra' });
+  await page.getByRole('checkbox', { name: /Carvão/ }).check();
+  await expect(page.getByTestId('total-value')).toHaveText('R$ 25,00');
+  await expect(footer).toContainText('20% do limite — dentro do limite');
+  await expect(footer).toHaveClass(/total-footer--ok/);
+  await page.getByRole('checkbox', { name: /Picanha/ }).check();
+  await expect(footer).toContainText('90% do limite — perto do limite');
+  await expect(footer).toHaveClass(/total-footer--warning/);
+  await setLimit(page, '100');
+  await expect(footer).toContainText('108% do limite — acima do limite');
+  await expect(footer).toHaveClass(/total-footer--over/);
+
+  await page.getByRole('button', { name: 'Finalizar compra' }).click();
+  await expect(page.getByRole('radio', { name: 'Reaproveitar a lista' })).toBeChecked();
+  await page.getByRole('button', { name: 'Confirmar e finalizar' }).click();
+  await expect(page).toHaveURL(/\/compra\?id=/);
+  await expect(page.getByText('Total R$ 108,88')).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Itens da compra' })).toContainText('Picanha');
+
+  await page.goto('/historico');
+  await expect(page.getByRole('list', { name: 'Compras finalizadas' }).getByRole('link', { name: /Churrasco/ })).toContainText('R$ 108,88');
+
+  // reaproveitada: itens voltam desmarcados e sem preço
+  await page.goto('/');
+  await page.getByRole('list', { name: 'Minhas listas' }).getByRole('link', { name: /Churrasco/ }).click();
+  await expect(page.getByRole('checkbox', { name: /Picanha/ })).not.toBeChecked();
+  await expect(page.getByText('1,2 kg · sem preço')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Editar Carvão' }).click();
+  await page.getByRole('button', { name: 'Apagar item' }).click();
+  await expect(page.getByRole('checkbox', { name: /Carvão/ })).toHaveCount(0);
+  await page.goto('/lixeira');
+  await expect(page.getByRole('list', { name: 'Itens' })).toContainText('Carvão');
+  await page.getByRole('button', { name: 'Restaurar Carvão' }).click();
+  await expect(page.getByText('"Carvão" foi restaurado.')).toBeVisible();
+  await page.goto('/');
+  await page.getByRole('list', { name: 'Minhas listas' }).getByRole('link', { name: /Churrasco/ }).click();
+  await expect(page.getByRole('checkbox', { name: /Carvão/ })).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
+test('listas sem internet: alterações ficam na fila, finalizar é bloqueado e tudo é enviado quando a conexão volta', async ({ page, context }) => {
+  await loginOk(page, 'ana', PASS);
+  await page.getByRole('list', { name: 'Minhas listas' }).getByRole('link', { name: /Compra do mês/ }).click();
+  await expect(page.getByRole('checkbox', { name: /Feijão carioca/ })).toBeVisible();
+
+  await context.setOffline(true);
+  await page.getByLabel('Adicionar item').fill('Leite');
+  await page.getByRole('button', { name: 'Adicionar', exact: true }).click();
+  await page.getByRole('checkbox', { name: /Feijão carioca/ }).check();
+  await expect(page.getByText('Sem internet — 2 alterações aguardando envio')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Finalizar compra' }).click();
+  await expect(page.getByText('Para finalizar a compra é preciso estar com internet.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Confirmar e finalizar' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Cancelar' }).click();
+
+  // sair com fila pendente: avisa antes
+  await page.getByRole('link', { name: 'Voltar' }).click();
+  await page.getByRole('button', { name: 'Sair' }).click();
+  await expect(page.getByText(/Há 2 alterações das suas listas que ainda não foram enviadas/)).toBeVisible();
+  await page.getByRole('button', { name: 'Cancelar' }).click();
+
+  await context.setOffline(false);
+  await expect(page.getByText(/Sem internet/)).toHaveCount(0);
+  await expect(page.getByText(/aguardando envio|Salvando/)).toHaveCount(0);
+  await page.reload();
+  await page.getByRole('list', { name: 'Minhas listas' }).getByRole('link', { name: /Compra do mês/ }).click();
+  await expect(page.getByRole('checkbox', { name: /Leite/ })).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: /Feijão carioca/ })).toBeChecked();
 });

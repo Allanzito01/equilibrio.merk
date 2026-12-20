@@ -20,6 +20,9 @@ export function readVersion(md: string): string | null {
   return /\*\*Versão:\*\*\s*([0-9][0-9.]*)/.exec(md)?.[1] ?? null;
 }
 
+/** Versão de docs/legal/avisos.md: mudou a versão, o aviso de cookies aparece de novo. */
+export const NOTICE_VERSION: string = readVersion(avisosMd) ?? '1.0';
+
 /** Versão dos Termos enviada no cadastro (termsVersion) — sempre a do arquivo publicado. */
 export const TERMS_VERSION: string = readVersion(termosMd) ?? '1.0';
 

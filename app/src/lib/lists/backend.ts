@@ -1,0 +1,199 @@
+import { isMockEnabled } from '../api';
+import type { ApplyOpsResponse, ListItem, ListOp, ListSection, ListsSnapshot, Purchase, PurchaseItem, ShoppingList } from '../api-types';
+import { isUnit } from './money';
+import { getSupabase } from '../supabase';
+
+/*
+ * Onde as listas moram no servidor. Leitura: select nas 4 tabelas (o RLS só devolve as do
+ * próprio usuário). Escrita: SÓ pela RPC apply_list_ops. O modo simulado usa api-mock.
+ */
+
+export type FetchResult = { kind: 'ok'; snapshot: ListsSnapshot } | { kind: 'network' } | { kind: 'error'; message: string };
+
+export type SendResult =
+  | { kind: 'ok' }
+  /** Sem conexão/servidor fora: nada foi aplicado; tentar de novo depois. */
+  | { kind: 'network' }
+  /** O servidor recusou uma op do lote (envelope ok:false): nada foi aplicado. */
+  | { kind: 'rejected'; code: string; message: string; opIndex: number }
+  /** Resposta fora do envelope (erro do PostgREST etc.): nada foi aplicado. */
+  | { kind: 'failed'; message: string };
+
+export interface ListsBackend {
+  fetchAll(): Promise<FetchResult>;
+  send(ops: ListOp[]): Promise<SendResult>;
+}
+
+/* ---------- conversão das linhas (snake_case → camelCase) ---------- */
+
+type Row = Record<string, unknown>;
+
+const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+const strOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+const num = (v: unknown): number => (typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : Number.NaN);
+const intOrNull = (v: unknown): number | null => (v === null || v === undefined ? null : num(v));
+
+export function mapList(r: Row): ShoppingList {
+  return {
+    id: str(r.id),
+    name: str(r.name),
+    limitCents: intOrNull(r.limit_cents),
+    position: num(r.position) || 0,
+    deletedAt: strOrNull(r.deleted_at),
+    createdAt: str(r.created_at),
+    updatedAt: str(r.updated_at),
+  };
+}
+
+export function mapSection(r: Row): ListSection {
+  return {
+    id: str(r.id),
+    listId: str(r.list_id),
+    name: str(r.name),
+    position: num(r.position) || 0,
+    deletedAt: strOrNull(r.deleted_at),
+    createdAt: str(r.created_at),
+    updatedAt: str(r.updated_at),
+  };
+}
+
+export function mapItem(r: Row): ListItem {
+  return {
+    id: str(r.id),
+    listId: str(r.list_id),
+    sectionId: strOrNull(r.section_id),
+    name: str(r.name),
+    quantity: num(r.quantity), // numeric pode chegar como texto
+    unit: isUnit(r.unit) ? r.unit : 'un',
+    priceCents: intOrNull(r.price_cents),
+    checked: r.checked === true,
+    position: num(r.position) || 0,
+    deletedAt: strOrNull(r.deleted_at),
+    createdAt: str(r.created_at),
+    updatedAt: str(r.updated_at),
+  };
+}
+
+function mapPurchaseItem(r: Row): PurchaseItem {
+  return {
+    name: str(r.name),
+    section: strOrNull(r.section),
+    quantity: num(r.quantity),
+    unit: isUnit(r.unit) ? r.unit : 'un',
+    price_cents: intOrNull(r.price_cents),
+    line_cents: num(r.line_cents) || 0,
+  };
+}
+
+export function mapPurchase(r: Row): Purchase {
+  return {
+    id: str(r.id),
+    listName: str(r.list_name),
+    finishedAt: str(r.finished_at),
+    totalCents: num(r.total_cents) || 0,
+    limitCents: intOrNull(r.limit_cents),
+    items: Array.isArray(r.items) ? (r.items as Row[]).map(mapPurchaseItem) : [],
+  };
+}
+
+/** Interpreta a resposta da RPC. `status` 0 ou 5xx de gateway = rede. */
+export function interpretRpc(data: unknown, error: { message?: string } | null, status: number): SendResult {
+  if (status === 0 || status === 502 || status === 503 || status === 504 || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+    return { kind: 'network' };
+  }
+  if (!error && data && typeof data === 'object') {
+    const body = data as ApplyOpsResponse;
+    if (body.ok === true) return { kind: 'ok' };
+    if (body.ok === false && body.error && typeof body.error.code === 'string') {
+      return {
+        kind: 'rejected',
+        code: body.error.code,
+        message: typeof body.error.message === 'string' ? body.error.message : '',
+        opIndex: typeof body.error.opIndex === 'number' ? body.error.opIndex : -1,
+      };
+    }
+  }
+  if (import.meta.env.DEV) console.warn('apply_list_ops: resposta fora do envelope', status, error?.message);
+  return { kind: 'failed', message: 'O servidor não aceitou as alterações.' };
+}
+
+const COLUMNS = {
+  shopping_lists: 'id, name, limit_cents, position, deleted_at, created_at, updated_at',
+  list_sections: 'id, list_id, name, position, deleted_at, created_at, updated_at',
+  list_items: 'id, list_id, section_id, name, quantity, unit, price_cents, checked, position, deleted_at, created_at, updated_at',
+  purchases: 'id, list_name, finished_at, total_cents, limit_cents, items',
+} as const;
+
+/** O Supabase limita cada select (padrão 1000 linhas): lê em páginas, ordenado por id. */
+export const PAGE_SIZE = 1000;
+
+type PageResult = { data: unknown[] | null; error: unknown; status: number };
+
+async function selectAll(table: keyof typeof COLUMNS): Promise<{ rows: Row[] } | { network: true } | { failed: true }> {
+  const rows: Row[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const page = (await getSupabase()
+      .from(table)
+      .select(COLUMNS[table])
+      .order('id', { ascending: true })
+      .range(from, from + PAGE_SIZE - 1)) as PageResult;
+    if (page.status === 0 || navigator.onLine === false) return { network: true };
+    if (page.error || !Array.isArray(page.data)) return { failed: true };
+    rows.push(...(page.data as Row[]));
+    if (page.data.length < PAGE_SIZE) return { rows };
+  }
+}
+
+export const supabaseListsBackend: ListsBackend = {
+  async fetchAll() {
+    try {
+      const results = await Promise.all([
+        selectAll('shopping_lists'),
+        selectAll('list_sections'),
+        selectAll('list_items'),
+        selectAll('purchases'),
+      ]);
+      if (results.some((r) => 'network' in r)) return { kind: 'network' };
+      const [lists, sections, items, purchases] = results.map((r) => ('rows' in r ? r.rows : null));
+      if (!lists || !sections || !items || !purchases) return { kind: 'error', message: 'Não foi possível carregar suas listas.' };
+      return {
+        kind: 'ok',
+        snapshot: {
+          lists: lists.map(mapList),
+          sections: sections.map(mapSection),
+          items: items.map(mapItem),
+          purchases: purchases.map(mapPurchase),
+        },
+      };
+    } catch {
+      return { kind: 'network' };
+    }
+  },
+  async send(ops) {
+    try {
+      const { data, error, status } = await getSupabase().rpc('apply_list_ops', { ops });
+      return interpretRpc(data, error, status);
+    } catch {
+      return { kind: 'network' };
+    }
+  },
+};
+
+/** Modo simulado: sem internet (navigator.onLine) = falha de rede, para o E2E offline valer. */
+export const mockListsBackend: ListsBackend = {
+  async fetchAll() {
+    if (navigator.onLine === false) return { kind: 'network' };
+    const { mockListsFetch } = await import('../api-mock');
+    const result = mockListsFetch();
+    return result.ok ? { kind: 'ok', snapshot: result.data } : { kind: 'error', message: result.error.message };
+  },
+  async send(ops) {
+    if (navigator.onLine === false) return { kind: 'network' };
+    const { mockApplyListOps } = await import('../api-mock');
+    return interpretRpc(mockApplyListOps(ops), null, 200);
+  },
+};
+
+export function defaultListsBackend(): ListsBackend {
+  return isMockEnabled() ? mockListsBackend : supabaseListsBackend;
+}

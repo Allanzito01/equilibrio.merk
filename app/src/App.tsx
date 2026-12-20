@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { ListsProvider } from './components/ListsProvider';
 import { LoadingScreen } from './components/LoadingScreen';
 import { Redirect } from './components/Redirect';
 import { decideAccess } from './lib/access';
@@ -27,9 +28,22 @@ export function App() {
     document.getElementById('conteudo')?.focus({ preventScroll: true });
   }, [path]);
 
-  if (!route) return <NotFoundPage />;
-  if (decision.kind === 'loading') return <LoadingScreen />;
-  if (decision.kind === 'redirect') return <Redirect to={decision.to} />;
-  const Page = route.component;
-  return <Page />;
+  const content = renderContent();
+  // Quem está logado tem as listas carregadas (e a fila offline) em qualquer tela.
+  if (state.status === 'signed_in') {
+    return (
+      <ListsProvider key={state.profile.username} username={state.profile.username}>
+        {content}
+      </ListsProvider>
+    );
+  }
+  return content;
+
+  function renderContent() {
+    if (!route) return <NotFoundPage />;
+    if (decision.kind === 'loading') return <LoadingScreen />;
+    if (decision.kind === 'redirect') return <Redirect to={decision.to} />;
+    const Page = route.component;
+    return <Page />;
+  }
 }

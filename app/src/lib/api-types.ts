@@ -14,6 +14,9 @@ export type ApiErrorCode =
   | 'weak_password'
   | 'username_taken'
   | 'must_change_password'
+  | 'not_found'
+  | 'limit_reached'
+  | 'nothing_checked'
   | 'internal';
 
 export interface ApiError {
@@ -138,3 +141,117 @@ export interface ContactInput {
   message: string;
   website: '';
 }
+
+/* ===== Parte 2 — listas (contrato: docs/plano-parte-2.md) ===== */
+
+export const UNITS = ['un', 'kg', 'g', 'L', 'ml', 'pacote', 'caixa', 'duzia', 'bandeja'] as const;
+export type Unit = (typeof UNITS)[number];
+
+/** Linhas das tabelas, já em camelCase no front (o banco usa snake_case). */
+export interface ShoppingList {
+  id: string;
+  name: string;
+  limitCents: number | null;
+  position: number;
+  deletedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ListSection {
+  id: string;
+  listId: string;
+  name: string;
+  position: number;
+  deletedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ListItem {
+  id: string;
+  listId: string;
+  sectionId: string | null;
+  name: string;
+  quantity: number;
+  unit: Unit;
+  /** Preço POR UNIDADE em centavos (null = sem preço). */
+  priceCents: number | null;
+  checked: boolean;
+  position: number;
+  deletedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Linha do retrato da compra (jsonb `purchases.items`, chaves em snake_case como no banco). */
+export interface PurchaseItem {
+  name: string;
+  section: string | null;
+  quantity: number;
+  unit: Unit;
+  price_cents: number | null;
+  line_cents: number;
+}
+
+export interface Purchase {
+  id: string;
+  listName: string;
+  finishedAt: string;
+  totalCents: number;
+  limitCents: number | null;
+  items: PurchaseItem[];
+}
+
+/** Tudo o que o usuário tem (leitura com select nas 4 tabelas). */
+export interface ListsSnapshot {
+  lists: ShoppingList[];
+  sections: ListSection[];
+  items: ListItem[];
+  purchases: Purchase[];
+}
+
+/** Operações da RPC apply_list_ops — todas idempotentes. */
+export type ListOp =
+  | { op: 'list.create'; id: string; name: string; limitCents?: number | null; position?: number }
+  | { op: 'list.update'; id: string; name?: string; limitCents?: number | null; position?: number }
+  | { op: 'list.delete'; id: string }
+  | { op: 'list.restore'; id: string }
+  | { op: 'section.create'; id: string; listId: string; name: string; position?: number }
+  | { op: 'section.update'; id: string; name?: string; position?: number }
+  | { op: 'section.delete'; id: string }
+  | { op: 'section.restore'; id: string }
+  | {
+      op: 'item.create';
+      id: string;
+      listId: string;
+      sectionId?: string | null;
+      name: string;
+      quantity: number;
+      unit: Unit;
+      priceCents?: number | null;
+      position?: number;
+    }
+  | {
+      op: 'item.update';
+      id: string;
+      sectionId?: string | null;
+      name?: string;
+      quantity?: number;
+      unit?: Unit;
+      priceCents?: number | null;
+      checked?: boolean;
+      position?: number;
+    }
+  | { op: 'item.delete'; id: string }
+  | { op: 'item.restore'; id: string }
+  | { op: 'list.finalize'; id: string; purchaseId: string; reuse: boolean }
+  | { op: 'purchase.delete'; id: string }
+  | { op: 'trash.empty' };
+
+export type ListOpErrorCode = 'invalid_input' | 'forbidden' | 'not_found' | 'limit_reached' | 'nothing_checked';
+
+/** Envelope devolvido pela RPC (sempre como dado, status 200). */
+export type ApplyOpsResponse =
+  | { ok: true; applied: number }
+  | { ok: false; error: { code: ListOpErrorCode; message: string; opIndex: number } };

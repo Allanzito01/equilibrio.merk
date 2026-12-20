@@ -1,0 +1,220 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it } from 'vitest';
+import { listPath, PATHS, purchasePath } from '../../lib/access';
+import type { ListOp, ListsSnapshot } from '../../lib/api-types';
+import { applyOps, emptySnapshot } from '../../lib/lists/ops';
+import { QUEUE_KEY } from '../../lib/lists/store';
+import { ANA, FakeListsBackend, renderApp } from '../../test/render';
+
+const id = (n: number) => `60000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const L = id(1);
+const S = id(2);
+
+function snapshot(ops: ListOp[]): ListsSnapshot {
+  return applyOps(emptySnapshot(), ops, { now: '2026-12-19T12:00:00.000Z' });
+}
+
+const sample = () =>
+  snapshot([
+    { op: 'list.create', id: L, name: 'Mercado', limitCents: 1000 },
+    { op: 'section.create', id: S, listId: L, name: 'Limpeza' },
+    { op: 'item.create', id: id(3), listId: L, name: 'Arroz', quantity: 1, unit: 'pacote', priceCents: 500 },
+    { op: 'item.create', id: id(4), listId: L, sectionId: S, name: 'Sabão', quantity: 2, unit: 'un', priceCents: 200 },
+  ]);
+
+function setOnline(value: boolean) {
+  Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => value });
+}
+
+afterEach(() => setOnline(true));
+
+describe('Minhas listas (início)', () => {
+  it('mostra as listas com resumo e cria uma nova', async () => {
+    const lists = new FakeListsBackend(sample());
+    renderApp(PATHS.home, { profile: ANA, lists });
+    const list = await screen.findByRole('list', { name: 'Minhas listas' });
+    expect(within(list).getByRole('link', { name: /Mercado/ })).toHaveTextContent('2 itens · 0 no carrinho · limite R$ 10,00');
+    expect(screen.queryByText('Suas listas chegam em breve')).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Criar lista' }));
+    expect(screen.getByText(/Dê um nome para a lista/)).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Nova lista'), 'Feira');
+    await userEvent.click(screen.getByRole('button', { name: 'Criar lista' }));
+    expect(await within(list).findByRole('link', { name: /Feira/ })).toBeInTheDocument();
+    await waitFor(() => expect(lists.snapshot.lists.map((l) => l.name)).toEqual(['Mercado', 'Feira']));
+    expect(screen.getByText('2 de 50')).toBeInTheDocument();
+  });
+
+  it('renomeia, define limite e apaga (vai para a lixeira)', async () => {
+    const lists = new FakeListsBackend(sample());
+    renderApp(PATHS.home, { profile: ANA, lists });
+    await userEvent.click(await screen.findByRole('button', { name: 'Opções da lista Mercado' }));
+    const name = screen.getByLabelText('Nome da lista');
+    await userEvent.clear(name);
+    await userEvent.type(name, 'Mercado do mês');
+    const limit = screen.getByLabelText(/Limite de gasto/);
+    await userEvent.clear(limit);
+    await userEvent.type(limit, '300');
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar lista' }));
+    await waitFor(() => expect(lists.snapshot.lists[0]).toMatchObject({ name: 'Mercado do mês', limitCents: 30000 }));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Opções da lista Mercado do mês' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Apagar lista' }));
+    expect(await screen.findByText(/foi para a lixeira/)).toBeInTheDocument();
+    await waitFor(() => expect(lists.snapshot.lists[0]?.deletedAt).not.toBeNull());
+  });
+
+  it('sem internet: mostra quantas alterações aguardam envio', async () => {
+    const lists = new FakeListsBackend(sample());
+    renderApp(PATHS.home, { profile: ANA, lists });
+    await screen.findByRole('list', { name: 'Minhas listas' });
+    lists.offline = true;
+    await userEvent.type(screen.getByLabelText('Nova lista'), 'Feira');
+    await userEvent.click(screen.getByRole('button', { name: 'Criar lista' }));
+    expect(await screen.findByText('Sem internet — 1 alteração aguardando envio')).toBeInTheDocument();
+  });
+
+  it('sair com alterações pendentes avisa antes e depois apaga cache e fila', async () => {
+    const lists = new FakeListsBackend(sample());
+    const { backend } = renderApp(PATHS.home, { profile: ANA, lists });
+    await screen.findByRole('list', { name: 'Minhas listas' });
+    lists.offline = true;
+    await userEvent.type(screen.getByLabelText('Nova lista'), 'Feira');
+    await userEvent.click(screen.getByRole('button', { name: 'Criar lista' }));
+    await screen.findByText(/aguardando envio/);
+    await userEvent.click(screen.getByRole('button', { name: 'Sair' }));
+    expect(screen.getByText(/Há 1 alteração das suas listas que ainda não foram enviadas/)).toBeInTheDocument();
+    expect(backend.signOutCalls).toBe(0);
+    await userEvent.click(screen.getByRole('button', { name: 'Sair mesmo assim' }));
+    await waitFor(() => expect(backend.signOutCalls).toBe(1));
+    expect(localStorage.getItem(QUEUE_KEY)).toBeNull();
+  });
+});
+
+describe('Tela da lista', () => {
+  it('adiciona item rápido, marca e o total/limite mudam (texto além da cor)', async () => {
+    const lists = new FakeListsBackend(sample());
+    renderApp(listPath(L), { profile: ANA, lists });
+    expect(await screen.findByRole('heading', { name: 'Mercado', level: 1 })).toBeInTheDocument();
+    expect(screen.getByTestId('total-value')).toHaveTextContent('R$ 0,00');
+    expect(screen.getByTestId('estimate-value')).toHaveTextContent('R$ 9,00');
+
+    await userEvent.type(screen.getByLabelText('Adicionar item'), 'Feijão');
+    await userEvent.click(screen.getByRole('button', { name: 'Adicionar' }));
+    expect(await screen.findByText('Feijão')).toBeInTheDocument();
+    expect(screen.getByLabelText('Adicionar item')).toHaveValue('');
+
+    await userEvent.click(screen.getByRole('checkbox', { name: /Arroz/ }));
+    expect(screen.getByTestId('total-value')).toHaveTextContent('R$ 5,00');
+    expect(screen.getByText('50% do limite — dentro do limite')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('checkbox', { name: /Sabão/ }));
+    expect(screen.getByText('90% do limite — perto do limite')).toBeInTheDocument();
+    await waitFor(() => expect(lists.snapshot.items.filter((i) => i.checked)).toHaveLength(2));
+  });
+
+  it('edita item: quantidade decimal só em kg/g/L/ml e preço em R$', async () => {
+    const lists = new FakeListsBackend(sample());
+    renderApp(listPath(L), { profile: ANA, lists });
+    await userEvent.click(await screen.findByRole('button', { name: 'Editar Arroz' }));
+    const qty = screen.getByLabelText('Quantidade');
+    await userEvent.clear(qty);
+    await userEvent.type(qty, '1,5');
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar item' }));
+    expect(screen.getByText(/precisa ser um número inteiro/)).toBeInTheDocument();
+
+    await userEvent.selectOptions(screen.getByLabelText('Unidade'), 'kg');
+    const price = screen.getByLabelText('Preço por unidade (R$)');
+    await userEvent.clear(price);
+    await userEvent.type(price, '12,99');
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar item' }));
+    expect(await screen.findByText('1,5 kg × R$ 12,99')).toBeInTheDocument();
+    expect(screen.getAllByText('R$ 19,49').length).toBeGreaterThan(0); // 19,485 → 19,49
+    await waitFor(() => expect(lists.snapshot.items[0]).toMatchObject({ quantity: 1.5, unit: 'kg', priceCents: 1299 }));
+  });
+
+  it('sublista recolhe e expande; apagar leva os itens para a lixeira', async () => {
+    const lists = new FakeListsBackend(sample());
+    renderApp(listPath(L), { profile: ANA, lists });
+    const toggle = await screen.findByRole('button', { name: /Limpeza/, expanded: true });
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('checkbox', { name: /Sabão/ })).not.toBeInTheDocument();
+    await userEvent.click(toggle);
+    await userEvent.click(screen.getByRole('button', { name: 'Apagar sublista Limpeza' }));
+    expect(await screen.findByText(/e os itens dela foram para a lixeira/)).toBeInTheDocument();
+    expect(screen.queryByText('Sabão')).not.toBeInTheDocument();
+    expect(screen.getByTestId('estimate-value')).toHaveTextContent('R$ 5,00');
+  });
+
+  it('finalizar exige item marcado; com "reaproveitar" grava no histórico e abre a compra', async () => {
+    const lists = new FakeListsBackend(sample());
+    renderApp(listPath(L), { profile: ANA, lists });
+    await userEvent.click(await screen.findByRole('button', { name: 'Finalizar compra' }));
+    expect(screen.getByText(/Marque pelo menos 1 item/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Voltar' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: /Arroz/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Finalizar compra' }));
+    expect(screen.getByRole('radio', { name: 'Reaproveitar a lista' })).toBeChecked();
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar e finalizar' }));
+    expect(await screen.findByRole('list', { name: 'Itens da compra' })).toHaveTextContent('Arroz');
+    expect(lists.snapshot.purchases[0]).toMatchObject({ listName: 'Mercado', totalCents: 500 });
+    expect(lists.snapshot.items.every((i) => !i.checked && i.priceCents === null)).toBe(true);
+  });
+
+  it('finalizar sem internet fica bloqueado com aviso', async () => {
+    const lists = new FakeListsBackend(sample());
+    renderApp(listPath(L), { profile: ANA, lists });
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Arroz/ }));
+    setOnline(false);
+    await userEvent.click(screen.getByRole('button', { name: 'Finalizar compra' }));
+    expect(screen.getByText('Para finalizar a compra é preciso estar com internet.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Confirmar e finalizar' })).toBeDisabled();
+  });
+
+  it('lista inexistente mostra aviso', async () => {
+    renderApp(listPath(id(99)), { profile: ANA, lists: new FakeListsBackend(sample()) });
+    expect(await screen.findByText('Lista não encontrada')).toBeInTheDocument();
+  });
+});
+
+describe('Lixeira e histórico', () => {
+  it('restaura e esvazia com confirmação', async () => {
+    const lists = new FakeListsBackend(
+      applyOps(sample(), [{ op: 'item.delete', id: id(3) }, { op: 'list.create', id: id(9), name: 'Velha' }, { op: 'list.delete', id: id(9) }], {
+        now: new Date().toISOString(),
+      }),
+    );
+    renderApp(PATHS.trash, { profile: ANA, lists });
+    const items = await screen.findByRole('list', { name: 'Itens' });
+    expect(items).toHaveTextContent(/Arroz.*apagado de vez em 30 dias/);
+    await userEvent.click(screen.getByRole('button', { name: 'Restaurar Arroz' }));
+    expect(await screen.findByText('"Arroz" foi restaurado.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Esvaziar lixeira' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sim, esvaziar a lixeira' }));
+    expect(await screen.findByText('A lixeira está vazia.')).toBeInTheDocument();
+    await waitFor(() => expect(lists.snapshot.lists.map((l) => l.name)).toEqual(['Mercado']));
+  });
+
+  it('histórico lista as compras; o detalhe permite apagar com confirmação', async () => {
+    const withPurchase = applyOps(
+      sample(),
+      [
+        { op: 'item.update', id: id(3), checked: true },
+        { op: 'list.finalize', id: L, purchaseId: id(50), reuse: true },
+      ],
+      { now: '2026-12-19T15:00:00.000Z' },
+    );
+    const lists = new FakeListsBackend(withPurchase);
+    renderApp(PATHS.history, { profile: ANA, lists });
+    const link = await screen.findByRole('link', { name: /Mercado/ });
+    expect(link).toHaveTextContent('1 item');
+    expect(link).toHaveTextContent('R$ 5,00');
+    await userEvent.click(link);
+    expect(window.location.pathname + window.location.search).toBe(purchasePath(id(50)));
+    expect(screen.getByRole('list', { name: 'Itens da compra' })).toHaveTextContent('1 pacote × R$ 5,00');
+    await userEvent.click(screen.getByRole('button', { name: 'Apagar do histórico' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sim, apagar a compra' }));
+    expect(await screen.findByText(/Nenhuma compra finalizada ainda/)).toBeInTheDocument();
+  });
+});

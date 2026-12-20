@@ -20,7 +20,15 @@ export const PATHS = {
   contact: '/fale-conosco',
   terms: '/termos',
   privacy: '/politica',
+  list: '/lista',
+  trash: '/lixeira',
+  history: '/historico',
+  purchase: '/compra',
 } as const;
+
+/** Endereço da tela de uma lista / de uma compra do histórico. */
+export const listPath = (id: string) => `${PATHS.list}?id=${encodeURIComponent(id)}`;
+export const purchasePath = (id: string) => `${PATHS.purchase}?id=${encodeURIComponent(id)}`;
 
 export type AccessDecision = { kind: 'loading' } | { kind: 'allow' } | { kind: 'redirect'; to: string };
 

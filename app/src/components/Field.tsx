@@ -1,4 +1,4 @@
-import { useId, useState, type InputHTMLAttributes } from 'react';
+import { useId, useState, type InputHTMLAttributes, type Ref } from 'react';
 import { IconError } from './Icon';
 
 export interface FieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'id'> {
@@ -7,6 +7,8 @@ export interface FieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 
   error?: string | null;
   /** Para senhas: mostra botão "Mostrar/Ocultar". */
   revealable?: boolean;
+  /** Referência ao <input> (ex.: devolver o foco depois de enviar). */
+  inputRef?: Ref<HTMLInputElement>;
 }
 
 export function Field({
@@ -14,6 +16,7 @@ export function Field({
   hint,
   error,
   revealable = false,
+  inputRef,
   type = 'text',
   className,
   'aria-describedby': extraDescribedBy,
@@ -39,6 +42,7 @@ export function Field({
       )}
       <div className="field__control">
         <input
+          ref={inputRef}
           id={id}
           className="field__input"
           type={inputType}

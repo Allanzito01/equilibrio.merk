@@ -53,28 +53,32 @@ e o rodapé de crédito mostra "V 0.1.0" em todas as telas. Diário: `CHANGELOG.
 ```
 app/
   build/            utilidades do build (lê _headers, lê a versão da raiz)
-  e2e/              Playwright: smoke, flows, a11y, screenshots, screens-p1 (+ support/helpers.ts)
+  e2e/              Playwright: smoke, flows, a11y, screenshots, screens-p1, screens-p2 (+ support/helpers.ts)
   public/           _headers (segurança), _redirects (SPA), ícones, favicon
   src/lib/          router, supabase.ts, api.ts (+ api-mock.ts/mock-store.ts), auth-backend/auth-context,
                     access (guardas), errors (códigos → pt-BR), markdown + legal (docs/legal), validation…
+  src/lib/lists/    Parte 2: money (centavos), ops (regras da RPC), backend (select + RPC), store (cache
+                    + fila offline), selectors, context
   src/components/   AuthProvider, CookieNotice, Markdown, Tabs, CopyButton, Badge, TextArea, Field…
   src/pages/        auth/ (entrar, registrar, aguardando, trocar senha), AccountPage, ContactPage,
-                    LegalPage, admin/ (usuários, segurança, mensagens), Home, 404, exemplo/
+                    LegalPage, admin/ (usuários, segurança, mensagens), Home (Minhas listas), 404, exemplo/,
+                    lists/ (lista, lixeira, histórico e compra)
   src/test/         render.tsx (App com sessão falsa), contrast.ts, paths.ts
-  src/styles/       tokens.css (design tokens), base, components, pages, credit-footer
+  src/styles/       tokens.css (design tokens), base, components, pages, screens, lists, credit-footer
 ```
 
 ## Roteamento
 
 Roteador próprio, mínimo (`src/lib/router.tsx` + `navigation.ts`): o react-router 6 tem alertas
 "high" sem correção na v6. Só aceita caminhos internos (recusa `//host`, `https:`, `\`, controles).
-Rotas em `src/routes.ts`. Cloudflare Pages: `public/_redirects` manda tudo para `index.html`.
+Rotas em `src/routes.ts`; o id vai na query (`useSearchParam`). Cloudflare Pages: `public/_redirects` manda tudo para `index.html`.
 
 | Caminho | Tela | Acesso |
 | --- | --- | --- |
 | `/entrar`, `/registrar` | Entrar, Registre-se | só visitante (logado vai ao início) |
 | `/aguardando`, `/fale-conosco`, `/termos`, `/politica`, `/exemplo` | — | público |
-| `/`, `/conta`, `/trocar-senha` | Início, Minha conta, Trocar senha | logado |
+| `/`, `/conta`, `/trocar-senha` | Início (Minhas listas), Minha conta, Trocar senha | logado |
+| `/lista?id=…`, `/lixeira`, `/historico`, `/compra?id=…` | Lista, Lixeira, Histórico de compras, Detalhe da compra | logado |
 | `/admin` | Painel do administrador (ativar, desativar, senha provisória, recusar cadastro / excluir conta) | só papel `admin` |
 
 Guardas (`src/lib/access.ts`, testadas em `access.test.ts`): sem login → `/entrar`;
@@ -94,7 +98,10 @@ válida → sai ("Sua sessão terminou"). Sem uso por 30 dias no aparelho → sa
 `VITE_API_MOCK=true` fora do modo `production`: a API e a sessão rodam no navegador
 (`localStorage`, chave `equilibrio-merk-mock-db`). Contas de teste — **só existem no seu navegador**:
 `ana` (ativa), `pendente`, `desativado`, `trocar` (senha provisória), senha `senha-de-teste-123`;
-`admin`, senha `senha-admin-de-teste-123`.
+`admin`, senha `senha-admin-de-teste-123`. A `ana` já tem listas de exemplo ("Compra do mês" com
+sublistas e limite, "Feira de sábado") e uma compra no histórico. A RPC simulada
+(`mockApplyListOps`) e a leitura (`mockListsFetch`) aplicam as mesmas regras do banco; sem
+internet (`navigator.onLine` falso) elas falham como rede, para o E2E offline valer.
 
 - **Registros de exemplo:** o histórico de segurança já vem com 3 registros semeados (inclusive uma
   "senha errada" na conta admin). No banco simulado eles têm `sample: true` e aparecem com o selo
@@ -106,6 +113,41 @@ válida → sai ("Sua sessão terminou"). Sem uso por 30 dias no aparelho → sa
   a página; resolve, por exemplo, a senha do admin "errada" por dados antigos no navegador. As telas só
   renderizam `MockModeNotice` com `isMockEnabled()`, que é constante falsa no modo `production`:
   o aviso nem entra no pacote de produção (o texto "Zerar dados de teste" não aparece em `dist/`).
+
+## Listas (Parte 2)
+
+Contrato: `docs/plano-parte-2.md` e `docs/api.md` ("Listas (Parte 2)").
+
+- **Leitura:** `select` direto nas 4 tabelas (`shopping_lists`, `list_sections`, `list_items`,
+  `purchases`), com RLS. Lê em páginas de 1000 linhas (limite padrão do Supabase), ordenado por id.
+  Colunas em snake_case viram camelCase (`lists/backend.ts`); `quantity` pode chegar como texto.
+- **Escrita:** só `supabase.rpc('apply_list_ops', { ops })`. Ids uuid gerados no aparelho
+  (`newId`). A resposta é sempre o envelope `{ ok, applied }` ou `{ ok:false, error:{ code, message, opIndex } }`.
+- **Dinheiro:** inteiro em centavos. Valor da linha = `Math.floor((Math.round(q*1000)*preço + 500)/1000)`
+  (meio-para-cima, só inteiros), igual ao banco (`lists/money.ts`, testado com 0,333 kg × R$ 12,99 = R$ 4,33).
+  Total do carrinho = itens marcados com preço; estimativa = todos os itens com preço; a barra do
+  limite usa o carrinho (verde < 80%, amarelo 80–99%, vermelho ≥ 100%, sempre com texto e ícone).
+- **Regras no aparelho:** `lists/ops.ts` reproduz a RPC (validação, tetos, idempotência, lixeira,
+  finalizar). A tela recusa na hora o que o servidor recusaria, mesmo sem internet. O modo simulado
+  usa o mesmo código como "servidor", em transação (tudo ou nada).
+- **Sem internet (`lists/store.ts`):** o último retrato do servidor e a fila ficam no `localStorage`
+  (`equilibrio-merk-lists-cache`, `equilibrio-merk-lists-queue`), ligados ao usuário (cache de outra
+  conta é ignorado). A tela mostra o retrato com a fila aplicada por cima. A fila é enviada em lotes
+  de até 200 ops a cada alteração, no evento `online`, ao voltar para a aba (`visibilitychange`) e a
+  cada 20 s enquanto falhar por rede. Reenviar é seguro (ops idempotentes).
+  - Lote recusado (`ok:false`): sai só a op do `opIndex`, com aviso; as outras são reenviadas.
+  - Resposta fora do envelope: sai o lote inteiro, com aviso (e `console.warn` em dev).
+  - Indicador: "Sem internet — X alterações aguardando envio".
+  - **Finalizar exige internet:** primeiro envia a fila; só então manda `list.finalize`.
+  - **Sair da conta:** se houver fila, avisa antes ("Sair mesmo assim"); depois o `AuthProvider`
+    apaga cache e fila (`clearListsStorage`).
+- **Telas:** Minhas listas (criar, renomear, limite, apagar → lixeira; "X de 50"); Lista (adicionar
+  rápido no topo, sublistas recolhíveis, caixa de marcar de 48 × 48 px, quantidade/unidade/preço,
+  rodapé fixo com carrinho, limite e estimativa, finalizar com reaproveitar/encerrar); Lixeira
+  (restaurar, dias restantes, esvaziar com confirmação); Histórico (lista + detalhe, apagar com
+  confirmação). Capturas 390 px: `docs/design/p2/` (`npm run screenshots`).
+- **Testes:** `lists/money|ops|store.test.ts`, `pages/lists/lists-pages.test.tsx`; E2E `flows`
+  (fluxo completo e modo offline com `context.setOffline`) e `a11y` (telas das listas, claro e escuro).
 
 ## API (Edge Functions)
 

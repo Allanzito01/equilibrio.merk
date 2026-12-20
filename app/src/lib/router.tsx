@@ -9,9 +9,13 @@ import { isSafeInternalPath, normalizePath, RouterContext, useRouter } from './n
 
 export function RouterProvider({ children }: { children: ReactNode }) {
   const [path, setPath] = useState(() => normalizePath(window.location.pathname));
+  const [search, setSearch] = useState(() => window.location.search);
 
   useEffect(() => {
-    const onPop = () => setPath(normalizePath(window.location.pathname));
+    const onPop = () => {
+      setPath(normalizePath(window.location.pathname));
+      setSearch(window.location.search);
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
@@ -23,11 +27,13 @@ export function RouterProvider({ children }: { children: ReactNode }) {
     }
     if (options?.replace) window.history.replaceState(null, '', to);
     else window.history.pushState(null, '', to);
-    setPath(normalizePath(new URL(to, window.location.origin).pathname));
+    const url = new URL(to, window.location.origin);
+    setPath(normalizePath(url.pathname));
+    setSearch(url.search);
     window.scrollTo(0, 0);
   }, []);
 
-  const value = useMemo(() => ({ path, navigate }), [path, navigate]);
+  const value = useMemo(() => ({ path, search, navigate }), [path, search, navigate]);
   return <RouterContext.Provider value={value}>{children}</RouterContext.Provider>;
 }
 

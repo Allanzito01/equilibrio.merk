@@ -8,6 +8,7 @@ import './styles/base.css';
 import './styles/components.css';
 import './styles/pages.css';
 import './styles/screens.css';
+import './styles/lists.css';
 import './styles/credit-footer.css';
 
 const container = document.getElementById('root');

@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test } from '@playwright/test';
+import { skipCookieNotice } from './support/helpers';
 
 // Gera as capturas da tela-exemplo (390px, claro e escuro) em docs/design/.
 const outDir = fileURLToPath(new URL('../../docs/design/', import.meta.url));
@@ -10,7 +11,7 @@ for (const scheme of ['light', 'dark'] as const) {
   test(`captura /exemplo — ${scheme === 'light' ? 'claro' : 'escuro'}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
     // mesma composição da tela aprovada pelo dono (aviso de cookies já visto)
-    await page.addInitScript(() => localStorage.setItem('equilibrio-merk-aviso-cookies', '1.0'));
+    await skipCookieNotice(page);
     await page.goto('/exemplo');
     await page.getByRole('region', { name: 'Total da compra' }).waitFor();
     await page.evaluate(() => document.fonts.ready);

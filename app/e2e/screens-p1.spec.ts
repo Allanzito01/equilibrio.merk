@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test, type Page } from '@playwright/test';
-import { ADMIN_PASS, PASS, login, loginOk } from './support/helpers';
+import { ADMIN_PASS, PASS, login, loginOk, skipCookieNotice } from './support/helpers';
 
 // Capturas 390px das telas da Parte 1 (build "e2e", dados simulados) em docs/design/p1/.
 const outDir = fileURLToPath(new URL('../../docs/design/p1/', import.meta.url));
@@ -42,7 +42,7 @@ test('visitante: entrar (com aviso de cookies), registrar, aguardando, fale cono
 });
 
 test('pessoa: troca obrigatória, início e minha conta', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('equilibrio-merk-aviso-cookies', '1.0'));
+  await skipCookieNotice(page);
   await login(page, 'trocar', PASS);
   await page.getByRole('button', { name: 'Salvar senha nova' }).waitFor();
   await shot(page, '07-troca-obrigatoria');
@@ -56,7 +56,7 @@ test('pessoa: troca obrigatória, início e minha conta', async ({ page }) => {
 });
 
 test('admin: usuários, senha provisória, segurança e mensagens (claro e escuro)', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('equilibrio-merk-aviso-cookies', '1.0'));
+  await skipCookieNotice(page);
   await loginOk(page, 'admin', ADMIN_PASS);
   await page.goto('/admin');
   await page.getByRole('list', { name: 'Usuários' }).waitFor();

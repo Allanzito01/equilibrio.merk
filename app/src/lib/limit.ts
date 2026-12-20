@@ -1,6 +1,6 @@
 /**
  * Nível do gasto em relação ao limite da compra.
- * Faixas provisórias (a Parte 2 pode ajustar): abaixo de 80% verde, 80–99% amarelo, 100%+ vermelho.
+ * Faixas da Parte 2 (decisão P4): abaixo de 80% verde, 80–99% amarelo, 100%+ vermelho.
  */
 export type LimitLevel = 'ok' | 'warning' | 'over';
 

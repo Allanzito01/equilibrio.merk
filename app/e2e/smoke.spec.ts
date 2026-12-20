@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { collectProblems } from './support/helpers';
+import { collectProblems, skipCookieNotice } from './support/helpers';
 
 // Roda contra o build de PRODUÇÃO (vite preview) com os cabeçalhos de public/_headers.
 // Sem .env do Supabase: o app abre, mostra a entrada e não quebra.
@@ -61,7 +61,7 @@ test('alvos de toque têm pelo menos 48px e a fonte base é ≥ 17px', async ({ 
 });
 
 test('o total fica logo acima do crédito e o fim da lista não fica escondido', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('equilibrio-merk-aviso-cookies', '1.0'));
+  await skipCookieNotice(page);
   await page.goto('/exemplo/lista');
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   const total = await page.getByRole('region', { name: 'Total da compra' }).boundingBox();

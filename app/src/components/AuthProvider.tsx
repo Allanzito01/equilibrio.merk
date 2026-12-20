@@ -4,6 +4,7 @@ import type { ApiError, LoginInput, ProfileSummary } from '../lib/api-types';
 import { AuthContext, type AuthContextValue, type AuthState, type SignInResult } from '../lib/auth-context';
 import { clearActivity, defaultAuthBackend, isInactiveTooLong, touchActivity, type AuthBackend } from '../lib/auth-backend';
 import { ERROR_TEXT } from '../lib/errors';
+import { clearListsStorage } from '../lib/lists/store';
 
 const INACTIVE_NOTICE = 'Por segurança, sua sessão terminou depois de muito tempo sem uso. Entre de novo.';
 export const SESSION_ENDED_NOTICE = 'Sua sessão terminou. Entre de novo.';
@@ -15,6 +16,7 @@ export function AuthProvider({ children, backend }: { children: ReactNode; backe
   const signOut = useCallback(async (notice?: string) => {
     await backendRef.current.signOut();
     clearActivity();
+    clearListsStorage(); // cache e fila das listas não ficam no aparelho depois de sair
     setState({ status: 'signed_out', profile: null, notice });
   }, []);
 

@@ -1,0 +1,240 @@
+/* ===== Parte 2 — listas, lixeira e histórico ===== */
+.section-title {
+  margin: 0;
+  font-size: var(--font-size-xl);
+  font-weight: 800;
+}
+
+.home-links {
+  align-items: stretch;
+}
+
+.home-links > .btn {
+  flex: 1 1 9rem;
+}
+
+/* Linha de status (role=status) dentro dos cartões de formulário: sem espaço quando vazia. */
+.form-status {
+  margin: 0;
+}
+
+/* Vazia: some da tela mas continua na árvore de acessibilidade (o leitor anuncia ao mudar). */
+.form-status:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+/* Minhas listas */
+.list-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.list-card > .stack-sm {
+  flex-basis: 100%;
+}
+
+.list-card__link {
+  display: flex;
+  flex: 1 1 12rem;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-height: var(--touch-target);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.list-card__link:hover .list-card__name,
+.list-card__link:focus-visible .list-card__name {
+  text-decoration: underline;
+}
+
+.list-card__name {
+  font-size: var(--font-size-lg);
+  font-weight: 800;
+  color: var(--brand-stronger);
+}
+
+.list-card__total {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.purchase-card {
+  padding: var(--space-4);
+}
+
+/* Tela da lista */
+.sublist__toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--touch-target);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sublist__toggle:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.sublist__chevron {
+  display: inline-block;
+  width: 1.25rem;
+}
+
+.sublist__empty {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+}
+
+.sublist__actions {
+  padding: var(--space-2) var(--space-4) var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.item {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.item__side {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.item__side .item__price {
+  padding-top: var(--space-3);
+}
+
+/* Caixa de marcar dos itens: alvo de toque de pelo menos 48 × 48 px. */
+.item__check .checkbox__input {
+  width: var(--touch-target);
+  height: var(--touch-target);
+  margin: 0;
+  border-radius: var(--radius-sm);
+}
+
+.item__check .checkbox__input::before {
+  width: 1.3rem;
+  height: 0.75rem;
+}
+
+.item__check .checkbox__text {
+  padding-top: var(--space-1);
+}
+
+.item__edit {
+  padding-inline: var(--space-2);
+  font-size: var(--font-size-base);
+}
+
+.item__editor {
+  flex-basis: 100%;
+  padding: var(--space-2) 0 var(--space-3);
+}
+
+.item__editor-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+}
+
+.field__select {
+  appearance: auto;
+  color: var(--text);
+}
+
+.field__select option {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.choice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choice__option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--touch-target);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.choice__option input {
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: 0;
+  accent-color: var(--brand-strong);
+}
+
+.choice__item .checkbox__desc {
+  margin: 0 0 0 calc(1.5rem + var(--space-3));
+}
+
+.total-footer__estimate {
+  margin: var(--space-2) 0 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.total-footer__estimate strong {
+  color: var(--text);
+}
+
+/* Lixeira e histórico */
+.trash-item__name,
+.purchase__item-name {
+  margin: 0;
+  font-weight: 700;
+}
+
+.purchase__total {
+  margin: 0;
+  font-size: var(--font-size-xl);
+}
+
+.purchase__items {
+  padding-block: var(--space-1);
+}
+
+.purchase__item {
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--border);
+  flex-wrap: nowrap;
+}
+
+.purchase__item:first-child {
+  border-top: 0;
+}
+
+.purchase__item strong {
+  font-variant-numeric: tabular-nums;
+}

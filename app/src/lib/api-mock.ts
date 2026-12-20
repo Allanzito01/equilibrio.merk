@@ -1,4 +1,4 @@
-import type { ApiErrorCode, ApiResult } from './api-types';
+import type { ApiErrorCode, ApiResult, ApplyOpsResponse, ListsSnapshot } from './api-types';
 import type { FunctionName } from './api';
 import {
   MOCK_PASSWORD,
@@ -11,6 +11,7 @@ import {
   type MockDb,
   type MockUser,
 } from './mock-store';
+import { applyOps, emptySnapshot, OpError } from './lists/ops';
 import { USERNAME_MAX, USERNAME_MIN, USERNAME_PATTERN } from './validation';
 
 /*
@@ -138,6 +139,7 @@ function handle(name: FunctionName, body: unknown, db: MockDb): unknown {
           account: { username: me.username, role: me.role, status: me.status, createdAt: me.createdAt, lastSeenAt: me.lastSeenAt, termsVersion: '1.1' },
           messages: db.messages.filter((m) => m.senderId === me.id).map(({ senderId: _s, senderUsername: _u, id: _i, ...m }) => m),
           securityEvents: db.audit.filter((e) => e.targetId === me.id).map((e) => ({ event: e.event, createdAt: e.createdAt })),
+          ...(db.lists[me.id] ?? emptySnapshot()), // listas, sublistas, itens (inclusive lixeira) e compras
         };
       }
       if (action === 'delete') {
@@ -146,6 +148,7 @@ function handle(name: FunctionName, body: unknown, db: MockDb): unknown {
         addAudit(db, 'account_delete', me, me);
         db.users = db.users.filter((u) => u.id !== me.id);
         db.messages = db.messages.filter((m) => m.senderId !== me.id);
+        db.lists = Object.fromEntries(Object.entries(db.lists).filter(([owner]) => owner !== me.id));
         setMockSessionUserId(null);
         return null;
       }
@@ -185,6 +188,7 @@ function handle(name: FunctionName, body: unknown, db: MockDb): unknown {
           addAudit(db, 'account_delete', me, t);
           db.users = db.users.filter((u) => u.id !== t.id);
           db.messages = db.messages.filter((m) => m.senderId !== t.id);
+          db.lists = Object.fromEntries(Object.entries(db.lists).filter(([owner]) => owner !== t.id));
           db.failures = Object.fromEntries(Object.entries(db.failures).filter(([name]) => name !== t.username));
           return null;
         }
@@ -264,5 +268,47 @@ export async function mockCall<T>(name: FunctionName, body: unknown): Promise<Ap
       return { ok: false, error: { code: err.code, message: err.message || DEFAULT_MESSAGES[err.code] || 'Algo deu errado.' } };
     }
     return { ok: false, error: { code: 'internal', message: 'Algo deu errado. Tente de novo em instantes.' } };
+  }
+}
+
+/* ===== Parte 2 — listas (mesmas regras da RPC apply_list_ops; ver lists/ops.ts) ===== */
+
+/** Leitura simulada: o que o select nas 4 tabelas devolveria (só as linhas do próprio usuário). */
+export function mockListsFetch(): ApiResult<ListsSnapshot> {
+  const db = loadDb();
+  try {
+    const me = caller(db);
+    return { ok: true, data: structuredClone(db.lists[me.id] ?? emptySnapshot()) };
+  } catch (err) {
+    const code = err instanceof MockError ? err.code : 'internal';
+    return { ok: false, error: { code, message: (err instanceof MockError && err.message) || 'Algo deu errado.' } };
+  }
+}
+
+/** RPC simulada: o lote inteiro numa "transação" (tudo ou nada), sempre devolvendo o envelope. */
+export function mockApplyListOps(ops: unknown): ApplyOpsResponse {
+  const db = loadDb();
+  let me: MockUser;
+  try {
+    me = caller(db);
+  } catch {
+    return { ok: false, error: { code: 'forbidden', message: 'Sua sessão expirou. Entre de novo.', opIndex: 0 } };
+  }
+  const others = new Set(
+    Object.entries(db.lists)
+      .filter(([owner]) => owner !== me.id)
+      .flatMap(([, s]) => [...s.lists, ...s.sections, ...s.items, ...s.purchases].map((r) => r.id)),
+  );
+  try {
+    const next = applyOps(db.lists[me.id] ?? emptySnapshot(), ops as never, {
+      now: new Date().toISOString(),
+      ownedByOther: (id) => others.has(id),
+    });
+    db.lists[me.id] = next;
+    saveDb(db);
+    return { ok: true, applied: Array.isArray(ops) ? ops.length : 0 };
+  } catch (err) {
+    if (err instanceof OpError) return { ok: false, error: { code: err.code, message: err.message, opIndex: err.opIndex } };
+    return { ok: false, error: { code: 'invalid_input', message: 'Operação inválida.', opIndex: 0 } };
   }
 }

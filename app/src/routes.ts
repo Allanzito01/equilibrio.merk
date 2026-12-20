@@ -10,6 +10,9 @@ import { ContactPage } from './pages/ContactPage';
 import { ExemploListaPage, ExemploLoginPage, ExemploPage } from './pages/exemplo/ExemploPage';
 import { HomePage } from './pages/HomePage';
 import { PrivacyPage, TermsPage } from './pages/LegalPage';
+import { HistoryPage, PurchasePage } from './pages/lists/HistoryPage';
+import { ListPage } from './pages/lists/ListPage';
+import { TrashPage } from './pages/lists/TrashPage';
 
 export interface RouteDef {
   component: ComponentType;
@@ -18,9 +21,13 @@ export interface RouteDef {
   title: string;
 }
 
-/** Tabela de rotas da Parte 1. A guarda de acesso fica em lib/access.ts. */
+/** Tabela de rotas (Partes 1 e 2). A guarda de acesso fica em lib/access.ts. */
 export const ROUTES: Record<string, RouteDef> = {
   [PATHS.home]: { component: HomePage, access: 'user', title: 'Início' },
+  [PATHS.list]: { component: ListPage, access: 'user', title: 'Lista' },
+  [PATHS.trash]: { component: TrashPage, access: 'user', title: 'Lixeira' },
+  [PATHS.history]: { component: HistoryPage, access: 'user', title: 'Histórico de compras' },
+  [PATHS.purchase]: { component: PurchasePage, access: 'user', title: 'Compra' },
   [PATHS.login]: { component: LoginPage, access: 'guest', title: 'Entrar' },
   [PATHS.register]: { component: RegisterPage, access: 'guest', title: 'Criar conta' },
   [PATHS.pending]: { component: PendingPage, access: 'guest', title: 'Aguardando aprovação' },

@@ -17,11 +17,21 @@ export const ERROR_TEXT: Record<ApiErrorCode, string> = {
   weak_password: 'Senha fraca. Use pelo menos 10 caracteres e evite senhas comuns, como "1234567890".',
   username_taken: 'Esse nome de usuário já está em uso. Escolha outro.',
   must_change_password: 'Antes de continuar, troque a sua senha provisória.',
+  not_found: 'Isso não existe mais (pode ter sido apagado).',
+  limit_reached: 'Você chegou ao limite permitido.',
+  nothing_checked: 'Marque pelo menos 1 item antes de finalizar a compra.',
   internal: 'Algo deu errado do nosso lado. Tente de novo em instantes.',
 };
 
 /** Códigos em que a mensagem do servidor costuma ser mais específica que o texto padrão. */
-const PREFER_SERVER_MESSAGE: ReadonlySet<ApiErrorCode> = new Set(['invalid_input', 'weak_password', 'forbidden', 'rate_limited']);
+const PREFER_SERVER_MESSAGE: ReadonlySet<ApiErrorCode> = new Set([
+  'invalid_input',
+  'weak_password',
+  'forbidden',
+  'rate_limited',
+  'limit_reached',
+  'not_found',
+]);
 
 const MAX_SERVER_MESSAGE = 240;
 

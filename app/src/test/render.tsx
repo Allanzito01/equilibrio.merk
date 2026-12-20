@@ -2,8 +2,13 @@ import { render } from '@testing-library/react';
 import { App } from '../App';
 import { AuthProvider } from '../components/AuthProvider';
 import { COOKIE_NOTICE_KEY } from '../components/CookieNotice';
+import { NOTICE_VERSION } from '../lib/legal';
 import type { LoginOutput, ProfileSummary } from '../lib/api-types';
 import type { AuthBackend } from '../lib/auth-backend';
+import type { FetchResult, ListsBackend, SendResult } from '../lib/lists/backend';
+import { ListsBackendContext } from '../lib/lists/context';
+import type { ListOp, ListsSnapshot } from '../lib/api-types';
+import { applyOps, emptySnapshot, OpError } from '../lib/lists/ops';
 import { RouterProvider } from '../lib/router';
 
 export const ANA: ProfileSummary = { username: 'ana', role: 'user', status: 'active', mustChangePassword: false };
@@ -32,16 +37,44 @@ export function loginOk(profile: ProfileSummary): { ok: true; data: LoginOutput 
   return { ok: true, data: { session: { access_token: 'a', refresh_token: 'r', expires_at: 0 }, profile } };
 }
 
-export function renderApp(path: string, options: { profile?: ProfileSummary | null; backend?: FakeBackend; showCookies?: boolean } = {}) {
+/** Servidor de listas em memória para os testes de tela (mesmas regras da RPC). */
+export class FakeListsBackend implements ListsBackend {
+  sent: ListOp[][] = [];
+  offline = false;
+  constructor(public snapshot: ListsSnapshot = emptySnapshot()) {}
+  async fetchAll(): Promise<FetchResult> {
+    if (this.offline) return { kind: 'network' as const };
+    return { kind: 'ok' as const, snapshot: structuredClone(this.snapshot) };
+  }
+  async send(ops: ListOp[]): Promise<SendResult> {
+    if (this.offline) return { kind: 'network' as const };
+    this.sent.push(ops);
+    try {
+      this.snapshot = applyOps(this.snapshot, ops, { now: new Date().toISOString() });
+      return { kind: 'ok' as const };
+    } catch (e) {
+      const err = e as OpError;
+      return { kind: 'rejected' as const, code: err.code, message: err.message, opIndex: err.opIndex };
+    }
+  }
+}
+
+export function renderApp(
+  path: string,
+  options: { profile?: ProfileSummary | null; backend?: FakeBackend; showCookies?: boolean; lists?: FakeListsBackend } = {},
+) {
   window.history.replaceState(null, '', path);
-  if (!options.showCookies) localStorage.setItem(COOKIE_NOTICE_KEY, '1.0');
+  if (!options.showCookies) localStorage.setItem(COOKIE_NOTICE_KEY, NOTICE_VERSION);
   const backend = options.backend ?? new FakeBackend(options.profile ?? null);
+  const lists = options.lists ?? new FakeListsBackend();
   const utils = render(
     <RouterProvider>
-      <AuthProvider backend={backend}>
-        <App />
-      </AuthProvider>
+      <ListsBackendContext.Provider value={lists}>
+        <AuthProvider backend={backend}>
+          <App />
+        </AuthProvider>
+      </ListsBackendContext.Provider>
     </RouterProvider>,
   );
-  return { ...utils, backend };
+  return { ...utils, backend, lists };
 }

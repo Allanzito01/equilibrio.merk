@@ -2,6 +2,8 @@ import { createContext, useContext } from 'react';
 
 export interface RouterState {
   path: string;
+  /** Parte "?a=b" do endereço atual ("" quando não há). */
+  search: string;
   navigate: (to: string, options?: { replace?: boolean }) => void;
 }
 
@@ -28,4 +30,10 @@ export function useRouter(): RouterState {
   const ctx = useContext(RouterContext);
   if (!ctx) throw new Error('useRouter precisa estar dentro de <RouterProvider>.');
   return ctx;
+}
+
+/** Lê um parâmetro da query atual (ex.: "id" em /lista?id=…). */
+export function useSearchParam(name: string): string | null {
+  const { search } = useRouter();
+  return new URLSearchParams(search).get(name);
 }

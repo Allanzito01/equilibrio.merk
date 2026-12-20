@@ -1,11 +1,9 @@
 import { useState } from 'react';
-import { getNotice, readVersion, withoutButtons } from '../lib/legal';
+import { getNotice, NOTICE_VERSION, withoutButtons } from '../lib/legal';
 import { Button } from './Button';
 import { Markdown } from './Markdown';
-import avisosMd from '../../../docs/legal/avisos.md?raw';
 
 export const COOKIE_NOTICE_KEY = 'equilibrio-merk-aviso-cookies';
-const NOTICE_VERSION = readVersion(avisosMd) ?? '1.0';
 
 function alreadySeen(): boolean {
   try {

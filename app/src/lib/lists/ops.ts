@@ -1,0 +1,435 @@
+import type {
+  ListItem,
+  ListOp,
+  ListOpErrorCode,
+  ListSection,
+  ListsSnapshot,
+  Purchase,
+  PurchaseItem,
+  ShoppingList,
+  Unit,
+} from '../api-types';
+import { cartTotal, isUnit, LIMIT_MAX_CENTS, lineCents, PRICE_MAX_CENTS, quantityProblem } from './money';
+
+/*
+ * Regras da RPC apply_list_ops (docs/plano-parte-2.md), em TypeScript puro.
+ * Usado em dois lugares:
+ *  - modo simulado: é o "servidor" (api-mock aplica o lote inteiro ou nada);
+ *  - tela: aplica a fila pendente sobre o último retrato do servidor (atualização otimista)
+ *    e recusa na hora o que o servidor recusaria (ex.: teto de itens), mesmo sem internet.
+ * O banco é a fonte da verdade; se as regras divergirem, o servidor vence no próximo envio.
+ */
+
+export const MAX_OPS = 200;
+export const MAX_LISTS = 50;
+export const MAX_SECTIONS_PER_LIST = 30;
+export const MAX_ITEMS_PER_LIST = 300;
+export const MAX_PURCHASES = 500;
+export const LIST_NAME_MAX = 60;
+export const ITEM_NAME_MAX = 80;
+export const TRASH_DAYS = 30;
+
+export class OpError extends Error {
+  constructor(
+    public code: ListOpErrorCode,
+    message: string,
+    public opIndex = 0,
+  ) {
+    super(message);
+  }
+}
+
+export interface ApplyContext {
+  /** Data/hora ISO usada em created/updated/deleted/finished. */
+  now: string;
+  /** Diz se o id já pertence a OUTRO dono (só o simulado sabe; a tela não usa). */
+  ownedByOther?: (id: string) => boolean;
+}
+
+export const emptySnapshot = (): ListsSnapshot => ({ lists: [], sections: [], items: [], purchases: [] });
+
+/* ---------- validação ---------- */
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function bad(message: string): never {
+  throw new OpError('invalid_input', message);
+}
+
+function uuid(value: unknown, what = 'id'): string {
+  if (typeof value !== 'string' || !UUID.test(value)) bad(`Identificador inválido (${what}).`);
+  return value.toLowerCase();
+}
+
+/** Mesma limpeza do banco: controle vira espaço, espaços repetidos viram um, pontas aparadas. */
+export function cleanName(value: string): string {
+  // eslint-disable-next-line no-control-regex
+  return value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function text(value: unknown, max: number, what: string): string {
+  if (typeof value !== 'string') bad(`Informe o nome ${what}.`);
+  const clean = cleanName(value);
+  if (clean.length < 1) bad(`Informe o nome ${what}.`);
+  if (clean.length > max) bad(`O nome ${what} pode ter no máximo ${max} caracteres.`);
+  return clean;
+}
+
+function intIn(value: unknown, min: number, max: number, message: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) bad(message);
+  return value;
+}
+
+const optionalPosition = (v: unknown): number | undefined =>
+  v === undefined ? undefined : intIn(v, -1_000_000, 1_000_000, 'Posição inválida.');
+
+function limitValue(v: unknown): number | null {
+  if (v === null || v === undefined) return null;
+  return intIn(v, 0, LIMIT_MAX_CENTS, 'Limite de gasto inválido.');
+}
+
+function priceValue(v: unknown): number | null {
+  if (v === null || v === undefined) return null;
+  return intIn(v, 0, PRICE_MAX_CENTS, 'Preço inválido (máximo R$ 999.999,99).');
+}
+
+function unitValue(v: unknown): Unit {
+  if (!isUnit(v)) bad('Unidade inválida.');
+  return v;
+}
+
+function checkQuantity(quantity: unknown, unit: Unit): number {
+  if (typeof quantity !== 'number') bad('Quantidade inválida.');
+  const problem = quantityProblem(quantity, unit);
+  if (problem) bad(problem);
+  return quantity;
+}
+
+const notFound = (what: string): never => {
+  throw new OpError('not_found', `${what} não foi encontrada (pode ter sido apagada de vez).`);
+};
+
+/* ---------- helpers ---------- */
+
+const nextPosition = (rows: { position: number }[]) => rows.reduce((max, r) => Math.max(max, r.position), -1) + 1;
+
+function liveList(s: ListsSnapshot, id: string): ShoppingList {
+  const list = s.lists.find((l) => l.id === id);
+  if (!list || list.deletedAt) return notFound('A lista');
+  return list;
+}
+
+function findSection(s: ListsSnapshot, id: string): ListSection {
+  const section = s.sections.find((x) => x.id === id);
+  if (!section) return notFound('A sublista');
+  liveList(s, section.listId); // lista na lixeira bloqueia os filhos
+  return section;
+}
+
+function findItem(s: ListsSnapshot, id: string): ListItem {
+  const item = s.items.find((x) => x.id === id);
+  if (!item) return notFound('O item');
+  liveList(s, item.listId);
+  return item;
+}
+
+function sectionOfList(s: ListsSnapshot, sectionId: unknown, listId: string): string | null {
+  if (sectionId === null || sectionId === undefined) return null;
+  const id = uuid(sectionId, 'sublista');
+  const section = s.sections.find((x) => x.id === id);
+  if (!section) return notFound('A sublista');
+  if (section.listId !== listId) throw new OpError('forbidden', 'A sublista é de outra lista.');
+  return id;
+}
+
+/** Itens "visíveis": fora da lixeira e de sublista que não esteja na lixeira. */
+export function isLiveItem(s: ListsSnapshot, item: ListItem): boolean {
+  if (item.deletedAt) return false;
+  if (!item.sectionId) return true;
+  const section = s.sections.find((x) => x.id === item.sectionId);
+  return !section?.deletedAt;
+}
+
+function hardDeleteList(s: ListsSnapshot, listId: string): ListsSnapshot {
+  return {
+    ...s,
+    lists: s.lists.filter((l) => l.id !== listId),
+    sections: s.sections.filter((x) => x.listId !== listId),
+    items: s.items.filter((x) => x.listId !== listId),
+  };
+}
+
+/* ---------- uma op ---------- */
+
+/** Campos aceitos em cada op (campo desconhecido → invalid_input, como no banco). */
+const FIELDS: Record<ListOp['op'], readonly string[]> = {
+  'list.create': ['id', 'name', 'limitCents', 'position'],
+  'list.update': ['id', 'name', 'limitCents', 'position'],
+  'list.delete': ['id'],
+  'list.restore': ['id'],
+  'section.create': ['id', 'listId', 'name', 'position'],
+  'section.update': ['id', 'name', 'position'],
+  'section.delete': ['id'],
+  'section.restore': ['id'],
+  'item.create': ['id', 'listId', 'sectionId', 'name', 'quantity', 'unit', 'priceCents', 'position'],
+  'item.update': ['id', 'sectionId', 'name', 'quantity', 'unit', 'priceCents', 'checked', 'position'],
+  'item.delete': ['id'],
+  'item.restore': ['id'],
+  'list.finalize': ['id', 'purchaseId', 'reuse'],
+  'purchase.delete': ['id'],
+  'trash.empty': [],
+};
+
+function checkFields(op: Record<string, unknown>): void {
+  const allowed = Object.prototype.hasOwnProperty.call(FIELDS, String(op.op)) ? FIELDS[op.op as ListOp['op']] : null;
+  if (!allowed) bad('Operação desconhecida.');
+  const extra = Object.keys(op).find((k) => k !== 'op' && !allowed.includes(k));
+  if (extra) bad(`Campo desconhecido: ${extra}.`);
+}
+
+function applyOne(s: ListsSnapshot, raw: ListOp, ctx: ApplyContext): ListsSnapshot {
+  const op = raw as ListOp & Record<string, unknown>;
+  checkFields(op);
+  const now = ctx.now;
+  const guardNew = (id: string) => {
+    if (ctx.ownedByOther?.(id)) throw new OpError('forbidden', 'Esse identificador não é seu.');
+  };
+
+  switch (op.op) {
+    case 'list.create': {
+      const id = uuid(op.id);
+      guardNew(id);
+      if (s.lists.some((l) => l.id === id)) return s; // idempotente
+      const name = text(op.name, LIST_NAME_MAX, 'da lista');
+      const limitCents = limitValue(op.limitCents);
+      const position = optionalPosition(op.position) ?? nextPosition(s.lists);
+      if (s.lists.filter((l) => !l.deletedAt).length >= MAX_LISTS) {
+        throw new OpError('limit_reached', `Você pode ter no máximo ${MAX_LISTS} listas. Apague uma para criar outra.`);
+      }
+      const list: ShoppingList = { id, name, limitCents, position, deletedAt: null, createdAt: now, updatedAt: now };
+      return { ...s, lists: [...s.lists, list] };
+    }
+    case 'list.update': {
+      const id = uuid(op.id);
+      const list = s.lists.find((l) => l.id === id) ?? notFound('A lista');
+      const patch: Partial<ShoppingList> = {};
+      if (op.name !== undefined) patch.name = text(op.name, LIST_NAME_MAX, 'da lista');
+      if (op.limitCents !== undefined) patch.limitCents = limitValue(op.limitCents);
+      if (op.position !== undefined) patch.position = optionalPosition(op.position);
+      return { ...s, lists: s.lists.map((l) => (l === list ? { ...l, ...patch, updatedAt: now } : l)) };
+    }
+    case 'list.delete': {
+      const id = uuid(op.id);
+      const list = s.lists.find((l) => l.id === id);
+      if (!list || list.deletedAt) return s;
+      return { ...s, lists: s.lists.map((l) => (l === list ? { ...l, deletedAt: now, updatedAt: now } : l)) };
+    }
+    case 'list.restore': {
+      const id = uuid(op.id);
+      const list = s.lists.find((l) => l.id === id) ?? notFound('A lista');
+      if (!list.deletedAt) return s;
+      if (s.lists.filter((l) => !l.deletedAt).length >= MAX_LISTS) {
+        throw new OpError('limit_reached', `Você já tem ${MAX_LISTS} listas. Apague uma antes de restaurar.`);
+      }
+      return { ...s, lists: s.lists.map((l) => (l === list ? { ...l, deletedAt: null, updatedAt: now } : l)) };
+    }
+
+    case 'section.create': {
+      const id = uuid(op.id);
+      guardNew(id);
+      if (s.sections.some((x) => x.id === id)) return s;
+      const listId = uuid(op.listId, 'lista');
+      liveList(s, listId);
+      const name = text(op.name, LIST_NAME_MAX, 'da sublista');
+      const siblings = s.sections.filter((x) => x.listId === listId);
+      if (siblings.length >= MAX_SECTIONS_PER_LIST) {
+        throw new OpError('limit_reached', `Uma lista pode ter no máximo ${MAX_SECTIONS_PER_LIST} sublistas (contando a lixeira).`);
+      }
+      const position = optionalPosition(op.position) ?? nextPosition(siblings);
+      const section: ListSection = { id, listId, name, position, deletedAt: null, createdAt: now, updatedAt: now };
+      return { ...s, sections: [...s.sections, section] };
+    }
+    case 'section.update': {
+      const section = findSection(s, uuid(op.id));
+      const patch: Partial<ListSection> = {};
+      if (op.name !== undefined) patch.name = text(op.name, LIST_NAME_MAX, 'da sublista');
+      if (op.position !== undefined) patch.position = optionalPosition(op.position);
+      return { ...s, sections: s.sections.map((x) => (x === section ? { ...x, ...patch, updatedAt: now } : x)) };
+    }
+    case 'section.delete': {
+      const id = uuid(op.id);
+      const section = s.sections.find((x) => x.id === id);
+      if (!section || section.deletedAt) return s;
+      liveList(s, section.listId);
+      // A sublista e os itens dela (ainda não apagados) vão juntos, com o MESMO horário.
+      return {
+        ...s,
+        sections: s.sections.map((x) => (x === section ? { ...x, deletedAt: now, updatedAt: now } : x)),
+        items: s.items.map((i) => (i.sectionId === id && !i.deletedAt ? { ...i, deletedAt: now, updatedAt: now } : i)),
+      };
+    }
+    case 'section.restore': {
+      const section = findSection(s, uuid(op.id));
+      if (!section.deletedAt) return s;
+      const when = section.deletedAt;
+      return {
+        ...s,
+        sections: s.sections.map((x) => (x === section ? { ...x, deletedAt: null, updatedAt: now } : x)),
+        items: s.items.map((i) => (i.sectionId === section.id && i.deletedAt === when ? { ...i, deletedAt: null, updatedAt: now } : i)),
+      };
+    }
+
+    case 'item.create': {
+      const id = uuid(op.id);
+      guardNew(id);
+      if (s.items.some((x) => x.id === id)) return s;
+      const listId = uuid(op.listId, 'lista');
+      liveList(s, listId);
+      const sectionId = sectionOfList(s, op.sectionId, listId);
+      const name = text(op.name, ITEM_NAME_MAX, 'do item');
+      const unit = unitValue(op.unit);
+      const quantity = checkQuantity(op.quantity, unit);
+      const priceCents = priceValue(op.priceCents);
+      const siblings = s.items.filter((x) => x.listId === listId);
+      if (siblings.length >= MAX_ITEMS_PER_LIST) {
+        throw new OpError('limit_reached', `Uma lista pode ter no máximo ${MAX_ITEMS_PER_LIST} itens (contando a lixeira).`);
+      }
+      const position = optionalPosition(op.position) ?? nextPosition(siblings);
+      const item: ListItem = {
+        id, listId, sectionId, name, quantity, unit, priceCents, checked: false, position,
+        deletedAt: null, createdAt: now, updatedAt: now,
+      };
+      return { ...s, items: [...s.items, item] };
+    }
+    case 'item.update': {
+      const item = findItem(s, uuid(op.id));
+      const next: ListItem = { ...item, updatedAt: now };
+      if (op.sectionId !== undefined) next.sectionId = sectionOfList(s, op.sectionId, item.listId);
+      if (op.name !== undefined) next.name = text(op.name, ITEM_NAME_MAX, 'do item');
+      if (op.unit !== undefined) next.unit = unitValue(op.unit);
+      if (op.quantity !== undefined || op.unit !== undefined) next.quantity = checkQuantity(op.quantity ?? item.quantity, next.unit);
+      if (op.priceCents !== undefined) next.priceCents = priceValue(op.priceCents);
+      if (op.checked !== undefined) {
+        if (typeof op.checked !== 'boolean') bad('Valor de "marcado" inválido.');
+        next.checked = op.checked;
+      }
+      if (op.position !== undefined) next.position = optionalPosition(op.position) ?? item.position;
+      return { ...s, items: s.items.map((x) => (x === item ? next : x)) };
+    }
+    case 'item.delete': {
+      const id = uuid(op.id);
+      const item = s.items.find((x) => x.id === id);
+      if (!item || item.deletedAt) return s;
+      liveList(s, item.listId);
+      return { ...s, items: s.items.map((x) => (x === item ? { ...x, deletedAt: now, updatedAt: now } : x)) };
+    }
+    case 'item.restore': {
+      const item = findItem(s, uuid(op.id));
+      if (!item.deletedAt) return s;
+      const section = item.sectionId ? s.sections.find((x) => x.id === item.sectionId) : undefined;
+      const sectionId = section && !section.deletedAt ? section.id : null;
+      return { ...s, items: s.items.map((x) => (x === item ? { ...x, sectionId, deletedAt: null, updatedAt: now } : x)) };
+    }
+
+    case 'list.finalize': {
+      const listId = uuid(op.id);
+      const purchaseId = uuid(op.purchaseId, 'compra');
+      if (typeof op.reuse !== 'boolean') bad('Escolha reaproveitar ou encerrar a lista.');
+      if (s.purchases.some((p) => p.id === purchaseId)) return s; // já finalizada (reenvio)
+      guardNew(purchaseId);
+      const list = liveList(s, listId);
+      const live = s.items.filter((i) => i.listId === listId && isLiveItem(s, i));
+      // Retrato: itens sem sublista primeiro; depois na ordem das sublistas e dos itens.
+      const sectionPos = (sid: string | null) => (sid ? (s.sections.find((x) => x.id === sid)?.position ?? 0) : -Infinity);
+      const checked = live
+        .filter((i) => i.checked)
+        .sort((a, b) => sectionPos(a.sectionId) - sectionPos(b.sectionId) || a.position - b.position);
+      if (checked.length === 0) throw new OpError('nothing_checked', 'Marque pelo menos 1 item antes de finalizar a compra.');
+      const sectionName = (id: string | null) => (id ? (s.sections.find((x) => x.id === id)?.name ?? null) : null);
+      const items: PurchaseItem[] = checked.map((i) => ({
+        name: i.name,
+        section: sectionName(i.sectionId),
+        quantity: i.quantity,
+        unit: i.unit,
+        price_cents: i.priceCents,
+        line_cents: i.priceCents === null ? 0 : lineCents(i.quantity, i.priceCents),
+      }));
+      const purchase: Purchase = {
+        id: purchaseId,
+        listName: list.name,
+        finishedAt: now,
+        totalCents: cartTotal(checked),
+        limitCents: list.limitCents,
+        items,
+      };
+      let purchases = [...s.purchases, purchase];
+      if (purchases.length > MAX_PURCHASES) {
+        purchases = [...purchases].sort((a, b) => a.finishedAt.localeCompare(b.finishedAt)).slice(purchases.length - MAX_PURCHASES);
+      }
+      if (!op.reuse) return { ...hardDeleteList(s, listId), purchases };
+      return {
+        ...s,
+        purchases,
+        items: s.items.map((i) =>
+          i.listId === listId && !i.deletedAt ? { ...i, checked: false, priceCents: null, updatedAt: now } : i,
+        ),
+      };
+    }
+    case 'purchase.delete': {
+      const id = uuid(op.id);
+      return { ...s, purchases: s.purchases.filter((p) => p.id !== id) };
+    }
+    case 'trash.empty': {
+      let next = s;
+      for (const list of s.lists.filter((l) => l.deletedAt)) next = hardDeleteList(next, list.id);
+      const goneSections = new Set(next.sections.filter((x) => x.deletedAt).map((x) => x.id));
+      return {
+        ...next,
+        sections: next.sections.filter((x) => !x.deletedAt),
+        items: next.items
+          .filter((i) => !i.deletedAt)
+          .map((i) => (i.sectionId && goneSections.has(i.sectionId) ? { ...i, sectionId: null } : i)),
+      };
+    }
+    default:
+      return bad('Operação desconhecida.');
+  }
+}
+
+/**
+ * Aplica as ops em ordem. Tudo ou nada: se uma falhar, lança OpError com o opIndex e o
+ * retrato original não muda (as funções acima nunca alteram o objeto recebido).
+ */
+export function applyOps(snapshot: ListsSnapshot, ops: readonly ListOp[], ctx: ApplyContext): ListsSnapshot {
+  if (!Array.isArray(ops) || ops.length < 1 || ops.length > MAX_OPS) {
+    throw new OpError('invalid_input', `Envie de 1 a ${MAX_OPS} alterações por vez.`, 0);
+  }
+  let state = snapshot;
+  ops.forEach((op, index) => {
+    try {
+      if (typeof op !== 'object' || op === null) bad('Operação inválida.');
+      state = applyOne(state, op, ctx);
+    } catch (error) {
+      if (error instanceof OpError) throw new OpError(error.code, error.message, index);
+      throw new OpError('invalid_input', 'Operação inválida.', index);
+    }
+  });
+  return state;
+}
+
+/** Aplica o que der (para a tela): uma op que falhe é pulada, sem derrubar as outras. */
+export function applyOpsLenient(snapshot: ListsSnapshot, ops: readonly ListOp[], now: string): ListsSnapshot {
+  return ops.reduce((state, op) => {
+    try {
+      return applyOne(state, op, { now });
+    } catch {
+      return state;
+    }
+  }, snapshot);
+}
+
+/** Dias que faltam para algo na lixeira ser apagado de vez (mínimo 0). */
+export function daysLeftInTrash(deletedAt: string, now: number = Date.now()): number {
+  const elapsed = now - new Date(deletedAt).getTime();
+  return Math.max(0, Math.ceil(TRASH_DAYS - elapsed / 86_400_000));
+}
