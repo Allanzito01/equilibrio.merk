@@ -4,6 +4,14 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 0.8.3 — 20/12/2026
+
+- Correções da revisão de segurança do servidor do link compartilhado: sem o
+  freio geral que deixava um atacante travar todos os links; links ativos
+  são cancelados quando a conta é bloqueada ou recebe senha nova; nomes não
+  aceitam caracteres que "viram" o texto; caractere estranho não trava o
+  envio de quem recebeu o link.
+
 ## V 0.8.2 — 20/12/2026
 
 - Parte 4, telas: botão "Compartilhar" na lista (gerar, copiar, enviar e
