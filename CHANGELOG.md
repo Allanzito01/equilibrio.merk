@@ -4,6 +4,15 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 0.8.0 — 20/12/2026 — Parte 3 concluída
+
+- **Parte 3 (mercados, último preço e comparação) concluída e liberada pela
+  revisão de segurança.** Meus mercados; mercado de cada lista, confirmado
+  ao finalizar; último preço pago do item com "Usar" (e "Usar em kg/L");
+  estimativa da lista com os últimos preços; tela "Comparar mercados";
+  sugestões de itens já comprados. Tudo só com o histórico da própria pessoa,
+  sem inteligência artificial externa.
+
 ## V 0.7.5 — 20/12/2026
 
 - "Usar" o último preço em item de gramas ou ml não arredonda mais errado:
