@@ -13,14 +13,15 @@ import { test } from 'node:test';
  * @param {string} id ex.: "QA-02"
  * @param {string} name o comportamento ESPERADO (seguro)
  * @param {() => Promise<void> | void} fn asserções do comportamento esperado
+ * @param {string} [report] relatório que descreve o achado
  */
-export function finding(id, name, fn) {
+export function finding(id, name, fn, report = 'docs/reviews/p0-p1.md') {
   test(`[${id}] ${name}`, async (t) => {
     try {
       await fn();
     } catch (err) {
       const msg = err instanceof Error ? err.message.split('\n')[0] : String(err);
-      t.todo(`${id} ABERTO (ver docs/reviews/p0-p1.md): ${msg}`);
+      t.todo(`${id} ABERTO (ver ${report}): ${msg}`);
       return;
     }
     t.diagnostic(`${id} parece CORRIGIDO: troque finding(...) por test(...) para o teste passar a proteger.`);
