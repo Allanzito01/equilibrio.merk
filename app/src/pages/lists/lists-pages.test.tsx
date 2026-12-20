@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { listPath, PATHS, purchasePath } from '../../lib/access';
 import type { ListOp, ListsSnapshot } from '../../lib/api-types';
 import { applyOps, emptySnapshot } from '../../lib/lists/ops';
+import { interpretRpc } from '../../lib/lists/backend';
 import { QUEUE_KEY } from '../../lib/lists/store';
 import { ANA, FakeListsBackend, renderApp } from '../../test/render';
 
@@ -84,11 +85,63 @@ describe('Minhas listas (início)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Criar lista' }));
     await screen.findByText(/aguardando envio/);
     await userEvent.click(screen.getByRole('button', { name: 'Sair' }));
-    expect(screen.getByText(/Há 1 alteração das suas listas que ainda não foram enviadas/)).toBeInTheDocument();
+    // sem servidor: tenta enviar, não consegue e então pede confirmação (QA-29)
+    expect(await screen.findByText(/Há 1 alteração das suas listas que ainda não foi enviada\. Se sair/)).toBeInTheDocument();
     expect(backend.signOutCalls).toBe(0);
     await userEvent.click(screen.getByRole('button', { name: 'Sair mesmo assim' }));
     await waitFor(() => expect(backend.signOutCalls).toBe(1));
     expect(localStorage.getItem(QUEUE_KEY)).toBeNull();
+  });
+
+  it('QA-29 · "Sair" envia antes: mostra "Enviando…" e sai sem perguntar quando tudo foi enviado', async () => {
+    const lists = new FakeListsBackend(sample());
+    let release: () => void = () => {};
+    const real = lists.send.bind(lists);
+    const { backend } = renderApp(PATHS.home, { profile: ANA, lists });
+    await screen.findByRole('list', { name: 'Minhas listas' });
+    lists.send = (ops) => new Promise((resolve) => (release = () => void real(ops).then(resolve)));
+    await userEvent.type(screen.getByLabelText('Nova lista'), 'Feira');
+    await userEvent.click(screen.getByRole('button', { name: 'Criar lista' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sair' }));
+    expect(await screen.findByRole('button', { name: 'Enviando…' })).toBeDisabled();
+    release();
+    await waitFor(() => expect(backend.signOutCalls).toBe(1));
+    expect(lists.snapshot.lists.map((l) => l.name)).toContain('Feira');
+    expect(screen.queryByText(/Sair mesmo assim/)).toBeNull();
+  });
+
+  it('QA-29 · sem internet: a confirmação diz "(sem internet)"', async () => {
+    const lists = new FakeListsBackend(sample());
+    renderApp(PATHS.home, { profile: ANA, lists });
+    await screen.findByRole('list', { name: 'Minhas listas' });
+    lists.offline = true;
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false });
+    try {
+      await userEvent.type(screen.getByLabelText('Nova lista'), 'Feira');
+      await userEvent.click(screen.getByRole('button', { name: 'Criar lista' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Sair' }));
+      expect(await screen.findByText(/ainda não foi enviada \(sem internet\)/)).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
+    }
+  });
+
+  it('QA-29 · na espera do rate_limited não força o envio: confirma direto', async () => {
+    const lists = new FakeListsBackend(sample());
+    let calls = 0;
+    lists.send = async () => {
+      calls += 1;
+      return interpretRpc({ ok: false, error: { code: 'rate_limited', message: 'x', opIndex: null } }, null, 200);
+    };
+    const { backend } = renderApp(PATHS.home, { profile: ANA, lists });
+    await screen.findByRole('list', { name: 'Minhas listas' });
+    await userEvent.type(screen.getByLabelText('Nova lista'), 'Feira');
+    await userEvent.click(screen.getByRole('button', { name: 'Criar lista' }));
+    await waitFor(() => expect(calls).toBe(1), { timeout: 2_000 }); // o envio agrupado bateu no limite
+    await userEvent.click(screen.getByRole('button', { name: 'Sair' }));
+    expect(await screen.findByText(/ainda não foi enviada\. Se sair/)).toBeInTheDocument();
+    expect(calls).toBe(1);
+    expect(backend.signOutCalls).toBe(0);
   });
 
   it('"Sair da conta" em Minha conta também avisa das alterações pendentes', async () => {
@@ -97,7 +150,7 @@ describe('Minhas listas (início)', () => {
     lists.offline = true;
     const { backend } = renderApp(PATHS.account, { profile: ANA, lists });
     await userEvent.click(await screen.findByRole('button', { name: 'Sair da conta' }));
-    expect(screen.getByText(/ainda não foram enviadas/)).toBeInTheDocument();
+    expect(await screen.findByText(/ainda não foi enviada/)).toBeInTheDocument();
     expect(backend.signOutCalls).toBe(0);
   });
 

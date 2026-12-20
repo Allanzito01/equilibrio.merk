@@ -158,8 +158,10 @@ Contrato: `docs/plano-parte-2.md` e `docs/api.md` ("Listas (Parte 2)").
     reenvia `ops[0..k-1]` num lote e continua da op k em outro, sem descartar nada. Com k = 0 (uma
     op sozinha estoura), descarta essa op com aviso.
   - **HTTP 400/413/422 fora do envelope** (o PostgREST recusou o corpo antes da RPC, ex.: `\u0000`
-    no jsonb — QA-26): lote > 1 → envia a metade da frente até isolar; com 1 op, ela sai com o
-    aviso de op inválida. Assim uma op recusada nunca trava a fila.
+    no jsonb — QA-26): lote > 1 → envia a metade da frente até isolar. A op isolada só sai (com o
+    aviso de op inválida) se o servidor estiver respondendo: já aceitou algo neste envio, ou
+    aceita a **próxima op mandada sozinha**. Se a próxima também levar 400/413/422, é erro do
+    servidor (QA-28): nada sai, vale a espera crescente e o aviso normal depois de 10 falhas.
   - **`rate_limited`** (60 lotes/min): a fila fica e o próximo envio espera a janela de 60 s
     acabar; não conta como falha (sem aviso de envio atrasado — QA-27).
   - **Todo o resto mantém a fila** e tenta de novo: sem rede (status 0), 403/408/429/5xx do
@@ -173,8 +175,11 @@ Contrato: `docs/plano-parte-2.md` e `docs/api.md` ("Listas (Parte 2)").
   - Indicador: "Sem internet — X alterações aguardando envio".
   - **Finalizar exige internet:** primeiro envia a fila; só então manda `list.finalize`. O
     `purchaseId` da tentativa é reusado até dar certo (resposta perdida não grava outra compra).
-  - **Sair da conta** (início, Minha conta, Trocar senha): se houver fila, avisa antes ("Sair
-    mesmo assim"); depois o `AuthProvider` apaga cache e fila (`clearListsStorage`).
+  - **Sair da conta** (início, Minha conta, Trocar senha): com fila, primeiro tenta enviar já
+    (`sendPendingNow`, até 3 s, por cima da espera do agrupamento; o botão mostra "Enviando…" —
+    QA-29). Na espera do `rate_limited` não força. Só se ainda sobrar algo pede confirmação
+    ("Sair mesmo assim"); "(sem internet)" só aparece com `navigator.onLine` falso. Depois o
+    `AuthProvider` apaga cache e fila (`clearListsStorage`).
   - **Sessão que acaba sozinha** (restore sem sessão, conta desativada, 401 sem refresh — QA-20):
     apaga o cache; a fila só fica se tiver alterações pendentes, até a MESMA conta entrar (aí é
     enviada), por no máximo **30 dias** (`keptAt`; depois é apagada ao abrir o app — QA-25). Ao

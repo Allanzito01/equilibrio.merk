@@ -476,6 +476,45 @@ describe('QA-26 · op que o PostgREST recusa antes da RPC', () => {
     expect(calls).toBeLessThan(12);
   });
 
+  it('QA-28 · 400 em TODO envio (erro do servidor): nada sai, poucas chamadas e o aviso normal depois de 10 falhas', async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    let serverBroken = false;
+    const broken = new FakeListsBackend();
+    broken.send = async () => {
+      calls += 1;
+      return serverBroken ? interpretRpc(null, { message: 'erro do servidor' }, 400) : { kind: 'network' };
+    };
+    const store = new ListsStore('ana', broken);
+    store.mutate(Array.from({ length: 10 }, (_, n) => (n === 0 ? createList() : { op: 'list.update', id: L, name: `N${n}` }) as ListOp));
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS); // 1º envio: sem rede (fila fica)
+    serverBroken = true; // a conexão volta, mas o servidor responde 400 a tudo
+    calls = 0;
+    await store.sync();
+    expect(store.getState().pending).toBe(10);
+    expect(store.getState().notices).toEqual([]);
+    expect(calls).toBeLessThanOrEqual(6); // 10 → 5 → 2 → 1 e a próxima sozinha
+    for (let n = 0; n < 8; n++) await store.sync();
+    expect(store.getState().stuck).toBe(true); // 1 falha de rede + 9 de servidor
+    expect(store.getState().pending).toBe(10);
+    store.stop();
+  });
+
+  it('QA-28 · 400 numa op isolada com o servidor respondendo: só ela sai, mesmo sem outra op antes', async () => {
+    const backend = new FakeListsBackend();
+    const real = backend.send.bind(backend);
+    backend.send = async (ops) =>
+      (ops[0] as { name?: string }).name === 'Ruim' ? interpretRpc(null, { message: 'bad' }, 400) : real(ops);
+    backend.offline = true;
+    const store = new ListsStore('ana', backend);
+    store.mutate([createList(1, 'Ruim'), createList(2, 'Boa')]);
+    await settle(store);
+    backend.offline = false;
+    await store.sync();
+    expect(backend.snapshot.lists.map((l) => l.name)).toEqual(['Boa']);
+    expect(store.getState().notices).toHaveLength(1);
+  });
+
   it.each([413, 422])('%i fora do envelope também divide', (status) => {
     expect(interpretRpc(null, { message: 'x' }, status)).toEqual({ kind: 'bad_request', status });
   });

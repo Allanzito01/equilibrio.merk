@@ -44,6 +44,8 @@ export const MAX_WAIT_MS = 1_000;
 export const MIN_INTERVAL_MS = 1_000;
 /** Janela do limite de 60 lotes/min do banco: com `rate_limited`, espera ela acabar. */
 export const RATE_WINDOW_MS = 60_000;
+/** Prazo para enviar as pendências ao tocar em "Sair" (QA-29). */
+export const SIGN_OUT_SEND_MS = 3_000;
 /** Validade da fila guardada depois que a sessão acaba sozinha (QA-25). */
 export const KEPT_QUEUE_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -397,8 +399,13 @@ export class ListsStore {
     let changed = false;
     let refreshedAuth = false;
     let size = BATCH_SIZE;
+    // QA-28: um 400 numa op isolada só a descarta se o servidor estiver respondendo — já aceitou
+    // algo neste envio (`healthy`) ou aceita a PRÓXIMA op mandada sozinha (`suspect`). Se a
+    // próxima também levar 400, é erro do servidor: nada sai e vale a espera crescente.
+    let healthy = false;
+    let suspect = false;
     while (this.queue.length && !this.stopped) {
-      const batch = this.queue.slice(0, size);
+      const batch = suspect ? this.queue.slice(1, 2) : this.queue.slice(0, size);
       const result = await this.backend.send(batch);
       if (this.stopped) return;
 
@@ -428,10 +435,34 @@ export class ListsStore {
         this.failed();
         break;
       }
-      if (result.kind === 'bad_request' && batch.length > 1) {
-        // O PostgREST recusou o corpo (QA-26): manda a metade da frente até isolar a op.
-        size = Math.floor(batch.length / 2);
-        continue;
+      if (result.kind === 'bad_request') {
+        if (suspect) {
+          // A próxima op, sozinha, também levou 400: o problema é do servidor, não das ops.
+          this.failed();
+          break;
+        }
+        if (batch.length > 1) {
+          // O PostgREST recusou o corpo (QA-26): manda a metade da frente até isolar a op.
+          size = Math.floor(batch.length / 2);
+          continue;
+        }
+        if (!healthy && this.queue.length > 1) {
+          suspect = true; // confere com a próxima op antes de descartar esta
+          continue;
+        }
+      }
+      if (suspect) {
+        // A RPC rodou para a próxima op (ok ou recusa no envelope): o servidor funciona, então a
+        // op isolada que levou 400 é mesmo inválida e sai com aviso.
+        suspect = false;
+        this.queue = this.queue.slice(1);
+        this.notify(`Uma alteração não pôde ser salva e foi desfeita: ${friendlyError({ code: 'invalid_input', message: '' })}`);
+        if (result.kind !== 'ok') {
+          changed = true;
+          this.persist();
+          this.recompute();
+          continue; // a próxima op segue pelo caminho normal
+        }
       }
 
       if (result.kind === 'rejected' && result.code === 'batch_too_large' && result.opIndex > 0 && result.opIndex < batch.length) {
@@ -444,13 +475,15 @@ export class ListsStore {
       changed = true;
       this.succeeded();
       size = BATCH_SIZE;
+      if (result.kind !== 'bad_request') healthy = true;
       if (result.kind === 'ok') {
         this.lastOkAt = Date.now();
         this.queue = this.queue.slice(batch.length);
         // Até a releitura chegar, o retrato local já inclui o que o servidor aceitou (sem "piscar").
         this.server = applyOpsLenient(this.server ?? emptySnapshot(), batch, this.now());
       } else if (result.kind === 'bad_request') {
-        // Uma op sozinha ainda recusada pelo PostgREST: sai, com o aviso de op inválida.
+        // Uma op sozinha ainda recusada pelo PostgREST, com o servidor respondendo (ou sem outra
+        // op para conferir): sai, com o aviso de op inválida.
         this.queue = this.queue.slice(1);
         this.notify(`Uma alteração não pôde ser salva e foi desfeita: ${friendlyError({ code: 'invalid_input', message: '' })}`);
       } else if (result.opIndex < batch.length) {
@@ -466,6 +499,22 @@ export class ListsStore {
       this.recompute();
     }
     if (changed && !this.stopped) await this.refresh();
+  }
+
+  /**
+   * "Sair" (QA-29): tenta enviar a fila já, passando por cima da espera do agrupamento, com
+   * prazo. Durante a janela do rate_limited não força. Devolve quantas alterações sobraram.
+   */
+  async sendPendingNow(timeoutMs: number = SIGN_OUT_SEND_MS): Promise<number> {
+    if (this.queue.length && Date.now() >= this.rateLimitedUntil) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const deadline = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+      });
+      await Promise.race([this.sync(), deadline]);
+      clearTimeout(timer);
+    }
+    return this.queue.length;
   }
 
   /**

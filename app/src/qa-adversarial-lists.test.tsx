@@ -432,7 +432,7 @@ describe('ADV-L7 · re-verificação final: divisão em 400, migração da chave
     expect(store.getState().notices).toHaveLength(2);
   });
 
-  it.fails('[QA-28] o servidor responde 400 a TODO envio (erro dele, não da op): a fila não é esvaziada op por op', async () => {
+  it('[QA-28] o servidor responde 400 a TODO envio (erro dele, não da op): a fila não é esvaziada op por op', async () => {
     // Ex.: PostgREST/gateway mal configurado depois de um deploy. Cada op válida chega sozinha,
     // recebe 400 e é descartada como "inválida"; o laço segue até a fila acabar.
     seedQueue(U, items(10));
@@ -507,7 +507,7 @@ describe('ADV-L7 · re-verificação final: divisão em 400, migração da chave
     }
   });
 
-  it.fails('[QA-29] "Sair" logo depois de uma alteração, com internet: envia antes de apagar (não diz "sem internet" nem perde)', async () => {
+  it('[QA-29] "Sair" logo depois de uma alteração, com internet: envia antes de apagar (não diz "sem internet" nem perde)', async () => {
     const lists = new FakeListsBackend();
     renderApp(PATHS.home, { profile: ANA, lists });
     await userEvent.type(await screen.findByLabelText('Nova lista'), 'Feira');

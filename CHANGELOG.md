@@ -4,6 +4,16 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 0.7.0 — 20/12/2026 — Parte 2 concluída
+
+- **Parte 2 (listas de compras) concluída e liberada pela revisão de
+  segurança.** Listas com sublistas, itens com quantidade, unidade e preço,
+  total do carrinho e limite de gasto, finalizar compra com histórico,
+  lixeira de 30 dias, exportar e uso sem internet.
+- Últimos ajustes: um defeito no servidor não apaga mais as alterações
+  guardadas sem internet (o app espera e tenta de novo); "Sair" tenta enviar
+  as alterações antes de sair e só avisa "sem internet" quando for verdade.
+
 ## V 0.6.2 — 20/12/2026
 
 - Correções da re-verificação de segurança da Parte 2: um caractere invisível
