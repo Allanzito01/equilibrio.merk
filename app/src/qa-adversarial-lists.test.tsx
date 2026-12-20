@@ -1,4 +1,5 @@
 import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { listPath, PATHS, purchasePath } from './lib/access';
 import type { ListOp, ListsSnapshot } from './lib/api-types';
@@ -376,5 +377,150 @@ describe('ADV-L6 · re-verificação: limite de 60 lotes/min × uso normal', () 
     }
     store.stop();
     expect(server.sent.length).toBeLessThanOrEqual(60);
+  });
+});
+
+/*
+ * Re-verificação final (v0.6.2): divisão em 400 (QA-26), dono = user.id com migração (QA-25)
+ * e envio agrupado (QA-27). Achados novos: QA-28 e QA-29.
+ */
+describe('ADV-L7 · re-verificação final: divisão em 400, migração da chave e envio agrupado', () => {
+  const U = 'f0000000-0000-4000-8000-000000000001';
+  const L = id(97);
+  /** Fila gravada por uma versão anterior (nome cru, sem a limpeza do QA-26). */
+  function seedQueue(owner: string, ops: ListOp[], legacy = false) {
+    localStorage.setItem(QUEUE_KEY, JSON.stringify(legacy ? { owner, data: ops } : { v: 2, owner, data: ops }));
+  }
+  const items = (n: number, poisonAt: number[] = []): ListOp[] =>
+    Array.from({ length: n }, (_, k): ListOp => ({
+      op: 'item.create', id: `74000000-0000-4000-8000-${String(k).padStart(12, '0')}`, listId: L, sectionId: null,
+      name: poisonAt.includes(k) ? `veneno\u0000${k}` : `i${k}`, quantity: 1, unit: 'un',
+    }));
+  /** PostgREST de verdade: \u0000 no corpo → 400 antes da RPC (22P05). */
+  function postgrest(server: FakeListsBackend, calls: { n: number }): ListsBackend {
+    return {
+      fetchAll: () => server.fetchAll(),
+      async send(ops) {
+        calls.n += 1;
+        if (JSON.stringify(ops).includes('\\u0000')) return interpretRpc(null, { code: '22P05', message: 'unsupported Unicode escape sequence' }, 400);
+        return server.send(ops);
+      },
+    };
+  }
+
+  it.each([0, 24, 49])('400: com o veneno na posição %i de 50, só ele sai; as 49 válidas chegam, em poucas chamadas e sem laço', async (pos) => {
+    const server = new FakeListsBackend(applyOps(emptySnapshot(), [{ op: 'list.create', id: L, name: 'Fila antiga' }], { now: NOW }));
+    seedQueue(U, items(50, [pos]));
+    const calls = { n: 0 };
+    const store = new ListsStore({ userId: U, username: 'ana' }, postgrest(server, calls));
+    await store.sync();
+    store.stop();
+    expect(store.getState().pending).toBe(0);
+    expect(server.snapshot.items).toHaveLength(49);
+    expect(server.snapshot.items.some((i) => i.name.startsWith('veneno'))).toBe(false);
+    expect(store.getState().notices).toHaveLength(1);
+    expect(calls.n).toBeLessThanOrEqual(20); // ~2·log2(50) + 2 (medido: 16 com o veneno no meio)
+  });
+
+  it('400: dois venenos no mesmo lote saem os dois; nenhuma op válida é descartada', async () => {
+    const server = new FakeListsBackend(applyOps(emptySnapshot(), [{ op: 'list.create', id: L, name: 'Fila antiga' }], { now: NOW }));
+    seedQueue(U, items(50, [3, 40]));
+    const store = new ListsStore({ userId: U, username: 'ana' }, postgrest(server, { n: 0 }));
+    await store.sync();
+    store.stop();
+    expect(server.snapshot.items).toHaveLength(48);
+    expect(store.getState().notices).toHaveLength(2);
+  });
+
+  it.fails('[QA-28] o servidor responde 400 a TODO envio (erro dele, não da op): a fila não é esvaziada op por op', async () => {
+    // Ex.: PostgREST/gateway mal configurado depois de um deploy. Cada op válida chega sozinha,
+    // recebe 400 e é descartada como "inválida"; o laço segue até a fila acabar.
+    seedQueue(U, items(10));
+    let calls = 0;
+    const broken: ListsBackend = {
+      fetchAll: async () => ({ kind: 'ok', snapshot: emptySnapshot() }),
+      async send() {
+        calls += 1;
+        return interpretRpc(null, { code: 'PGRST100', message: 'erro do servidor' }, 400);
+      },
+    };
+    const store = new ListsStore({ userId: U, username: 'ana' }, broken);
+    await store.sync();
+    store.stop();
+    expect({ pending: store.getState().pending, calls }).toEqual({ pending: 10, calls: expect.any(Number) });
+  });
+
+  it('migração da chave: só a do MESMO username vira do user.id; de outro username ou de outro id sai do aparelho', () => {
+    seedQueue('ana', items(1), true);
+    expect(new ListsStore({ userId: U, username: 'ana' }, new FakeListsBackend()).getState().pending).toBe(1);
+    expect(JSON.parse(localStorage.getItem(QUEUE_KEY) ?? '{}')).toMatchObject({ v: 2, owner: U });
+
+    seedQueue('bia', items(1), true);
+    expect(new ListsStore({ userId: U, username: 'ana' }, new FakeListsBackend()).getState().pending).toBe(0);
+    expect(localStorage.getItem(QUEUE_KEY)).toBeNull();
+
+    seedQueue('f0000000-0000-4000-8000-000000000002', items(1));
+    expect(new ListsStore({ userId: U, username: 'ana' }, new FakeListsBackend()).getState().pending).toBe(0);
+    expect(localStorage.getItem(QUEUE_KEY)).toBeNull();
+
+    // Cache e fila são julgados cada um por si: um cache antigo de outra pessoa não "puxa" a fila.
+    localStorage.setItem(CACHE_KEY, JSON.stringify({ owner: 'bia', data: emptySnapshot() }));
+    seedQueue(U, items(1));
+    const s = new ListsStore({ userId: U, username: 'ana' }, new FakeListsBackend());
+    expect(s.getState().pending).toBe(1);
+    expect(localStorage.getItem(CACHE_KEY)).toBeNull();
+  });
+
+  it('envio agrupado: fechar a aba durante a espera não perde nada (a fila já está no aparelho) e vai ao abrir de novo', async () => {
+    const server = new FakeListsBackend();
+    const a = new ListsStore({ userId: U, username: 'ana' }, server);
+    expect(a.mutate([{ op: 'list.create', id: id(98), name: 'Antes de fechar' }])).toEqual({ ok: true });
+    a.stop(); // a aba fecha antes dos 700 ms
+    expect(server.sent).toEqual([]);
+    const b = new ListsStore({ userId: U, username: 'ana' }, server);
+    await b.sync();
+    b.stop();
+    expect(server.snapshot.lists.map((l) => l.name)).toEqual(['Antes de fechar']);
+  });
+
+  it('envio agrupado: 90 toques em 60 s chegam TODOS, com no máximo 60 envios', async () => {
+    vi.useFakeTimers();
+    try {
+      const ids = Array.from({ length: 90 }, (_, n) => `75000000-0000-4000-8000-${String(n).padStart(12, '0')}`);
+      const server = new FakeListsBackend(
+        applyOps(emptySnapshot(), [{ op: 'list.create', id: L, name: 'Mercado' }, ...ids.map((iid): ListOp => ({ op: 'item.create', id: iid, listId: L, sectionId: null, name: iid.slice(-3), quantity: 1, unit: 'un' }))], { now: NOW }),
+      );
+      const store = new ListsStore({ userId: U, username: 'ana' }, server);
+      await store.refresh();
+      server.sent = [];
+      for (const iid of ids) {
+        store.mutate([{ op: 'item.update', id: iid, checked: true }]);
+        await vi.advanceTimersByTimeAsync(667);
+      }
+      await vi.advanceTimersByTimeAsync(5_000);
+      store.stop();
+      expect(store.getState().pending).toBe(0);
+      expect(server.snapshot.items.filter((i) => i.checked)).toHaveLength(90);
+      expect(server.sent.length).toBeLessThanOrEqual(60);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.fails('[QA-29] "Sair" logo depois de uma alteração, com internet: envia antes de apagar (não diz "sem internet" nem perde)', async () => {
+    const lists = new FakeListsBackend();
+    renderApp(PATHS.home, { profile: ANA, lists });
+    await userEvent.type(await screen.findByLabelText('Nova lista'), 'Feira');
+    await userEvent.click(screen.getByRole('button', { name: 'Criar lista' }));
+    // Menos de 700 ms depois (a alteração ainda está esperando o envio agrupado):
+    const [sair] = screen.getAllByRole('button', { name: 'Sair' });
+    expect(sair).toBeDefined();
+    if (sair) await userEvent.click(sair);
+    const confirm = screen.queryByRole('button', { name: 'Sair mesmo assim' });
+    if (confirm) {
+      expect(screen.queryByText(/sem internet/)).toBeNull(); // está online: o aviso não pode dizer isso
+      await userEvent.click(confirm);
+    }
+    await waitFor(() => expect(lists.snapshot.lists.map((l) => l.name)).toEqual(['Feira']), { timeout: 2_000 });
   });
 });
