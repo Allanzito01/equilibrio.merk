@@ -4,6 +4,13 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 0.7.3 — 20/12/2026
+
+- Parte 3, telas: "Meus mercados"; mercado de cada lista (confirmado ao
+  finalizar); "Último preço" do item com o botão "Usar"; estimativa da lista
+  usa os últimos preços quando o item não tem preço; tela "Comparar mercados";
+  sugestões de itens já comprados ao digitar. Tudo só com o seu histórico.
+
 ## V 0.7.2 — 20/12/2026
 
 - Parte 3, banco: mercados de cada pessoa, preços pagos guardados ao
