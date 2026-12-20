@@ -9,7 +9,7 @@ import { mockApplyListOps, mockPriceSummary } from './lib/api-mock';
 import { interpretRpc, type ListsBackend } from './lib/lists/backend';
 import { lineCents } from './lib/lists/money';
 import { applyOps, emptySnapshot } from './lib/lists/ops';
-import { compareMarkets, indexPrices, itemKey, lineFromBase, priceForUnit, priceSummaryFrom } from './lib/lists/prices';
+import { compareMarkets, indexPrices, itemKey, lastPriceUse, lineFromBase, priceForUnit, priceSummaryFrom } from './lib/lists/prices';
 import { clearListsStorage, ListsStore, PRICES_KEY, QUEUE_KEY } from './lib/lists/store';
 import { ANA_ID, loadDb, saveDb, setMockSessionUserId } from './lib/mock-store';
 import { ANA, FakeListsBackend, renderApp } from './test/render';
@@ -431,16 +431,23 @@ describe('ADV-P4 · comparação e estimativa', () => {
     expect(document.querySelector('.total-footer')).toHaveClass('total-footer--ok'); // R$ 250 do histórico não "estoura" o limite de R$ 100
   });
 
-  it.fails('[QA-35] "Usar" num item em g/ml com o último preço por kg/L não muda o valor da linha (nem vira R$ 0,00)', () => {
-    // O editor faz setPrice(priceInputValue(priceForUnit(unit, last.unitPriceCents))): o preço do
-    // item em g é centavos INTEIROS por grama. R$ 45,90/kg → 5 ¢/g; R$ 3,99/kg → 0 ¢/g.
-    const lines = [
-      lineCents(300, priceForUnit('g', 4590)), // a estimativa mostrava 13,77
-      lineCents(1000, priceForUnit('g', 399)), // a estimativa mostrava 3,99
-      lineCents(500, priceForUnit('ml', 1290)), // R$ 12,90/L, 500 ml: a estimativa mostrava 6,45
+  it('[QA-35] "Usar" num item em g/ml com o último preço por kg/L não muda o valor da linha (nem vira R$ 0,00)', () => {
+    // Antes o editor fazia priceForUnit(unit, …): centavos INTEIROS por grama (R$ 45,90/kg → 5 ¢/g;
+    // R$ 3,99/kg → 0 ¢/g) e a linha dava [1500, 0, 500] ≠ [1377, 399, 645]. Agora "Usar" passa por
+    // lastPriceUse: só preenche o que cabe exato; senão troca para kg/L e converte a quantidade.
+    const cases: [number, 'g' | 'ml', number][] = [
+      [300, 'g', 4590], // a estimativa mostrava 13,77
+      [1000, 'g', 399], // a estimativa mostrava 3,99
+      [500, 'ml', 1290], // R$ 12,90/L, 500 ml: a estimativa mostrava 6,45
     ];
+    const lines = cases.map(([q, unit, base]) => {
+      const use = lastPriceUse(unit, q, base);
+      if (use.kind === 'hint') return null;
+      expect(use.priceCents).toBeGreaterThan(0);
+      return use.kind === 'fill' ? lineCents(q, use.priceCents) : lineCents(use.quantity, use.priceCents);
+    });
     expect(lines).toEqual([lineFromBase(300, 'g', 4590), lineFromBase(1000, 'g', 399), lineFromBase(500, 'ml', 1290)]);
-    // hoje: [1500, 0, 500] ≠ [1377, 399, 645]
+    expect(priceForUnit('g', 399)).toBe(0); // o arredondamento antigo, que o editor não usa mais
   });
 
   it('preço-base acima de 2³¹ (de compras em g/ml) com quantidade grande em kg: igual à conta em BigInt, 50 mil casos', () => {
@@ -562,7 +569,7 @@ describe('ADV-P6 · mock ≡ banco nas regras novas', () => {
     });
   });
 
-  it.fails('[QA-36] conta com senha provisória: o banco recusa as ops (is_active_user, 0008) e devolve [] nas leituras; o mock faz o mesmo', () => {
+  it('[QA-36] conta com senha provisória: o banco recusa as ops (is_active_user, 0008) e devolve [] nas leituras; o mock faz o mesmo', () => {
     const db = loadDb();
     const TROCAR = '00000000-0000-4000-8000-000000000005';
     saveDb(db);

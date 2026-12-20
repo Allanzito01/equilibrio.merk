@@ -153,11 +153,41 @@ describe('modo simulado · Parte 3', () => {
     expect(mockItemSuggestions('').ok).toBe(false);
   });
 
-  it('o admin e quem precisa trocar a senha recebem [] (como no banco)', () => {
+  it('o admin ativo lê os preços das próprias listas; senha provisória lê [] e não grava (forbidden), como no banco (QA-36)', () => {
     setMockSessionUserId('00000000-0000-4000-8000-000000000001');
-    expect(mockPriceSummary(['arroz 5 kg'])).toEqual({ ok: true, data: [] });
-    setMockSessionUserId('00000000-0000-4000-8000-000000000005');
+    const AL = id(600);
+    const I = id(601);
+    expect(
+      mockApplyListOps([
+        { op: 'list.create', id: AL, name: 'Do admin' },
+        { op: 'item.create', id: I, listId: AL, name: 'Café', quantity: 1, unit: 'pacote', priceCents: 1890 },
+        { op: 'item.update', id: I, checked: true },
+        { op: 'list.finalize', id: AL, purchaseId: id(602), reuse: false },
+      ]),
+    ).toMatchObject({ ok: true });
+    const summary = mockPriceSummary(['cafe']);
+    expect(summary.ok && summary.data[0]?.last.unitPriceCents).toBe(1890);
+    const mine = mockItemSuggestions('caf');
+    expect(mine.ok && mine.data.map((s) => s.name)).toEqual(['Café']);
+
+    setMockSessionUserId('00000000-0000-4000-8000-000000000005'); // senha provisória
     expect(mockItemSuggestions('a')).toEqual({ ok: true, data: [] });
+    expect(mockPriceSummary(['arroz 5 kg'])).toEqual({ ok: true, data: [] });
+    expect(mockApplyListOps([{ op: 'list.create', id: id(603), name: 'X' }])).toEqual({
+      ok: false,
+      error: { code: 'forbidden', message: 'Sua conta não pode alterar listas agora.', opIndex: null },
+    });
+  });
+
+  it('position aceita a faixa do int4, como o banco (QA-36)', () => {
+    const s = run(emptySnapshot(), [
+      { op: 'market.create', id: id(700), name: 'Topo', position: 2_147_483_647 },
+      { op: 'market.create', id: id(701), name: 'Fundo', position: -2_147_483_648 },
+      { op: 'market.create', id: id(702), name: 'Depois do topo' },
+    ]);
+    expect(s.markets.map((m) => m.position)).toEqual([2_147_483_647, -2_147_483_648, 2_147_483_647]);
+    expect(errorOf(() => run(emptySnapshot(), [{ op: 'market.create', id: id(703), name: 'X', position: 2_147_483_648 }])).code).toBe('invalid_input');
+    expect(errorOf(() => run(emptySnapshot(), [{ op: 'market.create', id: id(704), name: 'X', position: -2_147_483_649 }])).code).toBe('invalid_input');
   });
 
   it('id de mercado de outra conta: forbidden; exportar traz mercados e preços sem a chave interna', async () => {

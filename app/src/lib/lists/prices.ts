@@ -1,5 +1,5 @@
 import type { ItemSuggestion, ListItem, Market, PaidPrice, PricePoint, PriceSummaryRow, Unit } from '../api-types';
-import { lineCents } from './money';
+import { lineCents, quantityProblem } from './money';
 
 /*
  * Parte 3 — mercados, último preço, estimativa e comparação (docs/plano-parte-3.md, D3–D9).
@@ -64,6 +64,32 @@ export const basePriceCents = (unit: Unit, priceCents: number): number => priceC
 export function priceForUnit(unit: Unit, unitPriceCents: number): number {
   const f = factor(unit);
   return f === 1 ? unitPriceCents : Math.floor((unitPriceCents + f / 2) / f);
+}
+
+/**
+ * O que o botão "Usar" do último preço pode fazer (QA-35). O preço do item é em centavos INTEIROS
+ * por unidade do item; em g/ml, R$/kg só cabe exato se for múltiplo de 1000. "Usar" nunca
+ * preenche um preço diferente do que a pessoa leu (nem 0 a partir de um preço > 0):
+ *  - `fill`: cabe exato na unidade do item (kg/L/un… sempre; g/ml só com `% 1000 === 0`);
+ *  - `convert`: não cabe em g/ml → "Usar em kg/L": troca a unidade e divide a quantidade por
+ *    1000 (só se o resultado tiver até 3 casas e for uma quantidade válida);
+ *  - `hint`: nem isso → só a dica "troque a unidade para kg/L".
+ */
+export type LastPriceUse =
+  | { kind: 'fill'; priceCents: number }
+  | { kind: 'convert'; unit: 'kg' | 'L'; quantity: number; priceCents: number }
+  | { kind: 'hint'; unit: 'kg' | 'L' };
+
+export function lastPriceUse(unit: Unit, quantity: number, unitPriceCents: number): LastPriceUse {
+  const f = factor(unit);
+  if (f === 1) return { kind: 'fill', priceCents: unitPriceCents };
+  if (unitPriceCents % f === 0) return { kind: 'fill', priceCents: unitPriceCents / f };
+  const base = baseUnit(unit) as 'kg' | 'L';
+  // A quantidade tem até 3 casas: dividida por 1000, só fica em 3 casas se for inteira.
+  if (!Number.isInteger(quantity)) return { kind: 'hint', unit: base };
+  const converted = quantity / 1000;
+  if (quantityProblem(converted, base) !== null) return { kind: 'hint', unit: base };
+  return { kind: 'convert', unit: base, quantity: converted, priceCents: unitPriceCents };
 }
 
 /**
@@ -147,8 +173,10 @@ export function suggestionsFrom(points: readonly PricePoint[], prefix: string): 
       if (newerFirst(p, g.latest) < 0) g.latest = p;
     }
   }
+  // Desempate igual ao banco (QA-36): vezes desc, última compra desc, depois a chave (collation "C").
+  const byKey = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
   return [...groups.values()]
-    .sort((a, b) => b.times - a.times || newerFirst(a.latest, b.latest))
+    .sort((a, b) => b.times - a.times || b.latest.boughtAt.localeCompare(a.latest.boughtAt) || byKey(a.latest.nameKey, b.latest.nameKey))
     .slice(0, SUGGESTIONS_MAX)
     .map(({ latest, times }) => ({ name: latest.name, unit: latest.unit, times, lastBoughtAt: latest.boughtAt }));
 }

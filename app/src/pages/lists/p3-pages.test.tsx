@@ -90,6 +90,41 @@ describe('último preço e estimativa (D4, D5)', () => {
     await waitFor(() => expect(lists.snapshot.items.find((i) => i.id === id(11))?.priceCents).toBe(2390));
   });
 
+  it('[QA-35] item em g com R$ 8,99/kg (não cabe em ¢/g): "Usar em kg" troca a unidade, converte 500 g → 0,5 kg e avisa', async () => {
+    const lists = new FakeListsBackend(sample());
+    await openList(lists);
+    await screen.findByText(/último R\$ 8,99 \/ kg/);
+    await userEvent.click(screen.getByRole('button', { name: 'Editar Tomate' }));
+    const editor = within(screen.getByRole('form', { name: 'Editar o item Tomate' }));
+    const box = within(editor.getByRole('group', { name: 'Último preço pago' }));
+    expect(box.queryByRole('button', { name: /^Usar o último preço,/ })).not.toBeInTheDocument();
+    await userEvent.click(box.getByRole('button', { name: 'Usar o último preço em kg, R$ 8,99 / kg' }));
+    expect(editor.getByLabelText('Unidade')).toHaveValue('kg');
+    expect(editor.getByLabelText('Quantidade')).toHaveValue('0,5');
+    expect(editor.getByLabelText('Preço por unidade (R$)')).toHaveValue('8,99');
+    expect(box.getByRole('status')).toHaveTextContent('Unidade trocada para kg (500 g = 0,5 kg).');
+    // Em kg o preço cabe exato: volta o "Usar" comum.
+    expect(box.getByRole('button', { name: /^Usar o último preço,/ })).toBeInTheDocument();
+    await userEvent.click(editor.getByRole('button', { name: 'Salvar item' }));
+    await waitFor(() => expect(lists.snapshot.items.find((i) => i.id === id(13))).toMatchObject({ unit: 'kg', quantity: 0.5, priceCents: 899 }));
+    // a linha fica igual à estimativa de antes (0,5 × 8,99 = 4,50)
+    expect(await screen.findByText(/0,5 kg × R\$ 8,99/)).toBeInTheDocument();
+  });
+
+  it('[QA-35] quantidade em g que não cabe em 3 casas no kg: sem botão, só a dica; nunca preenche 0', async () => {
+    const lists = new FakeListsBackend(sample());
+    await openList(lists);
+    await screen.findByText(/último R\$ 8,99 \/ kg/);
+    await userEvent.click(screen.getByRole('button', { name: 'Editar Tomate' }));
+    const editor = within(screen.getByRole('form', { name: 'Editar o item Tomate' }));
+    await userEvent.clear(editor.getByLabelText('Quantidade'));
+    await userEvent.type(editor.getByLabelText('Quantidade'), '2,5');
+    const box = within(editor.getByRole('group', { name: 'Último preço pago' }));
+    expect(box.queryByRole('button')).not.toBeInTheDocument();
+    expect(editor.getByRole('group', { name: 'Último preço pago' })).toHaveTextContent('Para usar este preço, troque a unidade para kg.');
+    expect(editor.getByLabelText('Preço por unidade (R$)')).toHaveValue('');
+  });
+
   it('price_summary com HTTP 400 (22023): a tela segue, sem último preço', async () => {
     const lists = new FakeListsBackend(sample());
     lists.readsFail = true;

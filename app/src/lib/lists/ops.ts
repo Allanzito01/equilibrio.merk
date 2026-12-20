@@ -117,8 +117,12 @@ function intIn(value: unknown, min: number, max: number, message: string): numbe
   return value;
 }
 
+/** Mesma faixa do banco: int4 (QA-36). */
+export const POSITION_MIN = -2_147_483_648;
+export const POSITION_MAX = 2_147_483_647;
+
 const optionalPosition = (v: unknown): number | undefined =>
-  v === undefined ? undefined : intIn(v, -1_000_000, 1_000_000, 'Posição inválida.');
+  v === undefined ? undefined : intIn(v, POSITION_MIN, POSITION_MAX, 'Posição inválida.');
 
 function limitValue(v: unknown): number | null {
   if (v === null || v === undefined) return null;
@@ -170,7 +174,8 @@ const notFound = (what: string): never => {
 
 /* ---------- helpers ---------- */
 
-const nextPosition = (rows: { position: number }[]) => rows.reduce((max, r) => Math.max(max, r.position), -1) + 1;
+/** Posição seguinte, com o teto do int4 (igual ao banco: least(max + 1, 2147483647)). */
+const nextPosition = (rows: { position: number }[]) => Math.min(rows.reduce((max, r) => Math.max(max, r.position), -1) + 1, POSITION_MAX);
 
 function liveList(s: ListsSnapshot, id: string): ShoppingList {
   const list = s.lists.find((l) => l.id === id);

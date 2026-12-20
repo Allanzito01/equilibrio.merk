@@ -11,12 +11,14 @@ import {
   isCanonicalKey,
   itemKey,
   lastPriceFor,
+  lastPriceUse,
   lineFromBase,
   priceForUnit,
   priceSummaryFrom,
   ReadInputError,
   suggestionsFrom,
 } from './prices';
+import { lineCents } from './money';
 
 /* Vetores comuns com o banco (migration 0015): itemKey() precisa dar EXATAMENTE o mesmo. */
 // Os testes rodam na pasta app/ (npm --prefix app test); o banco fica em ../supabase.
@@ -170,6 +172,13 @@ describe('item_suggestions (D7)', () => {
     expect(() => suggestionsFrom(points, '')).toThrow(ReadInputError);
     expect(() => suggestionsFrom(points, 'a'.repeat(41))).toThrow(ReadInputError);
   });
+
+  it('empate em vezes e data: desempata pela chave em ordem crescente, igual ao banco (QA-36)', () => {
+    // Mesma compra (mesma data), criados em ordem: antes o simulado desempatava por id desc.
+    const tied = Array.from({ length: 12 }, (_, i) => point(`Item ${i}`, 'un', 100, M1, '2026-12-01T10:00:00Z'));
+    expect(suggestionsFrom(tied, 'item').map((s) => s.name)).toEqual(['Item 0', 'Item 1', 'Item 10', 'Item 11', 'Item 2', 'Item 3', 'Item 4', 'Item 5']);
+    expect(suggestionsFrom([...tied].reverse(), 'item').map((s) => s.name)).toEqual(suggestionsFrom(tied, 'item').map((s) => s.name));
+  });
 });
 
 /* ---------- uso na tela ---------- */
@@ -232,5 +241,57 @@ describe('último preço, estimativa e comparação (D4–D6)', () => {
   it('mercado apagado depois do resumo não entra na comparação', () => {
     const result = compareMarkets([listItem('Arroz', 1, 'pacote')], index, markets.slice(0, 1));
     expect(result.markets.map((m) => m.marketId)).toEqual([M1]);
+  });
+});
+
+describe('lastPriceUse — "Usar" nunca preenche um preço diferente do lido (QA-35)', () => {
+  it('kg/L/un/pacote: preenche sempre o preço como está', () => {
+    expect(lastPriceUse('kg', 1.5, 4599)).toEqual({ kind: 'fill', priceCents: 4599 });
+    expect(lastPriceUse('L', 2, 1291)).toEqual({ kind: 'fill', priceCents: 1291 });
+    expect(lastPriceUse('pacote', 3, 849)).toEqual({ kind: 'fill', priceCents: 849 });
+  });
+
+  it('g/ml: preenche só quando o preço por kg/L é múltiplo de 1000 (cabe exato em ¢/g)', () => {
+    expect(lastPriceUse('g', 300, 5000)).toEqual({ kind: 'fill', priceCents: 5 });
+    expect(lastPriceUse('ml', 250, 2000)).toEqual({ kind: 'fill', priceCents: 2 });
+    expect(lastPriceUse('g', 300, 0)).toEqual({ kind: 'fill', priceCents: 0 }); // 0 só vem de 0
+  });
+
+  it('os 3 casos do relatório viram "Usar em kg/L" com a linha igual à estimativa', () => {
+    const cases: [number, 'g' | 'ml', number, number, number][] = [
+      [300, 'g', 4590, 0.3, 1377],
+      [1000, 'g', 399, 1, 399],
+      [500, 'ml', 1290, 0.5, 645],
+    ];
+    for (const [q, unit, base, converted, line] of cases) {
+      const use = lastPriceUse(unit, q, base);
+      expect(use).toEqual({ kind: 'convert', unit: unit === 'g' ? 'kg' : 'L', quantity: converted, priceCents: base });
+      expect(lineCents(converted, base)).toBe(line);
+      expect(lineFromBase(q, unit, base)).toBe(line);
+    }
+  });
+
+  it('conversão que não cabe em 3 casas (ou quantidade inválida/fora do teto): só a dica, sem preencher', () => {
+    expect(lastPriceUse('g', 2.5, 899)).toEqual({ kind: 'hint', unit: 'kg' }); // 0,0025 kg
+    expect(lastPriceUse('ml', 0.001, 899)).toEqual({ kind: 'hint', unit: 'L' });
+    expect(lastPriceUse('g', Number.NaN, 899)).toEqual({ kind: 'hint', unit: 'kg' });
+    expect(lastPriceUse('g', 1, 899)).toEqual({ kind: 'convert', unit: 'kg', quantity: 0.001, priceCents: 899 });
+  });
+
+  it('nunca devolve preço 0 a partir de um preço > 0, em 20 mil casos', () => {
+    let seed = 11;
+    const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    const units = ['g', 'ml', 'kg', 'L', 'un'] as const;
+    for (let n = 0; n < 20000; n++) {
+      const unit = units[n % units.length] as (typeof units)[number];
+      const base = 1 + Math.floor(rnd() * 99_999_998);
+      const q = 1 + Math.floor(rnd() * 9998);
+      const use = lastPriceUse(unit, q, base);
+      if (use.kind !== 'hint') {
+        expect(use.priceCents).toBeGreaterThan(0);
+        const line = use.kind === 'fill' ? lineCents(q, use.priceCents) : lineCents(use.quantity, use.priceCents);
+        expect(line, `${q} ${unit} × ${base}`).toBe(lineFromBase(q, unit, base));
+      }
+    }
   });
 });

@@ -29,7 +29,7 @@ import {
 } from '../../lib/lists/money';
 import { cleanName, ITEM_NAME_MAX, LIST_NAME_MAX } from '../../lib/lists/ops';
 import { formatDayMonth, formatUnitPrice } from '../../lib/lists/price-format';
-import { estimateWithHistory, lastPriceFor, priceForUnit, type LastPrice, type PriceIndex } from '../../lib/lists/prices';
+import { estimateWithHistory, lastPriceFor, lastPriceUse, type LastPrice, type LastPriceUse, type PriceIndex } from '../../lib/lists/prices';
 import { listContent, marketById, sortedMarkets, summarize, type ListContent } from '../../lib/lists/selectors';
 import { useListPrices } from '../../lib/lists/use-prices';
 import { newId } from '../../lib/lists/store';
@@ -479,6 +479,23 @@ function ItemEditor({ item, sections, mutate, onClose }: { item: ListItem; secti
   const prices = useContext(PriceContext);
   // Com o nome e a unidade do editor (mudar kg → un muda o preço que se compara — D8).
   const last = lastPriceFor(prices.index, { name, unit }, prices.marketId);
+  const use = last ? lastPriceUse(unit, parseQuantity(quantity), last.unitPriceCents) : null;
+  // Aviso da troca de unidade feita por "Usar em kg/L" (QA-35), lido no aria-live da caixa.
+  const [unitNotice, setUnitNotice] = useState<string | null>(null);
+
+  const onUse = () => {
+    if (!use) return;
+    if (use.kind === 'fill') {
+      setPrice(priceInputValue(use.priceCents));
+    } else if (use.kind === 'convert') {
+      const from = `${formatQuantity(parseQuantity(quantity))} ${UNIT_LABEL[unit]}`;
+      const to = `${formatQuantity(use.quantity)} ${UNIT_LABEL[use.unit]}`;
+      setUnit(use.unit);
+      setQuantity(formatQuantity(use.quantity));
+      setPrice(priceInputValue(use.priceCents));
+      setUnitNotice(`Unidade trocada para ${UNIT_LABEL[use.unit]} (${from} = ${to}).`);
+    }
+  };
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -508,7 +525,15 @@ function ItemEditor({ item, sections, mutate, onClose }: { item: ListItem; secti
           onChange={(e) => setQuantity(e.target.value)}
           error={errors.quantity}
         />
-        <SelectField label="Unidade" value={unit} onChange={(e) => setUnit(e.target.value as Unit)} options={UNIT_OPTIONS} />
+        <SelectField
+          label="Unidade"
+          value={unit}
+          onChange={(e) => {
+            setUnit(e.target.value as Unit);
+            setUnitNotice(null);
+          }}
+          options={UNIT_OPTIONS}
+        />
       </div>
       <Field
         label="Preço por unidade (R$)"
@@ -519,7 +544,7 @@ function ItemEditor({ item, sections, mutate, onClose }: { item: ListItem; secti
         onChange={(e) => setPrice(e.target.value)}
         error={errors.price}
       />
-      {last && <LastPriceBox last={last} staleSince={prices.staleSince} onUse={() => setPrice(priceInputValue(priceForUnit(unit, last.unitPriceCents)))} />}
+      {last && use && <LastPriceBox last={last} use={use} notice={unitNotice} staleSince={prices.staleSince} onUse={onUse} />}
       {sections.length > 0 && (
         <SelectField
           label="Sublista"
@@ -543,9 +568,26 @@ function ItemEditor({ item, sections, mutate, onClose }: { item: ListItem; secti
   );
 }
 
-/** D3/D4: "Último: R$ 8,99 / kg · Mercado X · 12/12" + "Usar" (nunca preenche sozinho). */
-function LastPriceBox({ last, staleSince, onUse }: { last: LastPrice; staleSince: string | null; onUse: () => void }) {
+/**
+ * D3/D4: "Último: R$ 8,99 / kg · Mercado X · 12/12" + "Usar" (nunca preenche sozinho).
+ * QA-35: em g/ml, se o preço não cabe exato em centavos por g/ml, o botão vira "Usar em kg/L"
+ * (troca a unidade e converte a quantidade) ou some, ficando só a dica.
+ */
+function LastPriceBox({
+  last,
+  use,
+  notice,
+  staleSince,
+  onUse,
+}: {
+  last: LastPrice;
+  use: LastPriceUse;
+  notice: string | null;
+  staleSince: string | null;
+  onUse: () => void;
+}) {
   const where = last.marketName ?? 'sem mercado';
+  const shown = formatUnitPrice(last.unitPriceCents, last.baseUnit);
   return (
     <div className="last-price" role="group" aria-label="Último preço pago">
       <div>
@@ -556,10 +598,21 @@ function LastPriceBox({ last, staleSince, onUse }: { last: LastPrice; staleSince
           {last.sameMarket ? 'No mercado desta lista.' : 'Em qualquer mercado.'}
           {staleSince ? ` Preços de ${formatDayMonth(staleSince)}.` : ''}
         </p>
+        {use.kind === 'hint' && <p className="meta">Para usar este preço, troque a unidade para {UNIT_LABEL[use.unit]}.</p>}
+        <p className="meta last-price__notice" role="status" aria-live="polite">
+          {notice}
+        </p>
       </div>
-      <Button variant="secondary" onClick={onUse} aria-label={`Usar o último preço, ${formatUnitPrice(last.unitPriceCents, last.baseUnit)}`}>
-        Usar
-      </Button>
+      {use.kind === 'fill' && (
+        <Button variant="secondary" onClick={onUse} aria-label={`Usar o último preço, ${shown}`}>
+          Usar
+        </Button>
+      )}
+      {use.kind === 'convert' && (
+        <Button variant="secondary" onClick={onUse} aria-label={`Usar o último preço em ${UNIT_LABEL[use.unit]}, ${shown}`}>
+          Usar em {UNIT_LABEL[use.unit]}
+        </Button>
+      )}
     </div>
   );
 }

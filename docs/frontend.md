@@ -233,8 +233,13 @@ Contrato: [`plano-parte-3.md`](plano-parte-3.md) (D1–D9) e [`api.md`](api.md#m
   - **Finalizar:** "Mercado desta compra" vem com o mercado da lista e dá para trocar ou deixar
     sem. Vai na op, só nesta compra.
   - **Item sem preço:** a linha mostra "último R$ 8,99 / kg".
-  - **Editor:** caixa "Último: R$ 8,99 / kg · Mercado · 12/12" com **Usar**, que converte para a
-    unidade do item. O preço nunca é preenchido sozinho.
+  - **Editor:** caixa "Último: R$ 8,99 / kg · Mercado · 12/12" com **Usar**. O preço nunca é
+    preenchido sozinho. **QA-35** (`lastPriceUse`): "Usar" nunca preenche um preço diferente do
+    lido, nem 0 a partir de um preço > 0. Em kg/L/un… preenche sempre; em g/ml, só se o preço por
+    kg/L for múltiplo de 1000 (cabe exato em ¢/g). Senão o botão vira **"Usar em kg"** (ou L):
+    troca a unidade e converte a quantidade (300 g → 0,3 kg, só se couber em 3 casas) e avisa
+    "Unidade trocada para kg (300 g = 0,3 kg)." num `role=status`. Se não couber, não há botão,
+    só a dica "Para usar este preço, troque a unidade para kg".
   - **Rodapé:** a estimativa usa o último preço nos itens sem preço e mostra "(inclui N preços do
     histórico)". O carrinho não muda.
   - **Comparar mercados** (`/listas/:id/comparar`): mostra cobertura e total por mercado, o
@@ -246,8 +251,10 @@ Contrato: [`plano-parte-3.md`](plano-parte-3.md) (D1–D9) e [`api.md`](api.md#m
     tecla. Escolher preenche o nome e a unidade, e a quantidade fica. Sem internet ou com falha,
     não aparece nada.
   - **Histórico:** mostra o mercado da compra.
-- **Mock:** `api-mock` usa `mockPriceSummary`/`mockItemSuggestions` (admin e senha provisória
-  recebem `[]`), a leitura não traz `pricePoints`, e o export traz `markets` e `pricePoints` sem a
+- **Mock:** `api-mock` usa `mockPriceSummary`/`mockItemSuggestions` (como no banco, QA-36: só
+  conta não ativa ou com senha provisória recebe `[]`; o admin ativo lê os próprios preços; a
+  senha provisória não grava, `forbidden`; sugestões empatadas saem pela chave; `position` na
+  faixa do int4), a leitura não traz `pricePoints`, e o export traz `markets` e `pricePoints` sem a
   chave interna. A "ana" tem 3 mercados de exemplo e 3 compras com preços pagos (a comparação
   funciona logo de cara). Banco salvo antes da Parte 3 ganha `markets: []`.
 - **Testes:** `lists/prices|ops-markets|store-prices|backend-prices.test.ts`,

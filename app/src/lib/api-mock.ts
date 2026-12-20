@@ -308,6 +308,10 @@ export function mockApplyListOps(ops: unknown): ApplyOpsResponse {
   } catch {
     return { ok: false, error: { code: 'forbidden', message: 'Sua sessão expirou. Entre de novo.', opIndex: null } };
   }
+  // Senha provisória: is_active_user() é falso e o banco recusa o lote inteiro (QA-36, 0008).
+  if (me.mustChangePassword) {
+    return { ok: false, error: { code: 'forbidden', message: 'Sua conta não pode alterar listas agora.', opIndex: null } };
+  }
   const others = new Set(
     Object.entries(db.lists)
       .filter(([owner]) => owner !== me.id)
@@ -333,8 +337,11 @@ export function mockApplyListOps(ops: unknown): ApplyOpsResponse {
 function readRpc<T>(run: (s: ListsSnapshot) => T): ApiResult<T> {
   const db = loadDb();
   try {
-    const me = caller(db);
-    if (me.role === 'admin' || me.mustChangePassword) return { ok: true, data: run(emptySnapshot()) }; // igual ao banco: []
+    const me = db.users.find((u) => u.id === getMockSessionUserId());
+    if (!me) throw new MockError('forbidden', 'Sua sessão expirou. Entre de novo.');
+    // Igual ao banco (QA-36): conta não ativa ou com senha provisória lê [] (is_active_user, 0008);
+    // o admin ativo lê os preços das próprias listas.
+    if (me.status !== 'active' || me.mustChangePassword) return { ok: true, data: run(emptySnapshot()) };
     return { ok: true, data: run(db.lists[me.id] ?? emptySnapshot()) };
   } catch (err) {
     // ReadInputError = o HTTP 400 (22023) do banco; a tela trata como "sem dados".
