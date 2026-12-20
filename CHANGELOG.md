@@ -4,6 +4,13 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 0.8.1 — 20/12/2026
+
+- Parte 4, banco e servidor: link compartilhado da lista (código guardado só
+  como impressão digital, sessão anônima de quem recebe, só as ações
+  permitidas e só na lista do link, validade de 7 dias ou até finalizar).
+  As telas vêm na próxima versão.
+
 ## V 0.8.0 — 20/12/2026 — Parte 3 concluída
 
 - **Parte 3 (mercados, último preço e comparação) concluída e liberada pela

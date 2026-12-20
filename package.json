@@ -1,6 +1,6 @@
 {
   "name": "equilibrio-merk",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "private": true,
   "description": "equilibrio.merk — raiz: orquestra os pacotes app/ e supabase/",
   "engines": {
