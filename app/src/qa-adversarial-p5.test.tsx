@@ -570,23 +570,23 @@ describe('VOZ-8 · re-verificação v0.9.2', () => {
     ]);
   });
 
-  it.fails('[QA-54] "arroz, dois quilos, feijão um quilo" (quantidade dita depois do nome, com pausa): os 2 kg não vão para o feijão', () => {
+  it('[QA-54] "arroz, dois quilos, feijão um quilo" (quantidade dita depois do nome, com pausa): os 2 kg não vão para o feijão', () => {
     // hoje: Arroz 1 un + Feijão 3 kg (a quantidade sem nome soma no item SEGUINTE, calada)
     const got = parseSpeech('arroz, dois quilos, feijão um quilo');
     expect(got.find((i) => i.name === 'Feijão')).toEqual({ name: 'Feijão', quantity: 1, unit: 'kg' });
   });
 
-  it.fails('[QA-54] "carne, 500 gramas e frango 1 kg": o frango não vira 1500 g', () => {
+  it('[QA-54] "carne, 500 gramas e frango 1 kg": o frango não vira 1500 g', () => {
     const got = parseSpeech('carne, 500 gramas e frango 1 kg');
     expect(got.find((i) => i.name === 'Frango')).toEqual({ name: 'Frango', quantity: 1, unit: 'kg' });
   });
 
-  it.fails('[QA-55] número por extenso dentro do nome continua por extenso ("Café três corações", "Pão sete grãos"), como na v0.9.1', () => {
+  it('[QA-55] número por extenso dentro do nome continua por extenso ("Café três corações", "Pão sete grãos"), como na v0.9.1', () => {
     expect(parseSpeech('um pacote de café três corações')).toEqual([{ name: 'Café três corações', quantity: 1, unit: 'pacote' }]);
     expect(parseSpeech('pão sete grãos')).toEqual([{ name: 'Pão sete grãos', quantity: 1, unit: 'un' }]);
   });
 
-  it.fails('[QA-56] "pronto" no fim do nome de produto ("feijão pronto", "molho pronto") não é cortado como fechamento', () => {
+  it('[QA-56] "pronto" no fim do nome de produto ("feijão pronto", "molho pronto") não é cortado como fechamento', () => {
     expect(parseSpeech('feijão pronto')).toEqual([{ name: 'Feijão pronto', quantity: 1, unit: 'un' }]);
     expect(parseSpeech('molho pronto')).toEqual([{ name: 'Molho pronto', quantity: 1, unit: 'un' }]);
   });
@@ -721,7 +721,7 @@ describe('VOZ-8 · re-verificação v0.9.2', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Falar os itens' }));
   });
 
-  it.fails('[QA-50] "Usar a voz" (o aviso some): o foco vai ao microfone ("Parar de ouvir"), não ao <body>', async () => {
+  it('[QA-50] "Usar a voz" (o aviso some): o foco vai ao microfone ("Parar de ouvir"), não ao <body>', async () => {
     await openOwner();
     await userEvent.click(screen.getByRole('button', { name: 'Falar os itens' }));
     await userEvent.click(screen.getByRole('button', { name: 'Usar a voz' }));
@@ -729,7 +729,7 @@ describe('VOZ-8 · re-verificação v0.9.2', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Parar de ouvir' }));
   });
 
-  it.fails('[QA-57] quando o "Desfazer" some sozinho (10 s), o foco não pula para o microfone se a pessoa já tinha saído dele', async () => {
+  it('[QA-57] quando o "Desfazer" some sozinho (10 s), o foco não pula para o microfone se a pessoa já tinha saído dele', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     await openOwner();
     await speak('dois quilos de arroz');

@@ -220,6 +220,20 @@ describe('D2/D5/D6: ouvir → conferir → adicionar → desfazer (dono)', () =>
     await waitFor(() => expect(items(lists).map((i) => `${i.name} ${i.quantity} ${i.unit}`).sort()).toEqual(['Arroz 1 kg', 'Café 2 pacote', 'Feijão 1 kg']), { timeout: 4000 });
   });
 
+  it('QA-54: pausa entre o nome e a quantidade (dois resultados do reconhecedor): a quantidade fica com o nome', async () => {
+    await openOwner();
+    await userEvent.click(screen.getByRole('button', { name: 'Falar os itens' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Usar a voz' }));
+    await act(async () => {
+      FakeRecognition.last().say('feijão');
+      FakeRecognition.last().say('dois quilos');
+      FakeRecognition.last().say('frango um quilo');
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Parar de ouvir' }));
+    await screen.findByRole('form', { name: 'Confira os itens falados' });
+    expect(document.querySelector('.voice__status')?.textContent).toBe('Entendi: Feijão 2 kg · Frango 1 kg. Confira e toque em "Adicionar".');
+  });
+
   it('QA-49: Desfazer não mexe num item somado que mudou de unidade depois e avisa', async () => {
     const lists = await openOwner();
     const review = await speak('dois quilos de arroz');

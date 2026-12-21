@@ -353,11 +353,17 @@ Contrato: `docs/plano-parte-5.md` (D1–D9); textos legais: Termos §8, Polític
   Bateria com mais de 100 frases em `parse.test.ts`.
   - **Milhar e "mil" (QA-48):** "1.500"/"2.000" são milhar (ponto entre grupos de 3); "1,5" é decimal;
     ".5" é 0,5; "mil" multiplica ("dois mil", "mil e quinhentos", "mil duzentos"); "dúzia e meia" = 18 un.
-  - **Pedaço só com quantidade (QA-48):** junta com o pedaço seguinte se a unidade combina (kg↔g,
-    L↔ml, ou a mesma), na unidade menor: "um quilo e 500 gramas de carne" → Carne 1500 g. Senão vira
-    linha **sem nome** no resumo, marcada com "Diga ou digite o nome do item." — nunca some calado.
+  - **Pedaço só com quantidade (QA-48/QA-54):** (1) se o pedaço anterior tem nome e nenhuma
+    quantidade dita, a quantidade é dele: "arroz" [pausa] "dois quilos" → Arroz 2 kg; (2) senão,
+    ligado por **"e" na mesma fala** a um pedaço que começa com quantidade de unidade que combina
+    (kg↔g, L↔ml, ou a mesma), soma na unidade menor: "um quilo e 500 gramas de carne" → Carne 1500 g.
+    Pausa ou vírgula não junta com o seguinte; (3) senão vira linha **sem nome** no resumo, marcada
+    com "Diga ou digite o nome do item." — nunca some calado.
+  - **Número dentro do nome (QA-55):** o número falado por extenso guarda a palavra original e só vale
+    na posição de quantidade: "café três corações", "pão sete grãos", "torta mil folhas".
   - **Fechamento (QA-52):** pedaço que é só "pronto", "é isso (aí)", "só isso", "mais nada", "acabou",
     "tchau", "obrigad[oa]" é ruído; "por favor" no começo também. "Pôr" é comparado com acento.
+    "pronto" e "nada" só são ruído como pedaço inteiro ("feijão pronto" fica, QA-56).
 - **Duplicado na lista (D4):** item **não marcado** da mesma lista com a mesma `itemKey` e unidade
   soma a quantidade (`item.update`); o resto entra na sublista escolhida no "Adicionar item".
 - **Conferir (D5):** "Entendi: Arroz 2 kg · Café 1 pacote · Leites 3 un" e um resumo editável (nome,
@@ -368,8 +374,10 @@ Contrato: `docs/plano-parte-5.md` (D1–D9); textos legais: Termos §8, Polític
   nos somados, **subtrai da quantidade atual o que a voz somou** (`resolveVoiceUndo`, QA-49), pela
   fila (funciona sem internet). Se o item mudou de unidade, sumiu ou ficaria abaixo do mínimo, não
   mexe nele e avisa "O <nome> foi alterado depois; confira a quantidade."
-- **Foco (QA-50):** ao fechar o aviso ou o resumo e quando o "Desfazer" some, o foco volta ao botão
-  do microfone (sem suporte, ao campo "Adicionar item"), sem roubar o foco de quem já está em outro lugar.
+- **Foco (QA-50/QA-57):** ao fechar o aviso ("Usar a voz" ou "Agora não") ou o resumo e depois do
+  "Desfazer", o foco volta ao botão do microfone (sem suporte, ao campo "Adicionar item"), sem roubar o
+  foco de quem já está em outro lugar. Quando o "Desfazer" some sozinho (10 s), só devolve o foco se
+  ele estava no próprio "Desfazer".
 - **Privacidade (D7):** o texto falado fica só no estado da tela até confirmar; nunca vai para
   `localStorage`, log ou terceiros nossos (teste confere aparelho, console, `getUserMedia` e
   `MediaRecorder`). Nada para a CSP liberar; `Permissions-Policy: microphone=(self)` já vale.

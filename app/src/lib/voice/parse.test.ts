@@ -117,7 +117,23 @@ const PHRASES: Row[] = [
   ['um litro e duzentos ml de leite', 'Leite 1200 ml'],
   ['dois quilos e um quilo de arroz', 'Arroz 3 kg'],
   ['um quilo e dois pacotes de café', '(sem nome) 1 kg · Café 2 pacote'],
-  ['arroz e um quilo', 'Arroz 1 un · (sem nome) 1 kg'],
+  ['arroz e um quilo', 'Arroz 1 kg'],
+  // QA-54: pausa (vírgula) não junta com o seguinte; a quantidade vai para o nome anterior sem quantidade
+  ['arroz, dois quilos, feijão um quilo', 'Arroz 2 kg · Feijão 1 kg'],
+  ['carne, 500 gramas e frango 1 kg', 'Carne 500 g · Frango 1 kg'],
+  ['leite, dois litros', 'Leite 2 L'],
+  ['um quilo, 500 gramas de carne', '(sem nome) 1 kg · Carne 500 g'],
+  ['dois pacotes de café, um quilo', 'Café 2 pacote · (sem nome) 1 kg'],
+  ['um quilo e frango', '(sem nome) 1 kg · Frango 1 un'],
+  ['arroz, hum, dois quilos', 'Arroz 2 kg'],
+  // QA-55: número por extenso no nome fica por extenso
+  ['um pacote de café três corações', 'Café três corações 1 pacote'],
+  ['pão sete grãos', 'Pão sete grãos 1 un'],
+  ['torta mil folhas', 'Torta mil folhas 1 un'],
+  ['dois pacotes de pão sete grãos', 'Pão sete grãos 2 pacote'],
+  // QA-56: "pronto" no nome fica
+  ['feijão pronto', 'Feijão pronto 1 un'],
+  ['dois molhos pronto', 'Molhos pronto 2 un'],
   // QA-52: palavras de fechamento
   ['dois quilos de arroz, pronto', 'Arroz 2 kg'],
   ['dois quilos de arroz e é isso aí, obrigada', 'Arroz 2 kg'],

@@ -154,7 +154,8 @@ export function useVoice({
   const accept = useCallback(() => {
     saveVoiceConsent(store.ownerId);
     begin();
-  }, [begin, store]);
+    focusBack(); // QA-50: o aviso some; o foco vai ao microfone ("Parar de ouvir")
+  }, [begin, store, focusBack]);
 
   const decline = useCallback(() => {
     setPhase('idle');
@@ -229,8 +230,10 @@ export function useVoice({
     clearTimeout(undoTimer.current);
     setUndo({ text, plan: { createdIds: plan.createdIds, added: plan.added } });
     undoTimer.current = setTimeout(() => {
+      // QA-57: só devolve o foco se ele estava no próprio "Desfazer"
+      const onUndo = document.activeElement instanceof Element && document.activeElement.closest('.voice-undo') !== null;
       setUndo(null);
-      focusBack();
+      if (onUndo) focusBack();
     }, UNDO_MS);
     focusBack();
   }, [rows, items, listId, sectionId, store, cancel, focusBack]);

@@ -71,6 +71,8 @@ const FILLERS = [
   'hum', 'humm', 'hmm', 'ah', 'ahn', 'é', 'eh', 'né', 'então', 'entao', 'aí', 'ai', 'tá', 'ta', 'ok', 'e', 'mais', 'também', 'tambem', 'depois',
 ];
 const TRAILING_FILLERS = ['por favor', 'tá', 'ta', 'né', 'ok', 'obrigado', 'obrigada', 'valeu'];
+/** QA-56: fechamento que também é parte de nome de produto ("feijão pronto"): só vale como pedaço inteiro. */
+const WHOLE_ONLY = new Set(['pronto', 'nada']);
 /** QA-52: o que se diz no fim de uma lista. Pedaço que é só isso vira ruído. */
 const CLOSINGS = ['é isso aí', 'é isso ai', 'é isso', 'só isso', 'mais nada', 'nada mais', 'nada', 'pronto', 'acabou', 'terminei', 'tchau', 'obrigado', 'obrigada', 'valeu', 'por favor'];
 
@@ -88,7 +90,21 @@ function noiseKey(word: string): string {
   return lower === 'pôr' || lower === 'é' ? lower : fold(word);
 }
 
-function toNumber(word: string): number {
+/**
+ * QA-55: número falado por extenso vira token "valor\ue001palavras" (espaços como \ue002), para o
+ * nome voltar por extenso ("Café três corações") e o número valer só na posição de quantidade.
+ */
+const SPOKEN_MARK = '\ue001';
+const SPOKEN_SPACE = '\ue002';
+const spokenToken = (value: number, words: readonly string[]) => `${value}${SPOKEN_MARK}${words.join(SPOKEN_SPACE)}`;
+/** Token → como foi falado (para o nome). */
+function spokenForm(token: string): string {
+  const at = token.indexOf(SPOKEN_MARK);
+  return at < 0 ? token : token.slice(at + 1).split(SPOKEN_SPACE).join(' ');
+}
+
+function toNumber(token: string): number {
+  const word = token.split(SPOKEN_MARK)[0] as string;
   if (/^\d+(\.\d+)?$/.test(word)) return Number(word);
   if (/^\.\d+$/.test(word)) return Number(`0${word}`); // QA-48: .5 = 0,5
   return NUMBER_WORDS[fold(word)] ?? Number.NaN;
@@ -204,7 +220,7 @@ function tokenize(text: string): string[] {
         out.push(String(value + 0.5)); // "um e meio"
         i = j + 1;
       } else {
-        out.push(String(value));
+        out.push(isNumeric(w) && j === i + 1 ? w : spokenToken(value, raw.slice(i, j)));
         i = j - 1;
       }
       continue;
@@ -221,12 +237,30 @@ function tokenize(text: string): string[] {
 
 /** Separa a fala em pedaços, um por item (D4: vírgula, " e ", " mais ", "depois", "também", pausa). */
 export function splitPhrase(text: string): string[][] {
-  const chunks: string[][] = [[]];
+  return splitWithLinks(text).map((c) => c.words);
+}
+
+/**
+ * Pedaços e como cada um se liga ao anterior: 'e' (" e ", "mais", "depois", "também" na mesma fala)
+ * ou 'pausa' (vírgula, ponto ou a vírgula que o useVoice põe entre resultados) — QA-54.
+ */
+function splitWithLinks(text: string): { words: string[]; link: 'e' | 'pausa' }[] {
+  const chunks: { words: string[]; link: 'e' | 'pausa' }[] = [{ words: [], link: 'pausa' }];
+  let pending: 'e' | 'pausa' | null = null;
   for (const w of tokenize(text)) {
-    if (PUNCT.has(w) || SEPARATORS.has(noiseKey(w))) chunks.push([]);
-    else chunks[chunks.length - 1]?.push(w);
+    const isPunct = PUNCT.has(w);
+    if (isPunct || SEPARATORS.has(noiseKey(w))) {
+      // pausa vence: "arroz, e dois quilos" ainda é uma pausa
+      pending = isPunct || pending === 'pausa' ? 'pausa' : 'e';
+      continue;
+    }
+    if (pending) {
+      chunks.push({ words: [], link: pending });
+      pending = null;
+    }
+    chunks[chunks.length - 1]?.words.push(w);
   }
-  return chunks.filter((c) => c.length > 0);
+  return chunks.filter((c) => c.words.length > 0);
 }
 
 function stripFillers(words: string[]): string[] {
@@ -247,7 +281,7 @@ function stripFillers(words: string[]): string[] {
   changed = true;
   while (changed && w.length) {
     changed = false;
-    for (const filler of [...TRAILING_FILLERS, ...CLOSINGS]) {
+    for (const filler of [...TRAILING_FILLERS, ...CLOSINGS.filter((c) => !WHOLE_ONLY.has(c))]) {
       const parts = filler.split(' ').map(noiseKey);
       if (parts.length <= w.length && matchAt(parts, w.length - parts.length)) {
         w = w.slice(0, w.length - parts.length);
@@ -296,7 +330,7 @@ export function fitQuantity(quantity: number, unit: Unit): number {
 
 /** Nome do item: sem artigos/preposições soltos no começo, 1ª letra maiúscula, limpo e no limite. */
 export function fitName(words: readonly string[]): string {
-  let w = [...words];
+  let w = words.flatMap((t) => spokenForm(t).split(' '));
   while (w.length && LEADING.has(fold(w[0] ?? ''))) w = w.slice(1);
   const name = cleanName(w.join(' '));
   const chars = Array.from(name).slice(0, ITEM_NAME_MAX);
@@ -325,6 +359,18 @@ function onlyClosing(words: readonly string[]): boolean {
  * `name: ''` (QA-48: nunca descartar calado; a tela pede o nome).
  */
 export function parseChunk(chunk: readonly string[]): VoiceItem | null {
+  return chunkInfo(chunk)?.item ?? null;
+}
+
+interface ChunkInfo {
+  item: VoiceItem;
+  /** Quantidade ou unidade dita (senão, 1 un padrão). */
+  spoken: boolean;
+  /** A quantidade veio no começo ("500 gramas de carne"). */
+  leading: boolean;
+}
+
+function chunkInfo(chunk: readonly string[]): ChunkInfo | null {
   if (onlyClosing(chunk)) return null;
   let words = stripFillers([...chunk]);
   if (!words.length || onlyClosing(words)) return null;
@@ -350,7 +396,7 @@ export function parseChunk(chunk: readonly string[]): VoiceItem | null {
   const name = fitName(words);
   if (!name && quantity === null && unit === null) return null;
   const u: Unit = unit ?? 'un';
-  return { name, quantity: fitQuantity(quantity ?? 1, u), unit: u };
+  return { item: { name, quantity: fitQuantity(quantity ?? 1, u), unit: u }, spoken: quantity !== null || unit !== null, leading: used > 0 };
 }
 
 /** Chave para somar o mesmo produto na mesma unidade. */
@@ -383,12 +429,18 @@ export function mergeDuplicates(items: readonly VoiceItem[]): VoiceItem[] {
 /** Frase reconhecida → itens (D4). Frase vazia ou só ruído → []. */
 export function parseSpeech(text: string): VoiceItem[] {
   if (typeof text !== 'string' || !text.trim()) return [];
-  const items: VoiceItem[] = [];
-  for (const chunk of splitPhrase(text)) {
-    const item = parseChunk(chunk);
-    if (item) items.push(item);
+  const parts: (ChunkInfo & { link: 'e' | 'pausa' })[] = [];
+  let brokenLink = false;
+  for (const chunk of splitWithLinks(text)) {
+    const info = chunkInfo(chunk.words);
+    if (!info) {
+      brokenLink = true; // ruído no meio separa como pausa
+      continue;
+    }
+    parts.push({ ...info, link: brokenLink ? 'pausa' : chunk.link });
+    brokenLink = false;
   }
-  return mergeDuplicates(joinAmountOnly(items));
+  return mergeDuplicates(joinAmountOnly(parts));
 }
 
 /** kg↔g e L↔ml: a menor e o fator. */
@@ -407,27 +459,40 @@ function addCompatible(a: VoiceItem, b: VoiceItem): { quantity: number; unit: Un
 }
 
 /**
- * QA-48: "um quilo e 500 gramas de carne" — o pedaço só com quantidade junta com o próximo quando
- * as unidades combinam ("Carne 1500 g"). Se não combinam, fica como linha sem nome.
+ * Pedaço só com quantidade (sem nome) — QA-48/QA-54:
+ * 1. o pedaço ANTERIOR tem nome e quantidade padrão (nada dito): a quantidade é dele
+ *    ("arroz" [pausa] "dois quilos" → Arroz 2 kg);
+ * 2. senão, ligado por "e" ao SEGUINTE, que começa com quantidade de unidade que combina: soma na
+ *    unidade menor ("um quilo e 500 gramas de carne" → Carne 1500 g). Pausa não junta;
+ * 3. senão, fica como linha sem nome (a tela pede o nome).
  */
-function joinAmountOnly(items: readonly VoiceItem[]): VoiceItem[] {
+function joinAmountOnly(parts: readonly (ChunkInfo & { link: 'e' | 'pausa' })[]): VoiceItem[] {
   const out: VoiceItem[] = [];
-  let pending: VoiceItem | null = null;
-  for (const item of items) {
-    if (pending) {
-      const sum = item.name ? addCompatible(pending, item) : null;
-      if (sum) {
-        out.push({ name: item.name, unit: sum.unit, quantity: fitQuantity(sum.quantity, sum.unit) });
-        pending = null;
-        continue;
-      }
-      out.push(pending);
-      pending = null;
+  let prevDefault = false; // o último de `out` tem nome e quantidade padrão e pode receber
+  for (let k = 0; k < parts.length; k++) {
+    const part = parts[k] as ChunkInfo & { link: 'e' | 'pausa' };
+    if (part.item.name) {
+      out.push(part.item);
+      prevDefault = !part.spoken;
+      continue;
     }
-    if (!item.name) pending = item;
-    else out.push(item);
+    const prev = out[out.length - 1];
+    if (prevDefault && prev) {
+      out[out.length - 1] = { name: prev.name, quantity: part.item.quantity, unit: part.item.unit };
+      prevDefault = false;
+      continue;
+    }
+    const next = parts[k + 1];
+    const sum = next && next.link === 'e' && next.item.name && next.leading ? addCompatible(part.item, next.item) : null;
+    if (next && sum) {
+      out.push({ name: next.item.name, unit: sum.unit, quantity: fitQuantity(sum.quantity, sum.unit) });
+      prevDefault = false;
+      k += 1;
+      continue;
+    }
+    out.push(part.item);
+    prevDefault = false;
   }
-  if (pending) out.push(pending);
   return out;
 }
 
