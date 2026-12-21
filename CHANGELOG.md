@@ -4,6 +4,15 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 0.9.1 — 20/12/2026
+
+- **Lista por voz (em revisão):** botão de microfone ao lado de "Adicionar
+  item", na sua lista e na de quem recebeu o link. Fale, por exemplo, "dois
+  quilos de arroz e um pacote de café": o app separa os itens, mostra um
+  resumo para você conferir e só adiciona quando você confirma. Dá para
+  desfazer por 10 segundos. O reconhecimento é do navegador ou do celular;
+  nós não gravamos o áudio.
+
 ## V 0.9.0 — 20/12/2026 — Parte 4 concluída
 
 - **Link compartilhado da lista:** o dono gera um link (vale 7 dias ou até
