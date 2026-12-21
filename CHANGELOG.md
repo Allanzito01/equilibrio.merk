@@ -4,6 +4,15 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 0.9.2 — 20/12/2026
+
+- Voz entende melhor números: "1.500 gramas", "mil e quinhentos", "um quilo
+  e 500 gramas" e "dúzia e meia". Pedaço sem nome aparece no resumo para
+  você completar, em vez de sumir.
+- "Desfazer" tira só o que a voz somou, sem apagar o que você mudou depois.
+- "Pronto", "é isso", "obrigado" e "tchau" não viram item.
+- Melhorias para leitor de tela e teclado no aviso e no resumo da voz.
+
 ## V 0.9.1 — 20/12/2026
 
 - **Lista por voz (em revisão):** botão de microfone ao lado de "Adicionar
