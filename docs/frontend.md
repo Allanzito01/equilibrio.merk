@@ -350,13 +350,26 @@ Contrato: `docs/plano-parte-5.md` (D1–D9); textos legais: Termos §8, Polític
   em kg/g/L/ml (até 3 casas); fora disso inteiro, mínimo 1, teto 9999. "Meia dúzia" vira 6 un. Tira
   ruído ("eu quero", "coloca", "hum", "por favor") e artigos/preposições soltos; primeira letra
   maiúscula; `cleanName` e limite de 80. Duplicados da mesma fala somam pela `itemKey` + unidade.
-  Bateria com mais de 80 frases em `parse.test.ts`.
+  Bateria com mais de 100 frases em `parse.test.ts`.
+  - **Milhar e "mil" (QA-48):** "1.500"/"2.000" são milhar (ponto entre grupos de 3); "1,5" é decimal;
+    ".5" é 0,5; "mil" multiplica ("dois mil", "mil e quinhentos", "mil duzentos"); "dúzia e meia" = 18 un.
+  - **Pedaço só com quantidade (QA-48):** junta com o pedaço seguinte se a unidade combina (kg↔g,
+    L↔ml, ou a mesma), na unidade menor: "um quilo e 500 gramas de carne" → Carne 1500 g. Senão vira
+    linha **sem nome** no resumo, marcada com "Diga ou digite o nome do item." — nunca some calado.
+  - **Fechamento (QA-52):** pedaço que é só "pronto", "é isso (aí)", "só isso", "mais nada", "acabou",
+    "tchau", "obrigad[oa]" é ruído; "por favor" no começo também. "Pôr" é comparado com acento.
 - **Duplicado na lista (D4):** item **não marcado** da mesma lista com a mesma `itemKey` e unidade
   soma a quantidade (`item.update`); o resto entra na sublista escolhida no "Adicionar item".
 - **Conferir (D5):** "Entendi: Arroz 2 kg · Café 1 pacote · Leites 3 un" e um resumo editável (nome,
-  quantidade, unidade, "Tirar"), no máximo 50 itens por fala. Nada entra sem "Adicionar".
-- **Desfazer (D6):** "N itens adicionados · Desfazer" por 10 s; manda `item.delete` dos criados e
-  devolve as quantidades somadas, pela fila (funciona sem internet).
+  quantidade, unidade, "Tirar"), no máximo 50 itens por fala. Nada entra sem "Adicionar". O erro fica
+  no campo certo (`Field` com `aria-invalid` e `aria-describedby`); nome com `maxLength` 80 e
+  conferido no "Adicionar" (QA-51).
+- **Desfazer (D6):** "N itens adicionados · Desfazer" por 10 s; manda `item.delete` dos criados e,
+  nos somados, **subtrai da quantidade atual o que a voz somou** (`resolveVoiceUndo`, QA-49), pela
+  fila (funciona sem internet). Se o item mudou de unidade, sumiu ou ficaria abaixo do mínimo, não
+  mexe nele e avisa "O <nome> foi alterado depois; confira a quantidade."
+- **Foco (QA-50):** ao fechar o aviso ou o resumo e quando o "Desfazer" some, o foco volta ao botão
+  do microfone (sem suporte, ao campo "Adicionar item"), sem roubar o foco de quem já está em outro lugar.
 - **Privacidade (D7):** o texto falado fica só no estado da tela até confirmar; nunca vai para
   `localStorage`, log ou terceiros nossos (teste confere aparelho, console, `getUserMedia` e
   `MediaRecorder`). Nada para a CSP liberar; `Permissions-Policy: microphone=(self)` já vale.

@@ -191,6 +191,51 @@ describe('D2/D5/D6: ouvir → conferir → adicionar → desfazer (dono)', () =>
     expect(screen.queryByRole('button', { name: 'Desfazer' })).not.toBeInTheDocument();
   });
 
+  it('QA-50: o foco volta ao microfone quando o "Desfazer" some (se estava nele)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await openOwner();
+    const review = await speak('arroz');
+    await userEvent.click(within(review).getByRole('button', { name: 'Adicionar' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Falar os itens' }));
+    screen.getByRole('button', { name: 'Desfazer' }).focus();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(UNDO_MS + 50);
+    });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Falar os itens' }));
+  });
+
+  it('QA-48: pedaço só com quantidade vira linha sem nome, marcada; só entra depois de ganhar nome', async () => {
+    const lists = await openOwner();
+    const review = await speak('um quilo e dois pacotes de café');
+    const name = within(review).getByRole('textbox', { name: 'Item 1' });
+    expect(name).toHaveValue('');
+    expect(name).toHaveAttribute('aria-invalid', 'true');
+    expect(name).toHaveAccessibleDescription('Diga ou digite o nome do item.');
+    expect(document.querySelector('.voice__status')?.textContent).toContain('Falta o nome de um item.');
+    await userEvent.click(within(review).getByRole('button', { name: 'Adicionar' }));
+    expect(screen.getByRole('form', { name: 'Confira os itens falados' })).toBeInTheDocument();
+    await userEvent.type(name, 'Feijão');
+    expect(name).not.toHaveAttribute('aria-invalid');
+    await userEvent.click(within(review).getByRole('button', { name: 'Adicionar' }));
+    await waitFor(() => expect(items(lists).map((i) => `${i.name} ${i.quantity} ${i.unit}`).sort()).toEqual(['Arroz 1 kg', 'Café 2 pacote', 'Feijão 1 kg']), { timeout: 4000 });
+  });
+
+  it('QA-49: Desfazer não mexe num item somado que mudou de unidade depois e avisa', async () => {
+    const lists = await openOwner();
+    const review = await speak('dois quilos de arroz');
+    await userEvent.click(within(review).getByRole('button', { name: 'Adicionar' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Editar Arroz' }));
+    const editor = within(screen.getByRole('form', { name: 'Editar o item Arroz' }));
+    await userEvent.selectOptions(editor.getByLabelText('Unidade'), 'g');
+    const qty = editor.getByLabelText('Quantidade');
+    await userEvent.clear(qty);
+    await userEvent.type(qty, '3000');
+    await userEvent.click(editor.getByRole('button', { name: 'Salvar item' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Desfazer' }));
+    expect(document.querySelector('.voice__status')?.textContent).toBe('Desfeito. O Arroz foi alterado depois; confira a quantidade.');
+    await waitFor(() => expect(items(lists).find((i) => i.id === id(2))).toMatchObject({ quantity: 3000, unit: 'g' }), { timeout: 4000 });
+  });
+
   it('sem internet: adicionar e desfazer entram na fila e saem quando a conexão volta', async () => {
     const lists = await openOwner();
     const review = await speak('um pacote de café');

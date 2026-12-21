@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ListItem, ListOp, Unit } from '../api-types';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import type { ListItem, Unit } from '../api-types';
 import { useListsStore } from '../lists/context';
 import { formatQuantity, parseQuantity, quantityInputProblem } from '../lists/money';
-import { cleanName } from '../lists/ops';
+import { cleanName, ITEM_NAME_MAX } from '../lists/ops';
 import { newId } from '../lists/store';
 import { hasVoiceConsent, saveVoiceConsent } from './consent';
-import { parseSpeech, planVoiceOps, summarize, VOICE_MAX_ITEMS, type VoiceItem } from './parse';
+import { parseSpeech, planVoiceOps, resolveVoiceUndo, summarize, VOICE_MAX_ITEMS, type VoiceItem, type VoicePlan } from './parse';
 import { listen, speechErrorText, speechSupported, type Listening } from './speech';
 
 /** D6: por quanto tempo o "Desfazer" fica na tela. */
@@ -18,13 +18,19 @@ export interface VoiceRow {
   name: string;
   quantity: string;
   unit: Unit;
-  error?: string | null;
+  /** QA-51: erro de cada campo, no campo certo. */
+  nameError?: string | null;
+  quantityError?: string | null;
 }
 
 export interface VoiceUndo {
   text: string;
-  ops: ListOp[];
+  plan: Pick<VoicePlan, 'createdIds' | 'added'>;
 }
+
+/** QA-48: linha sem nome (pedaço só com quantidade) vem marcada. */
+export const NO_NAME = 'Diga ou digite o nome do item.';
+export const NAME_TOO_LONG = `O nome pode ter até ${ITEM_NAME_MAX} caracteres.`;
 
 export interface VoiceState {
   supported: boolean;
@@ -33,6 +39,8 @@ export interface VoiceState {
   message: string;
   rows: VoiceRow[];
   undo: VoiceUndo | null;
+  /** QA-50: ref (de callback) do botão do microfone, que recebe o foco quando o painel fecha. */
+  bindMic: (el: HTMLButtonElement | null) => void;
   onMic: () => void;
   accept: () => void;
   decline: () => void;
@@ -49,7 +57,18 @@ const LISTENING = 'Ouvindo… fale os itens. Toque no microfone de novo para par
  * Estado da voz numa tela de lista (dono ou quem recebeu o link). O texto falado fica só aqui, na
  * memória da tela, até virar itens (D7).
  */
-export function useVoice({ listId, sectionId, items }: { listId: string; sectionId: string | null; items: readonly ListItem[] }): VoiceState {
+export function useVoice({
+  listId,
+  sectionId,
+  items,
+  fieldRef,
+}: {
+  listId: string;
+  sectionId: string | null;
+  items: readonly ListItem[];
+  /** Sem suporte de voz, o foco volta a este campo ("Adicionar item"). */
+  fieldRef?: RefObject<HTMLInputElement>;
+}): VoiceState {
   const store = useListsStore();
   const [supported] = useState(speechSupported);
   const [phase, setPhase] = useState<VoicePhase>('idle');
@@ -59,6 +78,19 @@ export function useVoice({ listId, sectionId, items }: { listId: string; section
   const [undo, setUndo] = useState<VoiceUndo | null>(null);
   const listening = useRef<Listening | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const micRef = useRef<HTMLButtonElement | null>(null);
+  const bindMic = useCallback((el: HTMLButtonElement | null) => {
+    micRef.current = el;
+  }, []);
+  // QA-50: quando o aviso, o resumo ou o "Desfazer" somem, o foco volta ao microfone (ou ao campo).
+  const [focusTick, setFocusTick] = useState(0);
+  const focusBack = useCallback(() => setFocusTick((n) => n + 1), []);
+  useEffect(() => {
+    if (!focusTick) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return; // não rouba o foco de quem está em outro lugar
+    (micRef.current ?? fieldRef?.current)?.focus();
+  }, [focusTick, fieldRef]);
 
   useEffect(
     () => () => {
@@ -77,10 +109,19 @@ export function useVoice({ listId, sectionId, items }: { listId: string; section
       return;
     }
     const kept = parsed.slice(0, VOICE_MAX_ITEMS);
-    setRows(kept.map((item, i) => ({ key: `${i}-${item.name}`, name: item.name, quantity: formatQuantity(item.quantity), unit: item.unit })));
+    setRows(
+      kept.map((item, i) => ({
+        key: `${i}-${item.name}`,
+        name: item.name,
+        quantity: formatQuantity(item.quantity),
+        unit: item.unit,
+        nameError: item.name ? null : NO_NAME,
+      })),
+    );
     setPhase('review');
+    const unnamed = kept.some((i) => !i.name);
     setMessage(
-      `Entendi: ${summarize(kept)}.${parsed.length > kept.length ? ` Só os ${VOICE_MAX_ITEMS} primeiros entram de uma vez.` : ''} Confira e toque em "Adicionar".`,
+      `Entendi: ${summarize(kept)}.${parsed.length > kept.length ? ` Só os ${VOICE_MAX_ITEMS} primeiros entram de uma vez.` : ''}${unnamed ? ' Falta o nome de um item.' : ''} Confira e toque em "Adicionar".`,
     );
   }, []);
 
@@ -118,10 +159,22 @@ export function useVoice({ listId, sectionId, items }: { listId: string; section
   const decline = useCallback(() => {
     setPhase('idle');
     setMessage('Tudo bem. Você pode digitar os itens.');
-  }, []);
+    focusBack();
+  }, [focusBack]);
 
   const updateRow = useCallback((key: string, patch: Partial<Omit<VoiceRow, 'key'>>) => {
-    setRows((current) => current.map((r) => (r.key === key ? { ...r, ...patch, error: null } : r)));
+    setRows((current) =>
+      current.map((r) =>
+        r.key === key
+          ? {
+              ...r,
+              ...patch,
+              nameError: 'name' in patch ? null : r.nameError,
+              quantityError: 'quantity' in patch || 'unit' in patch ? null : r.quantityError,
+            }
+          : r,
+      ),
+    );
   }, []);
 
   const removeRow = useCallback((key: string) => {
@@ -130,24 +183,27 @@ export function useVoice({ listId, sectionId, items }: { listId: string; section
       if (!next.length) {
         setPhase('idle');
         setMessage('Nenhum item para adicionar.');
+        focusBack();
       }
       return next;
     });
-  }, []);
+  }, [focusBack]);
 
   const cancel = useCallback(() => {
     setRows([]);
     setPhase('idle');
     setMessage('Nada foi adicionado.');
-  }, []);
+    focusBack();
+  }, [focusBack]);
 
   const confirm = useCallback(() => {
     let invalid = false;
     const checked = rows.map((r) => {
       const name = cleanName(r.name);
-      const error = !name ? 'Digite o nome do item.' : quantityInputProblem(r.quantity, r.unit);
-      if (error) invalid = true;
-      return { ...r, error };
+      const nameError = !name ? NO_NAME : Array.from(name).length > ITEM_NAME_MAX ? NAME_TOO_LONG : null;
+      const quantityError = quantityInputProblem(r.quantity, r.unit);
+      if (nameError || quantityError) invalid = true;
+      return { ...r, nameError, quantityError };
     });
     if (invalid) {
       setRows(checked);
@@ -171,17 +227,29 @@ export function useVoice({ listId, sectionId, items }: { listId: string; section
     setPhase('idle');
     setMessage('');
     clearTimeout(undoTimer.current);
-    setUndo({ text, ops: plan.undo });
-    undoTimer.current = setTimeout(() => setUndo(null), UNDO_MS);
-  }, [rows, items, listId, sectionId, store, cancel]);
+    setUndo({ text, plan: { createdIds: plan.createdIds, added: plan.added } });
+    undoTimer.current = setTimeout(() => {
+      setUndo(null);
+      focusBack();
+    }, UNDO_MS);
+    focusBack();
+  }, [rows, items, listId, sectionId, store, cancel, focusBack]);
 
   const undoNow = useCallback(() => {
     if (!undo) return;
     clearTimeout(undoTimer.current);
-    const result = store.mutate(undo.ops); // D6: pela fila, funciona sem internet
+    // QA-49: subtrai da quantidade ATUAL o que a voz somou; D6: pela fila, funciona sem internet
+    const { ops, changed } = resolveVoiceUndo(undo.plan, items);
+    const result = ops.length ? store.mutate(ops) : { ok: true as const };
     setUndo(null);
-    setMessage(result.ok ? 'Desfeito: os itens falados saíram da lista.' : result.message);
-  }, [undo, store]);
+    focusBack();
+    if (!result.ok) {
+      setMessage(result.message);
+      return;
+    }
+    const warn = changed.map((name) => `O ${name} foi alterado depois; confira a quantidade.`).join(' ');
+    setMessage(warn ? `Desfeito. ${warn}` : 'Desfeito: os itens falados saíram da lista.');
+  }, [undo, items, store, focusBack]);
 
-  return { supported, phase, interim, message, rows, undo, onMic, accept, decline, updateRow, removeRow, cancel, confirm, undoNow };
+  return { supported, phase, interim, message, rows, undo, bindMic, onMic, accept, decline, updateRow, removeRow, cancel, confirm, undoNow };
 }

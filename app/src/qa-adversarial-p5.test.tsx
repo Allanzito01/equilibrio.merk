@@ -254,7 +254,7 @@ describe('VOZ-3 · injeção pelo texto reconhecido', () => {
     }
   });
 
-  it.fails('[QA-52] palavras de fechamento ditas no fim da lista ("pronto", "é isso", "só isso", "mais nada", "tchau", "por favor, obrigado") não viram item', () => {
+  it('[QA-52] palavras de fechamento ditas no fim da lista ("pronto", "é isso", "só isso", "mais nada", "tchau", "por favor, obrigado") não viram item', () => {
     for (const tail of ['pronto', 'é isso', 'só isso', 'mais nada', 'tchau', 'por favor obrigado', 'é isso aí obrigado']) {
       expect(parseSpeech(`dois quilos de arroz, ${tail}`), tail).toEqual([{ name: 'Arroz', quantity: 2, unit: 'kg' }]);
     }
@@ -304,22 +304,22 @@ describe('VOZ-4 · parser: frases reais com quantidade perigosa', () => {
     for (const [phrase, name, quantity, unit] of cases) expect(one(phrase), phrase).toEqual({ name, quantity, unit });
   });
 
-  it.fails('[QA-48] "1.500 gramas" / "2.000 ml" (milhar com ponto, como o reconhecedor escreve em pt-BR) não viram 1,5 g / 2 ml', () => {
+  it('[QA-48] "1.500 gramas" / "2.000 ml" (milhar com ponto, como o reconhecedor escreve em pt-BR) não viram 1,5 g / 2 ml', () => {
     expect(one('1.500 gramas de carne')).toEqual({ name: 'Carne', quantity: 1500, unit: 'g' });
     expect(one('2.000 ml de leite')).toEqual({ name: 'Leite', quantity: 2000, unit: 'ml' });
   });
 
-  it.fails('[QA-48] "mil e quinhentos gramas" não perde o mil (hoje: 500 g)', () => {
+  it('[QA-48] "mil e quinhentos gramas" não perde o mil (hoje: 500 g)', () => {
     expect(parseSpeech('mil e quinhentos gramas de carne')).toEqual([{ name: 'Carne', quantity: 1500, unit: 'g' }]);
   });
 
-  it.fails('[QA-48] "um quilo e 500 gramas de carne" não vira só 500 g (o quilo some sem aviso)', () => {
+  it('[QA-48] "um quilo e 500 gramas de carne" não vira só 500 g (o quilo some sem aviso)', () => {
     const items = parseSpeech('um quilo e 500 gramas de carne');
     const grams = items.reduce((s, i) => s + (i.unit === 'kg' ? i.quantity * 1000 : i.unit === 'g' ? i.quantity : 0), 0);
     expect(grams).toBe(1500);
   });
 
-  it.fails('[QA-48] "dúzia e meia de ovos" (sem "uma") são 18, não 1', () => {
+  it('[QA-48] "dúzia e meia de ovos" (sem "uma") são 18, não 1', () => {
     expect(one('dúzia e meia de ovos')).toEqual({ name: 'Ovos', quantity: 18, unit: 'un' });
   });
 });
@@ -366,7 +366,7 @@ describe('VOZ-5 · duplicados e Desfazer', () => {
     expect(live(lists).map((i) => i.name).sort()).toEqual(['Arroz', 'Café']);
   });
 
-  it.fails('[QA-49] Desfazer depois de outra alteração no item somado: desfaz só a soma da voz (não apaga a alteração feita depois)', async () => {
+  it('[QA-49] Desfazer depois de outra alteração no item somado: desfaz só a soma da voz (não apaga a alteração feita depois)', async () => {
     const { lists } = await openOwner();
     await speak('dois quilos de arroz');
     await reviewForm();
@@ -379,9 +379,10 @@ describe('VOZ-5 · duplicados e Desfazer', () => {
     await userEvent.type(qty, '5');
     await userEvent.click(editor.getByRole('button', { name: 'Salvar item' }));
     await userEvent.click(screen.getByRole('button', { name: 'Desfazer' }));
-    await waitFor(() => expect(lists.snapshot.items.find((i) => i.id === id(2))?.quantity).not.toBe(5), { timeout: 3000 }).catch(() => undefined);
-    // hoje: volta para 1 (o valor de antes da voz), apagando o 5. Esperado: 3 (5 − 2) ou manter 5 com aviso.
-    expect(lists.snapshot.items.find((i) => i.id === id(2))?.quantity).not.toBe(1);
+    // Corrigido (decisão do líder): o Desfazer subtrai da quantidade ATUAL o que a voz somou (5 − 2 = 3).
+    // Espera o envio chegar ao servidor (antes, o `not.toBe(5)` passava com o 1 de antes do envio).
+    await waitFor(() => expect(lists.snapshot.items.find((i) => i.id === id(2))?.quantity).toBe(3), { timeout: 5000 });
+    expect(status()).toBe('Desfeito: os itens falados saíram da lista.');
   });
 
   it('planVoiceOps: soma acima de 9999 cria outro item em vez de estourar; Desfazer de soma em decimal é exato', () => {
@@ -491,7 +492,7 @@ describe('VOZ-7 · acessibilidade', () => {
     ['"Adicionar"', 'confirm'],
     ['"Cancelar"', 'cancel'],
   ] as const) {
-    it.fails(`[QA-50] depois de ${label}, o foco volta a um lugar útil (microfone ou campo do item), não ao <body>`, async () => {
+    it(`[QA-50] depois de ${label}, o foco volta a um lugar útil (microfone ou campo do item), não ao <body>`, async () => {
       await openOwner();
       if (act2 === 'decline') {
         await userEvent.click(screen.getByRole('button', { name: 'Falar os itens' }));
@@ -506,7 +507,7 @@ describe('VOZ-7 · acessibilidade', () => {
     });
   }
 
-  it.fails('[QA-51] erro de quantidade no resumo: o campo de quantidade fica inválido e descrito pelo erro (não o do nome)', async () => {
+  it('[QA-51] erro de quantidade no resumo: o campo de quantidade fica inválido e descrito pelo erro (não o do nome)', async () => {
     await openOwner();
     await speak('dois quilos de arroz');
     const form = await reviewForm();
@@ -520,7 +521,7 @@ describe('VOZ-7 · acessibilidade', () => {
     expect(name).not.toHaveAttribute('aria-invalid');
   });
 
-  it('nome com mais de 80 no resumo: nada é adicionado e a mensagem diz o limite (hoje sem marcar a linha — ver QA-51)', async () => {
+  it('nome com mais de 80 no resumo: nada é adicionado e a linha fica marcada com o limite (QA-51)', async () => {
     const { lists } = await openOwner();
     await speak('dois quilos de arroz');
     const form = await reviewForm();
@@ -528,7 +529,9 @@ describe('VOZ-7 · acessibilidade', () => {
     fireEvent.change(name, { target: { value: 'a'.repeat(120) } });
     await add();
     expect(screen.getByRole('form', { name: 'Confira os itens falados' })).toBeInTheDocument();
-    expect(status()).toMatch(/80/);
+    expect(name).toHaveAttribute('maxLength', '80');
+    expect(name).toHaveAttribute('aria-invalid', 'true');
+    expect(name).toHaveAccessibleDescription(/80/);
     expect(live(lists).length).toBe(2);
   });
 });

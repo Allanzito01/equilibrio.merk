@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ListItem } from '../api-types';
-import { mergeDuplicates, parseSpeech, planVoiceOps, summarize, VOICE_MAX_ITEMS } from './parse';
+import { mergeDuplicates, parseSpeech, planVoiceOps, resolveVoiceUndo, summarize, VOICE_MAX_ITEMS } from './parse';
 
 type Row = [string, string];
 
@@ -102,6 +102,32 @@ const PHRASES: Row[] = [
   [', , e e mais', ''],
   ['hum ah né', ''],
   ['de do da', ''],
+  // QA-48: milhar, "mil", "dúzia e meia", ".5" e pedaço só com quantidade
+  ['1.500 gramas de carne', 'Carne 1500 g'],
+  ['2.000 ml de leite', 'Leite 2000 ml'],
+  ['1.250,5 gramas de queijo', 'Queijo 1250,5 g'],
+  ['mil e quinhentos gramas de carne', 'Carne 1500 g'],
+  ['dois mil gramas de farinha', 'Farinha 2000 g'],
+  ['2 mil ml de água', 'Água 2000 ml'],
+  ['mil gramas de açúcar', 'Açúcar 1000 g'],
+  ['mil duzentos e cinquenta gramas de carne', 'Carne 1250 g'],
+  ['dúzia e meia de ovos', 'Ovos 18 un'],
+  ['.5 kg de feijão', 'Feijão 0,5 kg'],
+  ['um quilo e 500 gramas de carne', 'Carne 1500 g'],
+  ['um litro e duzentos ml de leite', 'Leite 1200 ml'],
+  ['dois quilos e um quilo de arroz', 'Arroz 3 kg'],
+  ['um quilo e dois pacotes de café', '(sem nome) 1 kg · Café 2 pacote'],
+  ['arroz e um quilo', 'Arroz 1 un · (sem nome) 1 kg'],
+  // QA-52: palavras de fechamento
+  ['dois quilos de arroz, pronto', 'Arroz 2 kg'],
+  ['dois quilos de arroz e é isso aí, obrigada', 'Arroz 2 kg'],
+  ['café, só isso', 'Café 1 un'],
+  ['café, mais nada', 'Café 1 un'],
+  ['café, acabou, tchau', 'Café 1 un'],
+  ['por favor, dois quilos de arroz', 'Arroz 2 kg'],
+  ['por favor um pacote de café', 'Café 1 pacote'],
+  ['pôr açúcar', 'Açúcar 1 un'],
+  ['batata por quilo', 'Batata por quilo 1 un'],
 ];
 
 describe('parseSpeech (D4): bateria de frases em pt-BR', () => {
@@ -192,6 +218,20 @@ describe('planVoiceOps (D4/D6): soma duplicados da lista e monta o Desfazer', ()
   it('a chave ignora acento e caixa (itemKey) e o decimal soma sem erro de ponto flutuante', () => {
     const plan = planVoiceOps([{ name: 'ARROZ', quantity: 0.1, unit: 'kg' }, { name: 'arroz', quantity: 0.2, unit: 'kg' }], existing, L, null, ids);
     expect(plan.ops).toEqual([{ op: 'item.update', id: 'a', quantity: 1.3 }]);
+  });
+
+  it('QA-49: Desfazer subtrai da quantidade atual o que a voz somou; item mudado de unidade, abaixo do mínimo ou apagado não é mexido', () => {
+    n = 0;
+    const plan = planVoiceOps(parseSpeech('dois quilos de arroz, um litro de leite, café'), existing, L, null, ids);
+    const now = (patch: Record<string, Partial<ListItem>>) =>
+      existing.map((i) => ({ ...i, ...(i.id === 'a' ? { quantity: 3 } : i.id === 'c' ? { quantity: 3 } : {}), ...(patch[i.id] ?? {}) }));
+    // nada mudou: igual ao undo estático
+    expect(resolveVoiceUndo(plan, now({}))).toEqual({ ops: plan.undo, changed: [] });
+    // Arroz editado para 5 kg depois: volta a 3 (5 − 2)
+    expect(resolveVoiceUndo(plan, now({ a: { quantity: 5 } })).ops).toContainEqual({ op: 'item.update', id: 'a', quantity: 3 });
+    // unidade mudou / ficaria abaixo do mínimo / apagado: não mexe e avisa pelo nome
+    expect(resolveVoiceUndo(plan, now({ a: { unit: 'g' }, c: { quantity: 1 } }))).toEqual({ ops: [{ op: 'item.delete', id: 'novo-1' }], changed: ['Arroz', 'Leite'] });
+    expect(resolveVoiceUndo(plan, now({ a: { deletedAt: '2026-12-20T00:00:00Z' } })).changed).toEqual(['Arroz']);
   });
 
   it('nome vazio no resumo editado é ignorado', () => {

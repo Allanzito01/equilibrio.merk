@@ -22,14 +22,16 @@ function microphoneNotice(): { title: string; body: string } {
 
 /** D2: botão de microfone ao lado de "Adicionar item" (some sem suporte). */
 export function MicButton({ voice }: { voice: VoiceState }) {
-  if (!voice.supported) return null;
-  const on = voice.phase === 'listening';
+  const { supported, phase, onMic, bindMic } = voice;
+  if (!supported) return null;
+  const on = phase === 'listening';
   return (
     <button
+      ref={bindMic}
       type="button"
       className={on ? 'mic-btn mic-btn--on' : 'mic-btn'}
       aria-label={on ? 'Parar de ouvir' : 'Falar os itens'}
-      onClick={voice.onMic}
+      onClick={onMic}
     >
       <IconMic width={24} height={24} />
     </button>
@@ -95,9 +97,9 @@ export function VoicePanel({ voice }: { voice: VoiceState }) {
                   className="voice-row__name"
                   label={`Item ${i + 1}`}
                   value={row.name}
-                  maxLength={ITEM_NAME_MAX * 2}
+                  maxLength={ITEM_NAME_MAX}
                   onChange={(e) => voice.updateRow(row.key, { name: e.target.value })}
-                  aria-invalid={row.error ? true : undefined}
+                  error={row.nameError}
                 />
                 <div className="voice-row__line">
                   <Field
@@ -107,6 +109,7 @@ export function VoicePanel({ voice }: { voice: VoiceState }) {
                     autoComplete="off"
                     value={row.quantity}
                     onChange={(e) => voice.updateRow(row.key, { quantity: e.target.value })}
+                    error={row.quantityError}
                   />
                   <SelectField
                     className="voice-row__unit"
@@ -119,7 +122,6 @@ export function VoicePanel({ voice }: { voice: VoiceState }) {
                     Tirar
                   </Button>
                 </div>
-                {row.error && <p className="field__error">{row.error}</p>}
               </li>
             ))}
           </ol>

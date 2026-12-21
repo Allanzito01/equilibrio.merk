@@ -1,5 +1,5 @@
 import type { ListItem, ListOp, Unit } from '../api-types';
-import { DECIMAL_UNITS, formatQuantity, QUANTITY_MAX, UNIT_LABEL } from '../lists/money';
+import { DECIMAL_UNITS, formatQuantity, QUANTITY_MAX, quantityProblem, UNIT_LABEL } from '../lists/money';
 import { cleanName, ITEM_NAME_MAX } from '../lists/ops';
 import { itemKey } from '../lists/prices';
 
@@ -31,13 +31,14 @@ const TENS: Record<string, number> = {
 const HUNDREDS: Record<string, number> = {
   cem: 100, cento: 100, duzentos: 200, duzentas: 200, trezentos: 300, trezentas: 300, quatrocentos: 400, quatrocentas: 400,
   quinhentos: 500, quinhentas: 500, seiscentos: 600, seiscentas: 600, setecentos: 700, setecentas: 700,
-  oitocentos: 800, oitocentas: 800, novecentos: 900, novecentas: 900, mil: 1000,
+  oitocentos: 800, oitocentas: 800, novecentos: 900, novecentas: 900,
 };
 const NUMBER_WORDS: Record<string, number> = {
   ...Object.fromEntries(Object.entries(UNITS_WORDS).map(([w, n]) => [w, Number(n)])),
   ...TEENS,
   ...TENS,
   ...HUNDREDS,
+  mil: 1000,
 };
 
 /** Ordem de grandeza da palavra (para juntar "duzentos e cinquenta e dois"). */
@@ -65,19 +66,31 @@ const UNIT_WORDS: Record<string, Unit> = {
 const LEADING = new Set(['de', 'do', 'da', 'dos', 'das', 'um', 'uma', 'uns', 'umas', 'o', 'a', 'os', 'as']);
 /** Ruído de fala no começo de um pedaço. */
 const FILLERS = [
-  'eu quero', 'eu preciso de', 'eu preciso', 'quero', 'preciso de', 'preciso', 'precisa de', 'precisa', 'tem que comprar', 'comprar', 'compra',
+  'por favor', 'eu quero', 'eu preciso de', 'eu preciso', 'quero', 'preciso de', 'preciso', 'precisa de', 'precisa', 'tem que comprar', 'comprar', 'compra',
   'adiciona', 'adicionar', 'adicione', 'coloca', 'colocar', 'coloque', 'põe', 'pôr', 'bota', 'anota', 'anotar',
   'hum', 'humm', 'hmm', 'ah', 'ahn', 'é', 'eh', 'né', 'então', 'entao', 'aí', 'ai', 'tá', 'ta', 'ok', 'e', 'mais', 'também', 'tambem', 'depois',
 ];
-const TRAILING_FILLERS = ['por favor', 'tá', 'ta', 'né', 'ok', 'obrigado', 'obrigada'];
+const TRAILING_FILLERS = ['por favor', 'tá', 'ta', 'né', 'ok', 'obrigado', 'obrigada', 'valeu'];
+/** QA-52: o que se diz no fim de uma lista. Pedaço que é só isso vira ruído. */
+const CLOSINGS = ['é isso aí', 'é isso ai', 'é isso', 'só isso', 'mais nada', 'nada mais', 'nada', 'pronto', 'acabou', 'terminei', 'tchau', 'obrigado', 'obrigada', 'valeu', 'por favor'];
 
 /** Tira acento só para comparar palavras (o nome fica como foi falado). */
 function fold(word: string): string {
   return word.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 }
 
+/**
+ * Chave para comparar com as listas de ruído: sem acento, exceto onde o acento muda a palavra
+ * ("pôr" ≠ "por", "é" ≠ "e" — QA-52).
+ */
+function noiseKey(word: string): string {
+  const lower = word.toLocaleLowerCase('pt-BR');
+  return lower === 'pôr' || lower === 'é' ? lower : fold(word);
+}
+
 function toNumber(word: string): number {
   if (/^\d+(\.\d+)?$/.test(word)) return Number(word);
+  if (/^\.\d+$/.test(word)) return Number(`0${word}`); // QA-48: .5 = 0,5
   return NUMBER_WORDS[fold(word)] ?? Number.NaN;
 }
 
@@ -87,8 +100,70 @@ const SEPARATORS = new Set(['e', 'mais', 'depois', 'tambem']);
 const PUNCT = new Set([',', ';', '.', '!', '?']);
 
 /**
- * Palavras da fala (minúsculas, acentos mantidos). Junta o que tem "e" dentro de um número
- * ("vinte e cinco", "um e meio", "dois quilos e meio") e protege a vírgula decimal ("1,5 kg").
+ * Número escrito pelo reconhecedor → forma canônica (ponto decimal). QA-48: "1.500" e "2.000" são
+ * milhar (pt-BR); "1,5" (vírgula, marcada antes com \ue000) é decimal; ".5" é 0,5.
+ */
+function canonicalNumber(token: string): string {
+  return token.replace(/^[\d.\ue000]*\d[\d.\ue000]*/, (m) => {
+    if (m.includes('\ue000')) return m.replace(/\./g, '').replace('\ue000', '.');
+    if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(m)) return m.replace(/\./g, '');
+    if (m.startsWith('.')) return `0${m}`;
+    return m;
+  });
+}
+
+const isNumeric = (w: string) => /^\d+(\.\d+)?$/.test(w);
+const isUnitWord = (w: string) => UNIT_WORDS[fold(w)] !== undefined;
+
+/**
+ * Lê um número falado a partir de `i`: "vinte e cinco", "duzentos e cinquenta e dois",
+ * "mil e quinhentos", "dois mil", "2 mil" (QA-48: "mil" multiplica). null = não há número.
+ */
+function readNumberPhrase(raw: readonly string[], i: number): { value: number; next: number } | null {
+  let total = 0;
+  let current = 0;
+  let last = Number.POSITIVE_INFINITY; // ordem de grandeza da última palavra (100/10/1)
+  let j = i;
+  let any = false;
+  for (;;) {
+    const w = raw[j] ?? '';
+    if (fold(w) === 'mil') {
+      total += (current || 1) * 1000;
+      current = 0;
+      last = Number.POSITIVE_INFINITY;
+      j += 1;
+      any = true;
+    } else if (!any && isNumeric(w) && fold(raw[j + 1] ?? '') === 'mil') {
+      current = Number(w); // "2 mil"
+      j += 1;
+      any = true;
+      continue;
+    } else if (place(w) > 0 && place(w) < last) {
+      current += toNumber(w);
+      last = place(w);
+      j += 1;
+      any = true;
+    } else {
+      break;
+    }
+    const here = raw[j] ?? '';
+    if (fold(here) === 'mil' && total === 0) continue; // "dois mil"
+    if (last === Number.POSITIVE_INFINITY && place(here) >= 100) continue; // "mil duzentos"
+    // senão, continua só com "e" + número de ordem menor ("vinte e cinco", "mil e quinhentos")
+    const after = raw[j + 1] ?? '';
+    if (here === 'e' && place(after) > 0 && place(after) < last) {
+      j += 1;
+      continue;
+    }
+    break;
+  }
+  return any ? { value: total + current, next: j } : null;
+}
+
+/**
+ * Palavras da fala (minúsculas, acentos mantidos), com os números já juntados ("vinte e cinco",
+ * "mil e quinhentos", "um e meio", "dois quilos e meio", "dúzia e meia") e a vírgula decimal
+ * protegida ("1,5 kg").
  */
 function tokenize(text: string): string[] {
   const raw = text
@@ -96,38 +171,50 @@ function tokenize(text: string): string[] {
     .replace(/[\n\r]+/g, ' , ') // pausa/linha nova separa itens
     // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
-    .replace(/(\d),(\d)/g, '$1.$2')
-    .replace(/(?<!\d)\.|\.(?!\d)/g, ' . ')
+    .replace(/(\d),(\d)/g, '$1\ue000$2') // vírgula decimal
+    .replace(/\.(?!\d)/g, ' . ') // ponto que não é de número separa
     .replace(/([,;!?])/g, ' $1 ')
     .split(/\s+/)
-    .filter(Boolean);
+    .filter(Boolean)
+    .map(canonicalNumber);
   const out: string[] = [];
   for (let i = 0; i < raw.length; i++) {
     const w = raw[i] as string;
-    const a = raw[i + 1] ?? '';
-    const b = raw[i + 2] ?? '';
-    const c = raw[i + 3] ?? '';
-    if (place(w) >= 10 && a === 'e' && place(b) > 0 && place(b) < place(w)) {
-      // "vinte e cinco", "duzentos e cinquenta e dois", "cento e vinte"
-      let total = toNumber(w);
-      let last = place(w);
-      let j = i;
-      while (raw[j + 1] === 'e' && place(raw[j + 2] ?? '') > 0 && place(raw[j + 2] ?? '') < last) {
-        total += toNumber(raw[j + 2] as string);
-        last = place(raw[j + 2] as string);
-        j += 2;
-      }
-      out.push(String(total));
-      i = j;
-    } else if (isNumberWord(w) && UNIT_WORDS[fold(a)] && b === 'e' && isHalf(c)) {
-      out.push(String(toNumber(w) + 0.5), a); // "dois quilos e meio" → 2.5 quilos
-      i += 3;
-    } else if (isNumberWord(w) && a === 'e' && isHalf(b)) {
-      out.push(String(toNumber(w) + 0.5)); // "um e meio"
-      i += 2;
+    let value: number | null = null;
+    let j = i;
+    if (isNumeric(w)) {
+      const big = fold(raw[i + 1] ?? '') === 'mil' ? readNumberPhrase(raw, i) : null;
+      value = big ? big.value : Number(w);
+      j = big ? big.next : i + 1;
     } else {
-      out.push(w);
+      const spoken = readNumberPhrase(raw, i);
+      if (spoken) {
+        value = spoken.value;
+        j = spoken.next;
+      }
     }
+    if (value !== null) {
+      const a = raw[j] ?? '';
+      const b = raw[j + 1] ?? '';
+      const c = raw[j + 2] ?? '';
+      if (isUnitWord(a) && b === 'e' && isHalf(c)) {
+        out.push(String(value + 0.5), a); // "dois quilos e meio"
+        i = j + 2;
+      } else if (a === 'e' && isHalf(b)) {
+        out.push(String(value + 0.5)); // "um e meio"
+        i = j + 1;
+      } else {
+        out.push(String(value));
+        i = j - 1;
+      }
+      continue;
+    }
+    if (isUnitWord(w) && raw[i + 1] === 'e' && isHalf(raw[i + 2] ?? '')) {
+      out.push('1.5', w); // QA-48: "dúzia e meia" (sem número)
+      i += 2;
+      continue;
+    }
+    out.push(w);
   }
   return out;
 }
@@ -136,7 +223,7 @@ function tokenize(text: string): string[] {
 export function splitPhrase(text: string): string[][] {
   const chunks: string[][] = [[]];
   for (const w of tokenize(text)) {
-    if (PUNCT.has(w) || SEPARATORS.has(fold(w))) chunks.push([]);
+    if (PUNCT.has(w) || SEPARATORS.has(noiseKey(w))) chunks.push([]);
     else chunks[chunks.length - 1]?.push(w);
   }
   return chunks.filter((c) => c.length > 0);
@@ -144,12 +231,12 @@ export function splitPhrase(text: string): string[][] {
 
 function stripFillers(words: string[]): string[] {
   let w = words;
-  const matchAt = (parts: string[], at: number) => parts.every((p, i) => fold(w[at + i] ?? '') === p);
+  const matchAt = (parts: string[], at: number) => parts.every((p, i) => noiseKey(w[at + i] ?? '') === p);
   let changed = true;
   while (changed && w.length) {
     changed = false;
     for (const filler of FILLERS) {
-      const parts = fold(filler).split(' ');
+      const parts = filler.split(' ').map(noiseKey);
       if (parts.length <= w.length && matchAt(parts, 0)) {
         w = w.slice(parts.length);
         changed = true;
@@ -160,8 +247,8 @@ function stripFillers(words: string[]): string[] {
   changed = true;
   while (changed && w.length) {
     changed = false;
-    for (const filler of TRAILING_FILLERS) {
-      const parts = fold(filler).split(' ');
+    for (const filler of [...TRAILING_FILLERS, ...CLOSINGS]) {
+      const parts = filler.split(' ').map(noiseKey);
       if (parts.length <= w.length && matchAt(parts, w.length - parts.length)) {
         w = w.slice(0, w.length - parts.length);
         changed = true;
@@ -218,10 +305,29 @@ export function fitName(words: readonly string[]): string {
   return clipped.charAt(0).toLocaleUpperCase('pt-BR') + clipped.slice(1);
 }
 
-/** Um pedaço da fala → item (ou null se não sobrou nome). */
+/** QA-52: pedaço que é só fechamento ("pronto", "é isso aí", "mais nada", "obrigado") é ruído. */
+function onlyClosing(words: readonly string[]): boolean {
+  const said = words.map(noiseKey).join(' ');
+  if (!said) return true;
+  const phrases = [...CLOSINGS, ...TRAILING_FILLERS].map((c) => c.split(' ').map(noiseKey).join(' '));
+  // consome frases de fechamento do começo até acabar
+  let rest = said;
+  for (let guard = 0; guard < 20 && rest; guard++) {
+    const hit = phrases.find((p) => rest === p || rest.startsWith(`${p} `));
+    if (!hit) return false;
+    rest = rest.slice(hit.length).trim();
+  }
+  return rest === '';
+}
+
+/**
+ * Um pedaço da fala → item. null = ruído. Pedaço só com quantidade/unidade e sem nome volta com
+ * `name: ''` (QA-48: nunca descartar calado; a tela pede o nome).
+ */
 export function parseChunk(chunk: readonly string[]): VoiceItem | null {
+  if (onlyClosing(chunk)) return null;
   let words = stripFillers([...chunk]);
-  if (!words.length) return null;
+  if (!words.length || onlyClosing(words)) return null;
   const amount = readAmount(words);
   const { used } = amount;
   let { quantity, unit } = amount;
@@ -242,7 +348,7 @@ export function parseChunk(chunk: readonly string[]): VoiceItem | null {
     }
   }
   const name = fitName(words);
-  if (!name) return null;
+  if (!name && quantity === null && unit === null) return null;
   const u: Unit = unit ?? 'un';
   return { name, quantity: fitQuantity(quantity ?? 1, u), unit: u };
 }
@@ -257,6 +363,10 @@ export function mergeDuplicates(items: readonly VoiceItem[]): VoiceItem[] {
   const out: VoiceItem[] = [];
   const at = new Map<string, number>();
   for (const item of items) {
+    if (!item.name) {
+      out.push({ ...item }); // sem nome: cada um fica na sua linha (a tela pede o nome)
+      continue;
+    }
     const key = sameKey(item);
     const idx = at.get(key);
     if (idx === undefined) {
@@ -278,20 +388,104 @@ export function parseSpeech(text: string): VoiceItem[] {
     const item = parseChunk(chunk);
     if (item) items.push(item);
   }
-  return mergeDuplicates(items);
+  return mergeDuplicates(joinAmountOnly(items));
+}
+
+/** kg↔g e L↔ml: a menor e o fator. */
+const SMALLER: Partial<Record<Unit, { unit: Unit; factor: number }>> = { kg: { unit: 'g', factor: 1000 }, L: { unit: 'ml', factor: 1000 } };
+
+/** Soma duas quantidades se as unidades combinam (mesma, kg↔g, L↔ml), na unidade menor. */
+function addCompatible(a: VoiceItem, b: VoiceItem): { quantity: number; unit: Unit } | null {
+  if (a.unit === b.unit) return { quantity: a.quantity + b.quantity, unit: a.unit };
+  const toSmall = (i: VoiceItem) => {
+    const s = SMALLER[i.unit];
+    return s ? { unit: s.unit, quantity: i.quantity * s.factor } : { unit: i.unit, quantity: i.quantity };
+  };
+  const x = toSmall(a);
+  const y = toSmall(b);
+  return x.unit === y.unit ? { quantity: Math.round((x.quantity + y.quantity) * 1000) / 1000, unit: x.unit } : null;
+}
+
+/**
+ * QA-48: "um quilo e 500 gramas de carne" — o pedaço só com quantidade junta com o próximo quando
+ * as unidades combinam ("Carne 1500 g"). Se não combinam, fica como linha sem nome.
+ */
+function joinAmountOnly(items: readonly VoiceItem[]): VoiceItem[] {
+  const out: VoiceItem[] = [];
+  let pending: VoiceItem | null = null;
+  for (const item of items) {
+    if (pending) {
+      const sum = item.name ? addCompatible(pending, item) : null;
+      if (sum) {
+        out.push({ name: item.name, unit: sum.unit, quantity: fitQuantity(sum.quantity, sum.unit) });
+        pending = null;
+        continue;
+      }
+      out.push(pending);
+      pending = null;
+    }
+    if (!item.name) pending = item;
+    else out.push(item);
+  }
+  if (pending) out.push(pending);
+  return out;
 }
 
 /** "Arroz 2 kg · Café 1 pacote · Leites 3 un" (D5). */
 export function summarize(items: readonly VoiceItem[]): string {
-  return items.map((i) => `${i.name} ${formatQuantity(i.quantity)} ${UNIT_LABEL[i.unit]}`).join(' · ');
+  return items.map((i) => `${i.name || '(sem nome)'} ${formatQuantity(i.quantity)} ${UNIT_LABEL[i.unit]}`).join(' · ');
+}
+
+/** O que a voz somou num item que já estava na lista (QA-49: o Desfazer subtrai só isso). */
+export interface VoiceAddition {
+  id: string;
+  name: string;
+  unit: Unit;
+  amount: number;
 }
 
 export interface VoicePlan {
   ops: ListOp[];
-  /** Ops que desfazem `ops` (D6): lixeira dos criados e quantidade anterior dos somados. */
+  /**
+   * Ops que desfazem `ops` se nada mudar depois (D6): lixeira dos criados e quantidade anterior dos
+   * somados. A tela usa `resolveVoiceUndo`, que olha a quantidade atual.
+   */
   undo: ListOp[];
+  /** Itens criados pela voz (vão para a lixeira no Desfazer). */
+  createdIds: string[];
+  /** Somas feitas em itens existentes. */
+  added: VoiceAddition[];
   created: number;
   summed: number;
+}
+
+const roundQty = (q: number, unit: Unit) => (DECIMAL_UNITS.has(unit) ? Math.round(q * 1000) / 1000 : q);
+
+/**
+ * QA-49: Desfazer = lixeira dos criados + subtrair da quantidade ATUAL o que a voz somou. Se o item
+ * sumiu, mudou de unidade ou ficaria abaixo do mínimo, não mexe nele e devolve o nome para avisar.
+ */
+export function resolveVoiceUndo(
+  plan: Pick<VoicePlan, 'createdIds' | 'added'>,
+  current: readonly ListItem[],
+): { ops: ListOp[]; changed: string[] } {
+  const ops: ListOp[] = plan.createdIds.map((id) => ({ op: 'item.delete', id }));
+  const changed: string[] = [];
+  const total = new Map<string, VoiceAddition>();
+  for (const a of plan.added) {
+    const prev = total.get(a.id);
+    total.set(a.id, prev ? { ...prev, amount: roundQty(prev.amount + a.amount, a.unit) } : { ...a });
+  }
+  for (const a of total.values()) {
+    const item = current.find((i) => i.id === a.id);
+    const next = item ? roundQty(item.quantity - a.amount, a.unit) : NaN;
+    if (!item || item.deletedAt || item.unit !== a.unit || quantityProblem(next, a.unit) !== null) {
+      changed.push(item?.name ?? a.name);
+      continue;
+    }
+    ops.push({ op: 'item.update', id: a.id, quantity: next });
+  }
+  return { ops, changed };
 }
 
 /**
@@ -307,11 +501,13 @@ export function planVoiceOps(
 ): VoicePlan {
   const ops: ListOp[] = [];
   const undo: ListOp[] = [];
-  const current = new Map<string, { id: string; quantity: number; original: number }>();
+  const current = new Map<string, { id: string; name: string; quantity: number; original: number }>();
+  const createdIds: string[] = [];
+  const added: VoiceAddition[] = [];
   for (const it of existing) {
     if (it.listId !== listId || it.deletedAt || it.checked) continue;
     const key = sameKey(it);
-    if (!current.has(key)) current.set(key, { id: it.id, quantity: it.quantity, original: it.quantity });
+    if (!current.has(key)) current.set(key, { id: it.id, name: it.name, quantity: it.quantity, original: it.quantity });
   }
   let created = 0;
   let summed = 0;
@@ -323,16 +519,18 @@ export function planVoiceOps(
     if (match && total <= QUANTITY_MAX) {
       ops.push({ op: 'item.update', id: match.id, quantity: total });
       match.quantity = total;
+      added.push({ id: match.id, name: match.name, unit: item.unit, amount: quantity });
       summed += 1;
       continue;
     }
     const id = newId();
     ops.push({ op: 'item.create', id, listId, sectionId, name, quantity, unit: item.unit });
     undo.push({ op: 'item.delete', id });
+    createdIds.push(id);
     created += 1;
   }
   for (const m of current.values()) {
     if (m.quantity !== m.original) undo.push({ op: 'item.update', id: m.id, quantity: m.original });
   }
-  return { ops, undo, created, summed };
+  return { ops, undo, createdIds, added, created, summed };
 }

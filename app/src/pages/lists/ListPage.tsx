@@ -258,7 +258,7 @@ function QuickAdd({
   const { view } = useListsState();
   const listItems = useMemo(() => (view?.items ?? []).filter((i) => i.listId === listId), [view, listId]);
   // Parte 5: voz na mesma sublista escolhida aqui (D4).
-  const voice = useVoice({ listId, sectionId: validSection || null, items: listItems });
+  const voice = useVoice({ listId, sectionId: validSection || null, items: listItems, fieldRef: input });
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
