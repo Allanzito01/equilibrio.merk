@@ -54,6 +54,27 @@ for (const scheme of ['light', 'dark'] as const) {
       expect(await audioCalls(page)).toEqual([]);
     });
 
+    test('v0.9.2: linha sem nome ("dois quilos e um pacote de café") com o erro no campo do nome passa no axe; Adicionar devolve o foco ao microfone', async ({ page }) => {
+      await installFakeSpeech(page);
+      await loginOk(page, 'ana', PASS);
+      await page.getByRole('list', { name: 'Minhas listas' }).getByRole('link', { name: /Compra do mês/ }).click();
+      await page.getByRole('button', { name: 'Falar os itens' }).click();
+      await page.getByRole('button', { name: 'Usar a voz' }).click();
+      await say(page, 'dois quilos e um pacote de café');
+      await page.getByRole('button', { name: 'Parar de ouvir' }).click();
+      const form = page.getByRole('form', { name: 'Confira os itens falados' });
+      await form.waitFor();
+      const name1 = form.getByRole('textbox', { name: 'Item 1' });
+      await expect(name1).toHaveAttribute('aria-invalid', 'true');
+      await expect(name1).toHaveAccessibleDescription('Diga ou digite o nome do item.');
+      await audit(page, 'voz/linha sem nome');
+      await name1.fill('Feijão');
+      await form.getByRole('button', { name: 'Adicionar' }).click();
+      await expect(page.getByRole('button', { name: 'Falar os itens' })).toBeFocused();
+      await expect(page.getByRole('button', { name: 'Desfazer' })).toBeVisible();
+      await audit(page, 'voz/desfazer');
+    });
+
     test('sem suporte (sem Web Speech API): sem botão, com a dica, e passa no axe', async ({ page }) => {
       // o Chromium tem webkitSpeechRecognition: tira, como no Firefox
       await page.addInitScript(() => {

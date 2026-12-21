@@ -16,9 +16,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { listPath } from './lib/access';
 import type { ListsSnapshot } from './lib/api-types';
 import { emptySnapshot } from './lib/lists/ops';
-import { ANA_ID, loadDb, resetMockDb, SAMPLE_LIST_ID, SAMPLE_SHARE_CODE } from './lib/mock-store';
-import { captureShareCode, forgetShareCode, SHARE_SESSION_KEY } from './lib/share/session';
-import { parseSpeech, planVoiceOps, VOICE_MAX_ITEMS } from './lib/voice/parse';
+import { mockApplyListOps } from './lib/api-mock';
+import { ANA_ID, loadDb, resetMockDb, SAMPLE_LIST_ID, SAMPLE_SHARE_CODE, setMockSessionUserId } from './lib/mock-store';
+import { captureShareCode, forgetShareCode, SHARE_SESSION_KEY, SHOPPER_KEYS } from './lib/share/session';
+import { parseSpeech, planVoiceOps, resolveVoiceUndo, VOICE_MAX_ITEMS } from './lib/voice/parse';
 import { FakeRecognition, installFakeSpeech, uninstallFakeSpeech } from './test/fake-speech';
 import { ANA, FakeListsBackend, renderApp } from './test/render';
 
@@ -537,3 +538,211 @@ describe('VOZ-7 · acessibilidade', () => {
 });
 
 afterEach(() => cleanup());
+
+// ===========================================================================
+// Re-verificação v0.9.2 (card "P5 · QA: re-verificação final"): regressões das correções QA-48..52.
+describe('VOZ-8 · re-verificação v0.9.2', () => {
+  it('"mil" com outras palavras e milhar × decimal', () => {
+    const cases: [string, string, number, string][] = [
+      ['mil e uma velas', 'Velas', 1001, 'un'],
+      ['dois mil e quinhentos ml de leite', 'Leite', 2500, 'ml'],
+      ['mil e quinhentos gramas de carne', 'Carne', 1500, 'g'],
+      ['um mil gramas de açúcar', 'Açúcar', 1000, 'g'],
+      ['mil duzentos gramas de farinha', 'Farinha', 1200, 'g'],
+      ['2 mil gramas de farinha', 'Farinha', 2000, 'g'],
+      ['1.5 kg de feijão', 'Feijão', 1.5, 'kg'],
+      ['0.500 kg de queijo', 'Queijo', 0.5, 'kg'],
+      ['2.50 kg de batata', 'Batata', 2.5, 'kg'],
+      ['1.234,5 g de queijo', 'Queijo', 1234.5, 'g'],
+      ['1,500 kg de carne', 'Carne', 1.5, 'kg'],
+      ['12.5 l de água', 'Água', 12.5, 'L'],
+      ['.5 kg de feijão', 'Feijão', 0.5, 'kg'],
+      ['um quilo e meio de tomate', 'Tomate', 1.5, 'kg'],
+      ['vinte e cinco ovos', 'Ovos', 25, 'un'],
+      ['duas dúzias e meia de ovos', 'Ovos', 30, 'un'],
+    ];
+    for (const [phrase, name, quantity, unit] of cases) expect(parseSpeech(phrase), phrase).toEqual([{ name, quantity, unit }]);
+    // pedaço só com quantidade e sem par compatível: linha sem nome (nunca some calado)
+    expect(parseSpeech('dois mil e quinhentos ml')).toEqual([{ name: '', quantity: 2500, unit: 'ml' }]);
+    expect(parseSpeech('dois quilos e um pacote de café')).toEqual([
+      { name: '', quantity: 2, unit: 'kg' },
+      { name: 'Café', quantity: 1, unit: 'pacote' },
+    ]);
+  });
+
+  it.fails('[QA-54] "arroz, dois quilos, feijão um quilo" (quantidade dita depois do nome, com pausa): os 2 kg não vão para o feijão', () => {
+    // hoje: Arroz 1 un + Feijão 3 kg (a quantidade sem nome soma no item SEGUINTE, calada)
+    const got = parseSpeech('arroz, dois quilos, feijão um quilo');
+    expect(got.find((i) => i.name === 'Feijão')).toEqual({ name: 'Feijão', quantity: 1, unit: 'kg' });
+  });
+
+  it.fails('[QA-54] "carne, 500 gramas e frango 1 kg": o frango não vira 1500 g', () => {
+    const got = parseSpeech('carne, 500 gramas e frango 1 kg');
+    expect(got.find((i) => i.name === 'Frango')).toEqual({ name: 'Frango', quantity: 1, unit: 'kg' });
+  });
+
+  it.fails('[QA-55] número por extenso dentro do nome continua por extenso ("Café três corações", "Pão sete grãos"), como na v0.9.1', () => {
+    expect(parseSpeech('um pacote de café três corações')).toEqual([{ name: 'Café três corações', quantity: 1, unit: 'pacote' }]);
+    expect(parseSpeech('pão sete grãos')).toEqual([{ name: 'Pão sete grãos', quantity: 1, unit: 'un' }]);
+  });
+
+  it.fails('[QA-56] "pronto" no fim do nome de produto ("feijão pronto", "molho pronto") não é cortado como fechamento', () => {
+    expect(parseSpeech('feijão pronto')).toEqual([{ name: 'Feijão pronto', quantity: 1, unit: 'un' }]);
+    expect(parseSpeech('molho pronto')).toEqual([{ name: 'Molho pronto', quantity: 1, unit: 'un' }]);
+  });
+
+  it('pedaço sem nome na tela: a linha vem com o erro ligado ao campo do nome, e "Adicionar" só passa com o nome', async () => {
+    const { lists } = await openOwner();
+    await speak('dois quilos e um pacote de café');
+    const form = await reviewForm();
+    const name1 = within(form).getByRole('textbox', { name: 'Item 1' });
+    expect(name1).toHaveValue('');
+    expect(name1).toHaveAttribute('aria-invalid', 'true');
+    expect(name1).toHaveAccessibleDescription('Diga ou digite o nome do item.');
+    expect(status()).toContain('(sem nome) 2 kg');
+    await add();
+    expect(screen.getByRole('form', { name: 'Confira os itens falados' })).toBeInTheDocument();
+    expect(lists.sent).toEqual([]);
+    await userEvent.type(name1, 'Feijão');
+    expect(name1).not.toHaveAttribute('aria-invalid');
+    await add();
+    await waitFor(() => expect(live(lists).map((i) => i.name)).toEqual(expect.arrayContaining(['Feijão', 'Café'])), { timeout: 3000 });
+  });
+
+  it('resolveVoiceUndo: subtrai do atual; item na lixeira, unidade trocada ou abaixo do mínimo → não mexe e avisa', () => {
+    const at = '2026-12-20T10:00:00.000Z';
+    const base = { createdAt: at, updatedAt: at, listId: L, sectionId: null, priceCents: null, checked: false, position: 0 };
+    const plan = {
+      createdIds: [id(50)],
+      added: [
+        { id: id(20), name: 'Arroz', unit: 'kg' as const, amount: 2 },
+        { id: id(21), name: 'Queijo', unit: 'kg' as const, amount: 0.2 },
+        { id: id(22), name: 'Sabão', unit: 'un' as const, amount: 3 },
+        { id: id(23), name: 'Leite', unit: 'L' as const, amount: 1 },
+        { id: id(24), name: 'Ovos', unit: 'un' as const, amount: 6 },
+      ],
+    };
+    const current = [
+      { ...base, deletedAt: null, id: id(20), name: 'Arroz', quantity: 5, unit: 'kg' as const }, // outro aparelho pôs 5
+      { ...base, deletedAt: null, id: id(21), name: 'Queijo', quantity: 0.3, unit: 'kg' as const },
+      { ...base, deletedAt: null, id: id(22), name: 'Sabão', quantity: 2, unit: 'un' as const }, // reduziram para 2 (< 3)
+      { ...base, deletedAt: null, id: id(23), name: 'Leite', quantity: 2, unit: 'ml' as const }, // trocaram a unidade
+      { ...base, deletedAt: at, id: id(24), name: 'Ovos', quantity: 12, unit: 'un' as const }, // foi para a lixeira
+    ];
+    expect(resolveVoiceUndo(plan, current)).toEqual({
+      ops: [
+        { op: 'item.delete', id: id(50) },
+        { op: 'item.update', id: id(20), quantity: 3 },
+        { op: 'item.update', id: id(21), quantity: 0.1 },
+      ],
+      changed: ['Sabão', 'Leite', 'Ovos'],
+    });
+  });
+
+  async function openShopper() {
+    window.history.replaceState(null, '', `/compartilhada#c=${SAMPLE_SHARE_CODE}`);
+    captureShareCode();
+    renderApp('/compartilhada');
+    await screen.findByRole('heading', { name: 'Você recebeu uma lista de compras' });
+    fireEvent.change(screen.getByLabelText('Apelido (opcional)'), { target: { value: 'Bia' } });
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Tenho 18 anos ou mais.' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+    await screen.findByRole('heading', { name: 'Compra do mês', level: 1 });
+  }
+  const sponge = () => loadDb().lists[ANA_ID]?.items.find((i) => i.name === 'Esponja');
+  const cachedSponge = () => {
+    const cache = JSON.parse(localStorage.getItem(SHOPPER_KEYS.cache) ?? '{}') as { data?: { items?: { name: string; quantity: number }[] } };
+    return cache.data?.items?.find((i) => i.name === 'Esponja')?.quantity;
+  };
+  /** O dono muda a quantidade da Esponja; a releitura de 10 s do comprador traz a mudança. */
+  async function ownerSetsSponge(quantity: number) {
+    setMockSessionUserId(ANA_ID);
+    expect(mockApplyListOps([{ op: 'item.update', id: sponge()?.id, quantity } as never])).toMatchObject({ ok: true });
+    setMockSessionUserId(null);
+    for (let t = 0; t < 12 && cachedSponge() !== quantity; t++) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+    }
+    expect(cachedSponge()).toBe(quantity);
+  }
+
+  it('quem recebeu o link soma pela voz, o dono muda a quantidade depois e o Desfazer subtrai só a soma (5 − 2 = 3)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await openShopper();
+    expect(sponge()?.quantity).toBe(1);
+    await speak('dois pacotes de esponja');
+    await add();
+    await waitFor(() => expect(sponge()?.quantity).toBe(3), { timeout: 4000 });
+    await ownerSetsSponge(5);
+    await userEvent.click(screen.getByRole('button', { name: 'Desfazer' }));
+    await waitFor(() => expect(sponge()?.quantity).toBe(3), { timeout: 4000 });
+    expect(sponge()).toMatchObject({ shopperMarked: true, shopperNickname: 'Bia' });
+    expect(status()).toBe('Desfeito: os itens falados saíram da lista.');
+  });
+
+  it('quem recebeu o link soma, o dono reduz para 1 (abaixo do que a voz somou): o Desfazer não mexe e avisa', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await openShopper();
+    await speak('dois pacotes de esponja');
+    await add();
+    await waitFor(() => expect(sponge()?.quantity).toBe(3), { timeout: 4000 });
+    await ownerSetsSponge(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Desfazer' }));
+    expect(status()).toBe('Desfeito. O Esponja foi alterado depois; confira a quantidade.');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(sponge()?.quantity).toBe(1);
+  });
+
+  it('sem suporte de voz: sem botão, com a dica; digitar e adicionar mantém o foco no campo; nada rouba o foco depois', async () => {
+    uninstallFakeSpeech();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { lists } = await openOwner();
+    expect(screen.queryByRole('button', { name: 'Falar os itens' })).not.toBeInTheDocument();
+    expect(screen.getByText('Seu navegador não reconhece voz; digite o item.')).toBeInTheDocument();
+    const field = screen.getByRole('combobox', { name: 'Adicionar item' });
+    await userEvent.type(field, 'Leite{Enter}');
+    await waitFor(() => expect(live(lists).some((i) => i.name === 'Leite')).toBe(true), { timeout: 3000 });
+    expect(document.activeElement).toBe(field);
+    (document.activeElement as HTMLElement).blur();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('[QA-50] "Desfazer" devolve o foco ao microfone', async () => {
+    await openOwner();
+    await speak('dois quilos de arroz');
+    await add();
+    await userEvent.click(screen.getByRole('button', { name: 'Desfazer' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Falar os itens' }));
+  });
+
+  it.fails('[QA-50] "Usar a voz" (o aviso some): o foco vai ao microfone ("Parar de ouvir"), não ao <body>', async () => {
+    await openOwner();
+    await userEvent.click(screen.getByRole('button', { name: 'Falar os itens' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Usar a voz' }));
+    // hoje: o botão "Usar a voz" sai da tela e o foco cai no <body> (accept() não chama focusBack)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Parar de ouvir' }));
+  });
+
+  it.fails('[QA-57] quando o "Desfazer" some sozinho (10 s), o foco não pula para o microfone se a pessoa já tinha saído dele', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await openOwner();
+    await speak('dois quilos de arroz');
+    await add();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Falar os itens' }));
+    // a pessoa toca em outro lugar da página (sem campo): o foco vai para o <body> e ela rola a tela
+    (document.activeElement as HTMLElement).blur();
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_500);
+    });
+    expect(screen.queryByRole('button', { name: 'Desfazer' })).not.toBeInTheDocument();
+    // hoje: o foco pula para o microfone 10 s depois, sem a pessoa pedir (e a tela rola até ele)
+    expect(document.activeElement).toBe(document.body);
+  });
+});
