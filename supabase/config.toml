@@ -47,7 +47,7 @@ enabled = false
 
 [auth]
 enabled = true
-site_url = "http://localhost:5173"
+site_url = "https://equilibrio-merk.pages.dev"
 additional_redirect_urls = []
 # Access token curto; a sessão "longa" (30 dias) vive no refresh token.
 jwt_expiry = 3600

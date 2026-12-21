@@ -1,15 +1,9 @@
-// Cloudflare Workers (static assets): serve o PWA gerado em app/dist.
-// O Cloudflare roda "npm ci --prefix app && npm run build --prefix app" e depois "npx wrangler deploy".
-// Sem código de Worker: só arquivos estáticos, com dist/_headers (CSP e cabeçalhos de segurança).
+// Cloudflare Pages: publica o PWA gerado em app/dist em https://equilibrio-merk.pages.dev
+// Publicar:  npm ci --prefix app && npm run build --prefix app   (com VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY)
+//            npx wrangler pages deploy                          (Node >= 22)
+// Os cabeçalhos de segurança (CSP etc.) vêm de app/dist/_headers; as rotas do app, de app/dist/_redirects.
 {
   "name": "equilibrio-merk",
-  "compatibility_date": "2026-12-01",
-  "assets": {
-    "directory": "./app/dist",
-    // Rotas do app (/lista, /compartilhada...) caem no index.html.
-    "not_found_handling": "single-page-application",
-    "html_handling": "auto-trailing-slash"
-  },
-  "workers_dev": true,
-  "preview_urls": false
+  "pages_build_output_dir": "./app/dist",
+  "compatibility_date": "2026-12-01"
 }
