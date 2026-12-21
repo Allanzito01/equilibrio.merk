@@ -67,6 +67,13 @@ app/
   src/styles/       tokens.css (design tokens), base, components, pages, screens, lists, credit-footer
 ```
 
+**Logo (B2, sacola com o "e"):** a fonte é `app/src/assets/logo-b2.svg` (igual a
+`docs/design/logo/opcao-b2.svg`). O `npm run icons` gera os PNG do PWA a partir dele: 192 e 512 com
+cantos arredondados, e o maskable 512 e o apple-touch com fundo cheio, com o símbolo dentro da zona
+segura. O `public/favicon.svg` é uma versão simplificada (sacola maior, sem os furos, "e" mais aberto)
+para ler a 16 e 32 px. Na tela, o logo é o `<BrandLogo>` (SVG inline, `aria-hidden`) dentro do
+`BrandBlock`.
+
 ## Roteamento
 
 Roteador próprio, mínimo (`src/lib/router.tsx` + `navigation.ts`): o react-router 6 tem alertas

@@ -4,6 +4,12 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 1.0.1 — 21/12/2026 — Logo novo
+
+- **Logo novo:** uma sacola de compras com o "e" de equilibrio. Aparece na
+  tela de entrada, no ícone da aba do navegador e no ícone do app no celular
+  (se o app já estava instalado, o celular pode demorar a trocar o ícone).
+
 ## V 1.0.0 — 20/12/2026 — As 6 partes concluídas
 
 - **Parte 5 concluída: lista por voz.** Toque no microfone e fale os itens

@@ -11,16 +11,11 @@
 }
 
 .login__logo {
-  display: inline-grid;
-  place-items: center;
+  /* logo B2 (SVG inline, cores próprias da marca nos dois temas) */
+  display: block;
   width: 4rem;
   height: 4rem;
-  margin-bottom: var(--space-3);
-  border-radius: var(--radius-lg);
-  background: var(--brand-strong);
-  color: var(--on-brand);
-  font-size: var(--font-size-2xl);
-  font-weight: 800;
+  margin: 0 auto var(--space-3);
 }
 
 .login__title {

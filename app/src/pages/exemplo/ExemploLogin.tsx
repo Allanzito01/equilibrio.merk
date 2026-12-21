@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Alert } from '../../components/Alert';
 import { Button } from '../../components/Button';
+import { BrandLogo } from '../../components/BrandLogo';
 import { Field } from '../../components/Field';
 import { Link } from '../../lib/router';
 
@@ -17,9 +18,7 @@ export function ExemploLogin({ headingLevel = 1 }: { headingLevel?: 1 | 2 }) {
   return (
     <div className="login">
       <div className="login__brand">
-        <span className="login__logo" aria-hidden="true">
-          e.
-        </span>
+        <BrandLogo className="login__logo" />
         <Heading className="login__title">
           equilibrio<span className="login__title-tech">.merk</span>
         </Heading>
