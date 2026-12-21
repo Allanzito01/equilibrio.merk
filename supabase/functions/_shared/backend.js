@@ -1,7 +1,9 @@
 // @ts-check
 // Adaptador do Supabase só com fetch (sem supabase-js → zero dependências).
-// Fala com o GoTrue (/auth/v1) e o PostgREST (/rest/v1) usando a service_role,
-// que existe APENAS no servidor (secret padrão das Edge Functions).
+// Fala com o GoTrue (/auth/v1) e o PostgREST (/rest/v1) usando a chave de serviço
+// (service_role), que existe APENAS no servidor. A chave pode ser a secret key nova
+// (sb_secret_…, só no header apikey) ou a JWT legada (apikey + Bearer): keys.js.
+import { keyHeaders } from './keys.js';
 
 const PROFILE_COLS =
   'id,username,role,status,must_change_password,disabled_reason,created_at,last_seen_at,terms_version,terms_accepted_at,age_confirmed_at,responsibility_confirmed_at';
@@ -23,17 +25,22 @@ export class BackendError extends Error {}
 export function createBackend(o) {
   const base = o.url.replace(/\/+$/, '');
   const doFetch = o.fetch ?? fetch;
-  const service = { apikey: o.serviceKey, Authorization: `Bearer ${o.serviceKey}` };
+  /** Credencial de serviço (service_role). */
+  const service = keyHeaders(o.serviceKey);
   const publicKey = o.anonKey || o.serviceKey;
+  /** Credencial pública (anon), para o que um visitante faria: login. */
+  const anon = keyHeaders(publicKey);
 
   /**
    * @param {string} path
-   * @param {{ method?: string, body?: unknown, headers?: Record<string, string> }} [opt]
+   * @param {{ method?: string, body?: unknown, auth?: Record<string, string>, headers?: Record<string, string> }} [opt]
+   *   auth: a credencial da chamada, que SUBSTITUI a de serviço (nunca se mistura com
+   *   ela: numa configuração mista, o Bearer da service_role não pode vazar para o login).
    */
   async function raw(path, opt = {}) {
     const res = await doFetch(base + path, {
       method: opt.method ?? 'GET',
-      headers: { 'Content-Type': 'application/json', ...service, ...(opt.headers ?? {}) },
+      headers: { 'Content-Type': 'application/json', ...(opt.auth ?? service), ...(opt.headers ?? {}) },
       body: opt.body === undefined ? undefined : JSON.stringify(opt.body),
     });
     const text = await res.text();
@@ -65,9 +72,10 @@ export function createBackend(o) {
      * @param {string} email @param {string} password
      * @param {{ forwardedIp?: string, captchaToken?: string|null, adminBearer?: boolean }} [opt]
      *   forwardedIp: o IP PSEUDÔNIMO (nunca o real — QA-04).
-     *   adminBearer: autentica com a service_role. Com CAPTCHA ligado, o GoTrue
-     *   dispensa o CAPTCHA de chamadas de admin; usado só para CONFIRMAR a senha
-     *   de quem já está logado (a sessão + o nosso bloqueio protegem esse caminho).
+     *   adminBearer: autentica com a service_role (JWT legada no Bearer; secret key
+     *   nova só no apikey). Com CAPTCHA ligado, o GoTrue dispensa o CAPTCHA de
+     *   chamadas de admin; usado só para CONFIRMAR a senha de quem já está logado (a
+     *   sessão + o nosso bloqueio protegem esse caminho).
      * @returns {Promise<{ ok: true, session: Session } | { ok: false, reason: 'invalid'|'inactive'|'captcha'|'rate_limited'|'error' }>}
      */
     async passwordGrant(email, password, opt = {}) {
@@ -76,11 +84,8 @@ export function createBackend(o) {
         body: opt.captchaToken
           ? { email, password, gotrue_meta_security: { captcha_token: opt.captchaToken } }
           : { email, password },
-        headers: {
-          apikey: publicKey,
-          Authorization: `Bearer ${opt.adminBearer ? o.serviceKey : publicKey}`,
-          ...(opt.forwardedIp ? { 'X-Forwarded-For': opt.forwardedIp } : {}),
-        },
+        auth: opt.adminBearer ? service : anon,
+        headers: opt.forwardedIp ? { 'X-Forwarded-For': opt.forwardedIp } : {},
       });
       if (r.ok && r.json?.access_token && r.json?.user?.id) {
         return {
@@ -104,7 +109,8 @@ export function createBackend(o) {
 
     /** Usuário de um access token (o GoTrue confere assinatura, validade e sessão). @param {string} token */
     async getUser(token) {
-      const r = await raw('/auth/v1/user', { headers: { apikey: publicKey, Authorization: `Bearer ${token}` } });
+      // apikey = a chave pública; Bearer = o JWT do USUÁRIO (nunca uma chave de API).
+      const r = await raw('/auth/v1/user', { auth: { apikey: publicKey, Authorization: `Bearer ${token}` } });
       if (r.ok && typeof r.json?.id === 'string') return { id: /** @type {string} */ (r.json.id) };
       if (r.status === 401 || r.status === 403 || r.status === 404) return null;
       throw new BackendError(`GET /auth/v1/user -> HTTP ${r.status}`);

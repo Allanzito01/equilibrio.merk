@@ -119,8 +119,9 @@
 
 - Único caminho para criar um admin (nunca pelo "Registre-se") e para recuperar a
   senha dele. Sem dependências npm (menor superfície de ataque).
-- Lê `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` do `.env` local (no
-  `.gitignore`; modelo em `.env.example`) ou do ambiente. `https` obrigatório.
+- Lê `SUPABASE_URL` e a chave de serviço do `.env` local (no `.gitignore`; modelo
+  em `.env.example`) ou do ambiente: `EQ_SERVICE_KEY` (secret key `sb_secret_…`)
+  ou, na falta, `SUPABASE_SERVICE_ROLE_KEY` (legada). `https` obrigatório. Ver §8.
 - Senha: pedida no terminal sem eco (duas vezes) ou `ADMIN_PASSWORD` no ambiente
   (nunca no `.env`). Regras: ≥ 14 caracteres, ≤ 72 bytes (limite do bcrypt), sem
   espaços nas pontas, variada, sem conter o username.
@@ -131,7 +132,7 @@
 - Nunca imprime senha nem chave; erros inesperados não mostram detalhes internos.
 
 ```bash
-cp .env.example .env    # preencha SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY
+cp .env.example .env    # preencha SUPABASE_URL e EQ_SERVICE_KEY
 node scripts/create-admin.mjs --username <seu-admin>
 node scripts/create-admin.mjs --username <seu-admin> --reset-password
 ```
@@ -1100,3 +1101,116 @@ passam), `edge-lists.test.mjs` (exportação e exclusão) e `schema.test.mjs`
   `qa/tests/adversarial-share.test.mjs` passaram de achado a teste. Os inventários
   (LST-2, MKT-6, SHR-9) receberam a definer nova
   `app_private.share_cancel_owner_links` e as funções dos triggers.
+
+## 8. Chaves de API do servidor e desligamento das chaves legadas
+
+> Código: `supabase/functions/_shared/keys.js` (usado por `http.js`, `backend.js` e
+> `scripts/create-admin.mjs`). Testes: `supabase/tests/edge-keys.test.mjs`,
+> `create-admin.test.mjs` e a suíte inteira com `EQ_TEST_KEYS=new`.
+
+### 8.1 De onde vem a chave
+
+| uso | secret (primeiro que existir) | conteúdo |
+|---|---|---|
+| serviço (`service_role`) | `EQ_SERVICE_KEY` → `SUPABASE_SERVICE_ROLE_KEY` | secret key nova `sb_secret_…`; a segunda é a JWT legada que o runtime injeta |
+| pública (`anon`) | `EQ_ANON_KEY` → `SUPABASE_ANON_KEY` | publishable key `sb_publishable_…` (a mesma do front); a segunda é a anon legada |
+
+- O prefixo `SUPABASE_` é reservado aos secrets que o Supabase injeta. Por isso os
+  secrets próprios usam `EQ_`.
+- Sem nenhuma chave de serviço, a função responde `internal` e o log diz
+  `configuração ausente/inválida: SUPABASE_URL, EQ_SERVICE_KEY (ou
+  SUPABASE_SERVICE_ROLE_KEY) ou IP_HASH_SALT (>= 32 chars)`.
+- O `scripts/create-admin.mjs` segue a mesma ordem. Para cada nome, o ambiente
+  sobrepõe o `.env`; entre os nomes, `EQ_SERVICE_KEY` vence.
+
+### 8.2 Como a chave vai no HTTP
+
+Pela documentação do Supabase
+([API keys](https://supabase.com/docs/guides/api/api-keys),
+[migração](https://supabase.com/docs/guides/getting-started/migrating-to-new-api-keys)),
+as chaves novas **não são JWT**:
+- vão **só** no header `apikey`;
+- o gateway não aceita uma chave nova no `Authorization: Bearer`;
+- a secret key resolve para o papel `service_role`, e a publishable para `anon`.
+
+| chamada | chave nova | chave legada (fallback) |
+|---|---|---|
+| PostgREST (`/rest/v1`) e GoTrue admin (`/auth/v1/admin/*`) | `apikey: sb_secret_…`, sem `Authorization` | `apikey` + `Bearer` da service_role |
+| login (`/auth/v1/token`) | `apikey: sb_publishable_…`, sem `Authorization` | `apikey` + `Bearer` da anon |
+| confirmar a senha de quem está logado (com CAPTCHA ligado) | `apikey: sb_secret_…`, sem `Authorization` | `apikey` + `Bearer` da service_role |
+| quem é o usuário (`/auth/v1/user`) | `apikey: sb_publishable_…` + `Bearer` com o **JWT do usuário** | `apikey` anon + `Bearer` com o JWT do usuário |
+
+- A escolha é só pelo prefixo (`sb_secret_`/`sb_publishable_`). **Nenhum código
+  decodifica a chave de serviço.**
+- O `decodeJwtPayload` só lê o token de quem chama. Com a publishable no Bearer
+  (front sem sessão), ele devolve `null` sem ir ao GoTrue.
+- **Cada chamada leva só a sua credencial**, sem mesclar com a de serviço. Numa
+  configuração mista (publishable nova + service legada), o login nunca leva o
+  Bearer da service_role (teste).
+- Todas as funções já têm `verify_jwt = false` (§2.1), então o gateway não exige
+  JWT no `Authorization` de quem chama.
+- A secret key não funciona em navegador (o Supabase confere o `User-Agent`). Ela
+  só é usada nas Edge Functions (Deno) e no script (Node).
+
+### 8.3 Passo a passo para desligar as chaves legadas (líder/dono, no painel)
+
+Nada disso é feito pelo código nem pelos testes. A ordem segue o guia do Supabase
+para chave vazada
+([rotate-leaked-api-keys](https://supabase.com/docs/guides/security/rotate-leaked-api-keys)):
+
+1. **Painel > Project Settings > API Keys:** confira se existem a publishable e uma
+   secret key. Se a chave legada **vazou**, crie uma secret key nova.
+2. **Secrets das funções:** `EQ_SERVICE_KEY=sb_secret_…` e
+   `EQ_ANON_KEY=sb_publishable_…` (`supabase secrets set`, digitando ou por um
+   arquivo fora do repositório). Nunca em arquivo commitado.
+3. **Deploy das 6 funções** (`register`, `login`, `admin`, `account`, `contact`,
+   `share`), para que todas carreguem o código que lê `EQ_*`.
+4. **Conferir em produção, ainda com as legadas ligadas.** A documentação não
+   detalha o comportamento por endpoint, então é preciso testar de verdade:
+   - cadastro, login, aprovar, desativar e senha provisória pelo painel do admin
+     (`/auth/v1/admin/*` com a secret key só no `apikey`);
+   - troca de senha, exportar e excluir conta;
+   - abrir e editar uma lista por link;
+   - nenhum log `configuração ausente`.
+5. **Front:** `VITE_SUPABASE_ANON_KEY` já tem a publishable. **Script do admin:**
+   `EQ_SERVICE_KEY` no `.env` local. Não há `pg_net`, webhooks nem CI usando
+   chaves (conferido).
+6. **Desligar as chaves legadas** em Settings > API Keys (anon e service_role).
+   - É reversível, mas **não reative** para consertar um cliente esquecido: isso
+     traz de volta a chave vazada. Corrija o cliente.
+   - Depois disso, `SUPABASE_SERVICE_ROLE_KEY`/`SUPABASE_ANON_KEY` do runtime
+     param de valer, e as funções dependem de `EQ_*`.
+7. **Se a service_role legada vazou, também revogue o segredo JWT legado.** As
+   chaves legadas são JWT assinados por ele, e o guia do Supabase manda revogá-lo,
+   porque quem ainda confia nesse segredo aceita a chave vazada.
+   - Antes, migre para as JWT signing keys (Settings > JWT Keys), como manda a
+     página
+     [signing keys](https://supabase.com/docs/guides/auth/signing-keys).
+   - Os tokens dos usuários hoje são assinados por esse segredo. Revogar na hora
+     **encerra as sessões**: todo mundo entra de novo.
+   - O guia sugere esperar o tempo de vida do token (1 h, `jwt_expiry = 3600`) mais
+     uma folga. Num vazamento ativo, ele recomenda revogar já.
+   - O código não verifica JWT com o segredo: a Edge pergunta ao GoTrue
+     (`/auth/v1/user`), e o front usa o supabase-js. Nada no código precisa mudar.
+8. Depois de tudo, se quiser, apague `SUPABASE_SERVICE_ROLE_KEY` do `.env` local.
+
+### 8.4 Testes
+
+`supabase/tests/edge-keys.test.mjs`:
+- ordem de preferência e fallback, inclusive valor vazio;
+- headers de cada tipo de chave, sem decodificar nada;
+- configuração ausente com a mensagem nova;
+- só `EQ_SERVICE_KEY` já basta;
+- os headers no fio de cada pedido ao Supabase falso, num fluxo real (cadastro,
+  aprovação, login, export, troca de senha com CAPTCHA, senha provisória, link
+  compartilhado), com as chaves novas e com o fallback legado;
+- a publishable no Bearer vira visitante sem ir ao GoTrue;
+- o projeto falso recusa as legadas e uma chave nova no Bearer;
+- configuração mista, sem vazamento do Bearer da service_role.
+
+Outros testes:
+- `create-admin.test.mjs`: a secret key só no `apikey` e a preferência de
+  `EQ_SERVICE_KEY`.
+- `EQ_TEST_KEYS=new npm --prefix supabase test` roda **toda** a suíte com as
+  legadas desligadas no projeto falso. O Supabase falso imita o gateway.
+

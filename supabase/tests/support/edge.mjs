@@ -3,7 +3,7 @@
 import './webcrypto.mjs';
 import { randomUUID } from 'node:crypto';
 import { createDb, rows, as, DOMAIN } from './db.mjs';
-import { createFakeSupabase, SERVICE_KEY, SUPABASE_URL, ANON_KEY } from './fake-supabase.mjs';
+import { createFakeSupabase, SERVICE_KEY, SUPABASE_URL, ANON_KEY as LEGACY_ANON_KEY, SECRET_KEY, PUBLISHABLE_KEY, DEFAULT_KEYS } from './fake-supabase.mjs';
 import { createServer } from '../../functions/_shared/http.js';
 import { register } from '../../functions/_shared/handlers/register.js';
 import { login } from '../../functions/_shared/handlers/login.js';
@@ -12,24 +12,35 @@ import { account } from '../../functions/_shared/handlers/account.js';
 import { contact } from '../../functions/_shared/handlers/contact.js';
 import { share, SHARE_MAX_BODY_BYTES } from '../../functions/_shared/handlers/share.js';
 
-export { ANON_KEY };
+/** A chave pública que o front manda (Bearer) quando não há sessão, no modo padrão. */
+export const ANON_KEY = DEFAULT_KEYS === 'new' ? PUBLISHABLE_KEY : LEGACY_ANON_KEY;
 export const ORIGIN = 'https://app.equilibrio.example';
 export const SALT = 'sal-de-teste-com-mais-de-32-caracteres-ok';
-export const ENV = {
+/** Ambiente das funções com as chaves legadas (o runtime injeta SUPABASE_*). */
+export const LEGACY_ENV = {
   SUPABASE_URL,
   SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY,
-  SUPABASE_ANON_KEY: ANON_KEY,
+  SUPABASE_ANON_KEY: LEGACY_ANON_KEY,
   IP_HASH_SALT: SALT,
   ALLOWED_ORIGINS: `${ORIGIN}, http://localhost:5173`,
 };
+/**
+ * Com as chaves novas: EQ_SERVICE_KEY/EQ_ANON_KEY definidos; o runtime ainda injeta
+ * as SUPABASE_* legadas (desligadas no projeto: o fake as recusa).
+ */
+export const NEW_KEYS_ENV = { ...LEGACY_ENV, EQ_SERVICE_KEY: SECRET_KEY, EQ_ANON_KEY: PUBLISHABLE_KEY };
+export const ENV = DEFAULT_KEYS === 'new' ? NEW_KEYS_ENV : LEGACY_ENV;
 export const HANDLERS = { register, login, admin, account, contact, share };
 export const STRONG = 'Cavalo-Bateria-Grampo-42';
 export const ADMIN_PW = 'Senha-Do-Admin-Bem-Longa-9';
 
 /**
- * @param {{ hook?: boolean, env?: Record<string, string> }} [opts] env: sobrepõe variáveis (ex.: CAPTCHA_ENABLED)
+ * @param {{ hook?: boolean, env?: Record<string, string>, keys?: 'legacy'|'new' }} [opts]
+ *   env: sobrepõe variáveis (ex.: CAPTCHA_ENABLED); keys: chaves aceitas pelo projeto
+ *   falso e o ambiente das funções correspondente (padrão: EQ_TEST_KEYS)
  */
 export async function setupEdge(opts = {}) {
+  const baseEnv = opts.keys === 'new' ? NEW_KEYS_ENV : opts.keys === 'legacy' ? LEGACY_ENV : ENV;
   const db = await createDb();
   const fake = createFakeSupabase(db, opts);
   /** @type {number[]} */
@@ -40,7 +51,7 @@ export async function setupEdge(opts = {}) {
   const servers = {};
   for (const [name, h] of Object.entries(HANDLERS)) {
     servers[name] = createServer(h, {
-      env: { ...ENV, ...(opts.env ?? {}) },
+      env: { ...baseEnv, ...(opts.env ?? {}) },
       fetch: fake.fetch,
       sleep: async (ms) => {
         sleeps.push(ms);
@@ -61,7 +72,8 @@ export async function setupEdge(opts = {}) {
     /** @type {Record<string, string>} */
     const headers = { 'content-type': o.contentType ?? 'application/json', 'x-forwarded-for': o.ip ?? '203.0.113.7', ...(o.headers ?? {}) };
     if (o.origin !== null) headers.origin = o.origin ?? ORIGIN;
-    const token = o.token === undefined ? ANON_KEY : o.token;
+    // Sem sessão, o front manda a chave pública como Bearer (a do modo deste projeto falso).
+    const token = o.token === undefined ? (fake.state.keys === 'new' ? PUBLISHABLE_KEY : LEGACY_ANON_KEY) : o.token;
     if (token) headers.authorization = `Bearer ${token}`;
     const method = o.method ?? 'POST';
     const req = new Request(`${SUPABASE_URL}/functions/v1/${fn}`, {

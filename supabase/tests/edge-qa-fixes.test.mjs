@@ -8,7 +8,6 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setupEdge, STRONG, ADMIN_PW, SALT } from './support/edge.mjs';
-import { SERVICE_KEY } from './support/fake-supabase.mjs';
 import { as, asUser, createDb, createUser, rows } from './support/db.mjs';
 import { clientIp, pseudonymousIp } from '../functions/_shared/http.js';
 import { hashIp } from '../functions/_shared/crypto.js';
@@ -418,7 +417,8 @@ describe('QA-01 · CAPTCHA preparado e DESLIGADO por padrão', () => {
     const tok = login.json.data.session.access_token;
     const r = await e.call('account', { action: 'change_password', currentPassword: STRONG, newPassword: NEW_PW }, { token: tok });
     assert.equal(r.json.ok, true, JSON.stringify(r.json));
-    assert.equal(e.fake.state.grants.at(-1)?.bearer, SERVICE_KEY);
+    // A credencial de serviço (JWT legada no Bearer, ou secret key nova só no apikey).
+    assert.equal(e.fake.state.grants.at(-1)?.role, 'service_role');
   });
 
   it('ligado sem CAPTCHA_SECRET: register falha fechado (internal), sem criar conta', async () => {

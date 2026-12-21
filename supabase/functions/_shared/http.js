@@ -3,6 +3,7 @@
 // lista branca, limite de tamanho, cabeçalhos de segurança e erros sem detalhe interno.
 import { ApiError, ERRORS } from './errors.js';
 import { createBackend } from './backend.js';
+import { resolveKeys } from './keys.js';
 import { hashIp } from './crypto.js';
 import { createCaptcha } from './captcha.js';
 
@@ -103,12 +104,15 @@ export function createServer(handler, o) {
   const origins = parseOrigins(env);
   const log = o.log ?? ((m) => console.error(m));
   const salt = env.IP_HASH_SALT ?? '';
-  const configOk = Boolean(env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY && salt.length >= MIN_SALT_LENGTH);
+  // Chave de serviço: EQ_SERVICE_KEY (secret key nova) ou, na falta,
+  // SUPABASE_SERVICE_ROLE_KEY (legada). Pública: EQ_ANON_KEY → SUPABASE_ANON_KEY.
+  const keys = resolveKeys(env);
+  const configOk = Boolean(env.SUPABASE_URL && keys.serviceKey && salt.length >= MIN_SALT_LENGTH);
   const backend = configOk
     ? createBackend({
         url: /** @type {string} */ (env.SUPABASE_URL),
-        serviceKey: /** @type {string} */ (env.SUPABASE_SERVICE_ROLE_KEY),
-        anonKey: env.SUPABASE_ANON_KEY,
+        serviceKey: /** @type {string} */ (keys.serviceKey),
+        anonKey: keys.anonKey,
         fetch: o.fetch,
       })
     : null;
@@ -149,7 +153,7 @@ export function createServer(handler, o) {
       return sendError(new ApiError('invalid_input', 'Envie os dados em JSON.'));
     }
     if (!backend) {
-      log('configuração ausente/inválida: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY ou IP_HASH_SALT (>= 32 chars)');
+      log('configuração ausente/inválida: SUPABASE_URL, EQ_SERVICE_KEY (ou SUPABASE_SERVICE_ROLE_KEY) ou IP_HASH_SALT (>= 32 chars)');
       return sendError(new ApiError('internal'));
     }
 

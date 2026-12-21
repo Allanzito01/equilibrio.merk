@@ -156,3 +156,18 @@ expõe; o Deno sim).
   - 0018: 2 IPs não bloqueiam um terceiro (QA-37), handlers `admin`/`account`
     cancelam o link (QA-38), `\u0000`/surrogate solto nas ops e no apelido, no
     PGlite e com um PostgREST simulado que responde 400 (QA-40).
+
+## Chaves de API do servidor (EQ_SERVICE_KEY)
+
+- `edge-keys.test.mjs` (`functions/_shared/keys.js`; `docs/security.md` §8):
+  - `EQ_SERVICE_KEY`/`EQ_ANON_KEY` com fallback para `SUPABASE_SERVICE_ROLE_KEY`/`SUPABASE_ANON_KEY`;
+  - mensagem de configuração ausente;
+  - chave nova (`sb_secret_`/`sb_publishable_`) só no `apikey`, legada com `apikey` + `Bearer`;
+  - os headers de cada pedido ao Supabase falso num fluxo real, nos dois modos;
+  - configuração mista sem vazar o Bearer da service_role.
+- O Supabase falso tem dois modos de chave (`createFakeSupabase(db, { keys })`, `setupEdge({ keys })`):
+  - `legacy` (padrão): as JWT legadas;
+  - `new`: imita o gateway com as legadas desligadas. Só `sb_secret_`/`sb_publishable_` no `apikey`; chave no Bearer dá 401.
+- Para rodar a suíte inteira no modo `new`:
+  - bash: `EQ_TEST_KEYS=new npm --prefix supabase test`;
+  - PowerShell: `$env:EQ_TEST_KEYS='new'; npm --prefix supabase test`.

@@ -8,9 +8,20 @@
 // Simplificações (documentadas em tests/README.md): senha guardada como
 // "fakehash:<senha>", JWT sem assinatura real ("fakesig"), filtros PostgREST só
 // do tipo col=eq.valor, order e limit.
+//
+// Chaves: no modo `legacy` (padrão) valem as JWT legadas (apikey + Bearer). No
+// modo `new` o fake imita o gateway com as chaves legadas DESLIGADAS: só
+// sb_secret_/sb_publishable_ no apikey; chave de API no Bearer => 401; a secret
+// key vale service_role, a publishable vale anon. EQ_TEST_KEYS=new roda a suíte
+// inteira nesse modo.
 import { as } from './db.mjs';
 
 export const SERVICE_KEY = 'service-role-key-de-teste';
+/** Chaves novas (não JWT). Valores de teste com ponto: o detector de segredos do lint não os confunde com chaves reais. */
+export const SECRET_KEY = 'sb_secret_teste.nao.e.chave.real';
+export const PUBLISHABLE_KEY = 'sb_publishable_teste.nao.e.chave.real';
+/** Modo padrão das chaves nos testes. @type {'legacy'|'new'} */
+export const DEFAULT_KEYS = process.env.EQ_TEST_KEYS === 'new' ? 'new' : 'legacy';
 export const SUPABASE_URL = 'https://projeto-teste.supabase.co';
 
 /** @param {Record<string, unknown>} payload */
@@ -27,10 +38,13 @@ const SET_RETURNING = new Set(['admin_audit_feed', 'admin_messages_feed']);
 
 /**
  * @param {import('@electric-sql/pglite').PGlite} db
- * @param {{ hook?: boolean }} [opts] hook: simula o Custom Access Token hook ligado
+ * @param {{ hook?: boolean, keys?: 'legacy'|'new' }} [opts] hook: simula o Custom Access Token hook ligado;
+ *   keys: quais chaves de API o projeto aceita (ver o topo do arquivo)
  */
 export function createFakeSupabase(db, opts = {}) {
+  const keys = opts.keys ?? DEFAULT_KEYS;
   const state = {
+    keys,
     hook: opts.hook ?? true,
     /** força 429 no password grant */
     gotrueRateLimited: false,
@@ -38,10 +52,13 @@ export function createFakeSupabase(db, opts = {}) {
     failProfilePatch: false,
     /** @type {string[]} */
     calls: [],
+    /** credencial de cada pedido ao Supabase (headers apikey e Authorization) */
+    /** @type {{ method: string, path: string, apikey: string|undefined, authorization: string|undefined }[]} */
+    requests: [],
     /** simula o CAPTCHA ligado no Supabase Auth (QA-01) */
     captchaRequired: false,
-    /** password grants recebidos: cabeçalho X-Forwarded-For, bearer e corpo */
-    /** @type {{ xff: string|undefined, bearer: string, body: any }[]} */
+    /** password grants recebidos: cabeçalho X-Forwarded-For, bearer, papel que o gateway deu e corpo */
+    /** @type {{ xff: string|undefined, bearer: string, role: string|null, body: any }[]} */
     grants: [],
     /** chamadas ao siteverify do Turnstile (corpo form-urlencoded) */
     /** @type {URLSearchParams[]} */
@@ -100,6 +117,27 @@ export function createFakeSupabase(db, opts = {}) {
   /** @param {{ sub: string, session_id: string }} c */
   const accessToken = (c) => fakeJwt({ ...c, role: 'authenticated', aud: 'authenticated' });
 
+  /**
+   * Papel que o gateway dá ao pedido pelos headers de chave, ou null (401).
+   * 'user' = o Bearer é um JWT (de usuário); quem confere é o GoTrue/PostgREST.
+   * @param {Record<string, string>} h
+   * @returns {'service_role'|'anon'|'user'|null}
+   */
+  function gatewayRole(h) {
+    const auth = h.Authorization;
+    const bearer = auth === undefined ? null : auth.replace(/^Bearer /, '');
+    if (keys === 'new') {
+      if (h.apikey !== SECRET_KEY && h.apikey !== PUBLISHABLE_KEY) return null; // legadas desligadas
+      if (bearer === null) return h.apikey === SECRET_KEY ? 'service_role' : 'anon';
+      if (/^sb_/.test(bearer) || bearer === SERVICE_KEY || bearer === ANON_KEY) return null; // chave no Bearer
+      return 'user';
+    }
+    if (h.apikey !== SERVICE_KEY && h.apikey !== ANON_KEY) return null;
+    if (bearer === SERVICE_KEY) return h.apikey === SERVICE_KEY ? 'service_role' : null;
+    if (bearer === ANON_KEY || bearer === null) return 'anon';
+    return 'user';
+  }
+
   /** @type {typeof fetch} */
   async function fakeFetch(input, init = {}) {
     const url = new URL(String(input));
@@ -107,6 +145,7 @@ export function createFakeSupabase(db, opts = {}) {
     const h = /** @type {Record<string, string>} */ (init.headers ?? {});
     const p = url.pathname;
     state.calls.push(`${method} ${p}`);
+    if (url.origin === SUPABASE_URL) state.requests.push({ method, path: p, apikey: h.apikey, authorization: h.Authorization });
     // Turnstile (CAPTCHA): token "ok-*" é válido; qualquer outro, não.
     if (url.host === 'challenges.cloudflare.com') {
       const form = new URLSearchParams(String(init.body ?? ''));
@@ -120,10 +159,12 @@ export function createFakeSupabase(db, opts = {}) {
       if (p === '/auth/v1/token' && method === 'POST') {
         if (url.searchParams.get('grant_type') !== 'password') return reply(400, { msg: 'unsupported' });
         const bearer = (h.Authorization ?? '').replace(/^Bearer /, '');
-        state.grants.push({ xff: h['X-Forwarded-For'], bearer, body });
+        const role = gatewayRole(h);
+        state.grants.push({ xff: h['X-Forwarded-For'], bearer, role, body });
+        if (role === null || role === 'user') return reply(401, { msg: 'invalid api key' });
         if (state.gotrueRateLimited) return reply(429, { code: 429, error_code: 'over_request_rate_limit', msg: 'Request rate limit reached' });
         // Como o GoTrue real: chamada com credencial de admin dispensa o CAPTCHA.
-        if (state.captchaRequired && bearer !== SERVICE_KEY) {
+        if (state.captchaRequired && role !== 'service_role') {
           const t = body?.gotrue_meta_security?.captcha_token;
           if (typeof t !== 'string' || !t.startsWith('ok-')) {
             return reply(400, { code: 400, error_code: 'captcha_failed', msg: 'captcha protection: request disallowed (no captcha_token found)' });
@@ -161,6 +202,7 @@ export function createFakeSupabase(db, opts = {}) {
       }
 
       if (p === '/auth/v1/user' && method === 'GET') {
+        if (gatewayRole(h) === null) return reply(401, { msg: 'invalid api key' });
         const token = (h.Authorization ?? '').replace(/^Bearer /, '');
         const [, payloadB64, sig] = token.split('.');
         if (sig !== 'fakesig' || !payloadB64) return reply(401, { msg: 'invalid JWT' });
@@ -172,7 +214,7 @@ export function createFakeSupabase(db, opts = {}) {
       }
 
       if (p.startsWith('/auth/v1/admin/users')) {
-        if (h.apikey !== SERVICE_KEY || h.Authorization !== `Bearer ${SERVICE_KEY}`) return reply(401, { msg: 'invalid key' });
+        if (gatewayRole(h) !== 'service_role') return reply(401, { msg: 'invalid key' });
         const id = p.split('/')[5];
         if (method === 'POST' && !id) {
           assertEq(body.email_confirm, true, 'email_confirm');
@@ -196,7 +238,7 @@ export function createFakeSupabase(db, opts = {}) {
 
       // ------------------------------ PostgREST ---------------------------
       if (p.startsWith('/rest/v1/')) {
-        if (h.apikey !== SERVICE_KEY || h.Authorization !== `Bearer ${SERVICE_KEY}`) return reply(401, { message: 'Invalid API key' });
+        if (gatewayRole(h) !== 'service_role') return reply(401, { message: 'Invalid API key' });
         const name = p.slice('/rest/v1/'.length);
 
         if (name.startsWith('rpc/')) {

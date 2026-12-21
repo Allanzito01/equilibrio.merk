@@ -12,8 +12,10 @@
  *   node scripts/create-admin.mjs --username <nome> --promote-existing promove um usuário comum já existente
  *   opções: --env <arquivo> (padrão: .env na raiz)  --help
  *
- * Lê SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY do .env local (nunca commitado)
- * ou do ambiente. A senha é pedida no terminal (sem eco, duas vezes) ou vem de
+ * Lê SUPABASE_URL e a chave de serviço do .env local (nunca commitado) ou do
+ * ambiente: EQ_SERVICE_KEY (a secret key nova, sb_secret_…) ou, na falta,
+ * SUPABASE_SERVICE_ROLE_KEY (JWT legada). A chave nova vai só no header apikey
+ * (supabase/functions/_shared/keys.js). A senha é pedida no terminal (sem eco, duas vezes) ou vem de
  * ADMIN_PASSWORD no AMBIENTE (nunca do .env). Senha e chave nunca são impressas.
  *
  * Idempotente: rodar de novo não duplica nada; só corrige role/status.
@@ -21,6 +23,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { keyHeaders, resolveKeys } from '../supabase/functions/_shared/keys.js';
 
 export const EMAIL_DOMAIN = 'users.equilibrio-merk.invalid';
 export const USERNAME_RE = /^[a-z0-9_-]+(\.[a-z0-9_-]+)*$/;
@@ -33,7 +36,7 @@ const HELP = `Uso: node scripts/create-admin.mjs --username <nome> [--reset-pass
   --username <nome>     3 a 30 caracteres: a-z 0-9 . _ - (sem ponto no início/fim ou "..")
   --reset-password      troca a senha de um admin existente e encerra todas as sessões dele
   --promote-existing    permite promover a admin um usuário comum que já existe
-  --env <arquivo>       arquivo com SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY (padrão: .env)
+  --env <arquivo>       arquivo com SUPABASE_URL e EQ_SERVICE_KEY (ou SUPABASE_SERVICE_ROLE_KEY) (padrão: .env)
 
 A senha (mínimo ${ADMIN_MIN_PASSWORD} caracteres) é pedida no terminal, sem eco.
 Para uso não interativo, defina ADMIN_PASSWORD no ambiente (nunca no .env).`;
@@ -141,9 +144,10 @@ export function loadConfig({ envFile, cwd, env }) {
   const file = resolve(cwd, envFile ?? '.env');
   const fromFile = existsSync(file) ? parseEnv(readFileSync(file, 'utf8')) : {};
   const supabaseUrl = validateSupabaseUrl(env.SUPABASE_URL || fromFile.SUPABASE_URL);
-  const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY || fromFile.SUPABASE_SERVICE_ROLE_KEY;
+  // Para cada nome, o ambiente sobrepõe o arquivo; entre os nomes, EQ_SERVICE_KEY vence.
+  const { serviceKey } = resolveKeys({ ...fromFile, ...env });
   if (!serviceKey) {
-    throw new AdminScriptError(`SUPABASE_SERVICE_ROLE_KEY não encontrada (procurei no ambiente e em ${file}).`);
+    throw new AdminScriptError(`EQ_SERVICE_KEY (ou SUPABASE_SERVICE_ROLE_KEY) não encontrada (procurei no ambiente e em ${file}).`);
   }
   return { supabaseUrl, serviceKey };
 }
@@ -164,11 +168,7 @@ export async function createAdmin(o) {
   const log = o.log ?? ((m) => console.log(m));
   const base = validateSupabaseUrl(o.supabaseUrl);
   const username = validateUsername(o.username);
-  const headers = {
-    apikey: o.serviceKey,
-    Authorization: `Bearer ${o.serviceKey}`,
-    'Content-Type': 'application/json',
-  };
+  const headers = { ...keyHeaders(o.serviceKey), 'Content-Type': 'application/json' };
 
   /** @param {string} path @param {{ method?: string, body?: unknown, prefer?: string }} [opt] */
   async function call(path, opt = {}) {

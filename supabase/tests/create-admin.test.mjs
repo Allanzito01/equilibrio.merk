@@ -21,10 +21,15 @@ import {
 
 const URL_ = 'https://exemplo.supabase.co';
 const KEY = 'service-role-key-de-teste';
+const SECRET = 'sb_secret_teste.nao.e.chave.real';
 const GOOD_PW = 'Cavalo-Bateria-Grampo-42';
 
-/** @param {import('@electric-sql/pglite').PGlite} db */
-function fakeSupabase(db) {
+/**
+ * @param {import('@electric-sql/pglite').PGlite} db
+ * @param {string} [key] a chave que o projeto aceita: JWT legada (apikey + Bearer) ou
+ *   sb_secret_ (só apikey; no Bearer o gateway recusa)
+ */
+function fakeSupabase(db, key = KEY) {
   /** @type {string[]} */
   const calls = [];
   /** @type {typeof fetch} */
@@ -36,7 +41,10 @@ function fakeSupabase(db) {
     /** @param {number} status @param {unknown} body */
     const reply = (status, body) =>
       new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-    if (h.apikey !== KEY || h.Authorization !== `Bearer ${KEY}`) return reply(401, { message: 'Invalid API key' });
+    const okKey = key.startsWith('sb_secret_')
+      ? h.apikey === key && h.Authorization === undefined
+      : h.apikey === key && h.Authorization === `Bearer ${key}`;
+    if (!okKey) return reply(401, { message: 'Invalid API key' });
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     const p = url.pathname;
     const eq = (/** @type {string} */ k) => url.searchParams.get(k)?.replace(/^eq\./, '');
@@ -97,7 +105,8 @@ function fakeSupabase(db) {
  * @param {Partial<Parameters<typeof createAdmin>[0]>} [extra]
  */
 async function run(db, extra = {}) {
-  const fake = fakeSupabase(db);
+  // O projeto aceita a legada de teste ou, quando o teste usa a secret de teste, só ela.
+  const fake = fakeSupabase(db, extra.serviceKey === SECRET ? SECRET : KEY);
   /** @type {string[]} */
   const logs = [];
   let asked = 0;
@@ -133,6 +142,18 @@ describe('create-admin: fluxo contra o banco', () => {
     for (const l of logs) {
       assert.ok(!l.includes(GOOD_PW) && !l.includes(KEY));
     }
+  });
+
+  it('com a secret key nova (sb_secret_): só no apikey, sem Bearer, e funciona', async () => {
+    const db = await createDb();
+    const { result, logs } = await run(db, { serviceKey: SECRET });
+    assert.equal(result.action, 'created');
+    for (const l of logs) assert.ok(!l.includes(SECRET));
+    // A mesma chave no Bearer seria recusada (o fake imita o gateway).
+    await assert.rejects(createAdmin({
+      supabaseUrl: URL_, serviceKey: KEY, username: 'outro.admin', getPassword: async () => GOOD_PW,
+      fetch: fakeSupabase(db, SECRET).fetch, log: () => {},
+    }));
   });
 
   it('é idempotente: rodar de novo não pede senha nem muda nada', async () => {
@@ -237,7 +258,11 @@ describe('create-admin: validações', () => {
       writeFileSync(join(dir, '.env'), 'SUPABASE_URL=https://a.supabase.co\nSUPABASE_SERVICE_ROLE_KEY=k1\n');
       assert.deepEqual(loadConfig({ cwd: dir, env: {} }), { supabaseUrl: 'https://a.supabase.co', serviceKey: 'k1' });
       assert.equal(loadConfig({ cwd: dir, env: { SUPABASE_SERVICE_ROLE_KEY: 'k2' } }).serviceKey, 'k2');
-      assert.throws(() => loadConfig({ cwd: dir, envFile: 'nao-existe.env', env: { SUPABASE_URL: URL_ } }), /SERVICE_ROLE_KEY/);
+      assert.throws(() => loadConfig({ cwd: dir, envFile: 'nao-existe.env', env: { SUPABASE_URL: URL_ } }), /EQ_SERVICE_KEY \(ou SUPABASE_SERVICE_ROLE_KEY\)/);
+      // EQ_SERVICE_KEY (no ambiente ou no arquivo) vence a SUPABASE_SERVICE_ROLE_KEY.
+      assert.equal(loadConfig({ cwd: dir, env: { EQ_SERVICE_KEY: SECRET } }).serviceKey, SECRET);
+      writeFileSync(join(dir, '.env'), `SUPABASE_URL=https://a.supabase.co\nEQ_SERVICE_KEY=${SECRET}\n`);
+      assert.equal(loadConfig({ cwd: dir, env: { SUPABASE_SERVICE_ROLE_KEY: 'k2' } }).serviceKey, SECRET);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

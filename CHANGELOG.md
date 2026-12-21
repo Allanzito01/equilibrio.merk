@@ -4,6 +4,11 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 1.1.1 — 21/12/2026 — Segurança das chaves
+
+- **Segurança:** as funções do servidor passam a usar as chaves novas do
+  Supabase, e as chaves antigas foram desligadas. Nada muda para quem usa.
+
 ## V 1.1.0 — 21/12/2026 — Contatos e botão Instalar
 
 - **Contatos no rodapé:** ícones do WhatsApp, do GitHub e do LinkedIn ao lado
