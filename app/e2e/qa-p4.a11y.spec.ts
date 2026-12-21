@@ -66,7 +66,6 @@ for (const scheme of ['light', 'dark'] as const) {
     });
 
     test('[QA-42] /compartilhada/#c=… (barra no fim): o código também sai da barra', async ({ page }) => {
-      test.fail(true, 'QA-42 aberto: captureShareCode compara o caminho cru; o roteador aceita a barra no fim');
       await page.goto(`/compartilhada/#c=${SAMPLE}`);
       await page.getByRole('contentinfo').waitFor();
       expect(page.url()).not.toContain(SAMPLE);

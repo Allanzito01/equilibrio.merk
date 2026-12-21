@@ -23,6 +23,7 @@ import {
   forgetShareCode,
   hasExpiredShopperSession,
   loadShopperSession,
+  storedShopperQueueLength,
   NICKNAME_MAX,
   peekShareCode,
   saveShopperSession,
@@ -36,12 +37,18 @@ export const SHOPPER_POLL_MS = 10_000;
 
 type Phase =
   | { kind: 'notice'; code: string }
-  | { kind: 'list'; session: ShopperSession }
+  | { kind: 'list'; session: ShopperSession; notice?: string }
   | { kind: 'ended'; title: string; text: string }
   | { kind: 'none' };
 
 const EXPIRED_TITLE = 'Este link não vale mais';
 const ASK_NEW = 'Se precisar, peça um link novo para quem enviou a lista.';
+
+/** Mesmo texto do fim da sessão (D9) para as alterações que não foram enviadas (QA-43). */
+function discardedText(lost: number): string {
+  if (!lost) return '';
+  return lost === 1 ? 'A alteração que ainda não tinha sido enviada foi descartada. ' : `As ${lost} alterações que ainda não tinham sido enviadas foram descartadas. `;
+}
 
 function initialPhase(): Phase {
   const code = peekShareCode();
@@ -53,8 +60,9 @@ function initialPhase(): Phase {
   const session = loadShopperSession();
   if (session) return { kind: 'list', session };
   if (hasExpiredShopperSession()) {
+    const lost = storedShopperQueueLength(); // QA-43: conta antes de apagar
     clearShopperStorage();
-    return { kind: 'ended', title: EXPIRED_TITLE, text: `O link expirou. ${ASK_NEW}` };
+    return { kind: 'ended', title: EXPIRED_TITLE, text: `O link expirou. ${discardedText(lost)}${ASK_NEW}` };
   }
   return { kind: 'none' };
 }
@@ -78,7 +86,7 @@ export function SharedListPage() {
   }, []);
 
   if (phase.kind === 'notice') return <ShopperNotice code={phase.code} onDone={setPhase} />;
-  if (phase.kind === 'list') return <ShopperList key={phase.session.localId} session={phase.session} onEnd={setPhase} />;
+  if (phase.kind === 'list') return <ShopperList key={phase.session.localId} session={phase.session} notice={phase.notice} onEnd={setPhase} />;
   return (
     <PageLayout header={<Header title="Lista compartilhada" />}>
       <div className="stack">
@@ -102,6 +110,25 @@ function ShopperLinks() {
       <Link to={PATHS.privacy}>Política de Privacidade</Link>
     </p>
   );
+}
+
+/**
+ * QA-43: antes de trocar de link, tenta enviar a fila da sessão anterior (com prazo) e libera a
+ * vaga dela. Devolve quantas alterações sobraram (essas são descartadas, com aviso).
+ */
+async function flushOldSession(): Promise<number> {
+  const queued = storedShopperQueueLength();
+  const old = loadShopperSession(); // null se venceu: aí não há para onde enviar
+  if (!old) return queued;
+  let lost = queued;
+  if (queued) {
+    const quiet = { onExpired: () => undefined, onMeta: () => undefined };
+    const previous = new ListsStore(`shopper:${old.localId}`, createShopperBackend(old.token, quiet), undefined, { keys: SHOPPER_KEYS });
+    lost = await previous.sendPendingNow().catch(() => previous.pendingCount);
+    previous.discard();
+  }
+  await leaveShare(old.token).catch(() => undefined);
+  return lost;
 }
 
 /* ---------- aviso-comprador-link (Avisos §5, texto exato) ---------- */
@@ -128,13 +155,15 @@ function ShopperNotice({ code, onDone }: { code: string; onDone: (p: Phase) => v
     setBusy(false);
     if (result.kind === 'ok' && typeof result.data?.sessionToken === 'string' && typeof result.data.expiresAt === 'string') {
       // Um link novo substitui a sessão anterior deste aparelho (a vaga dela é liberada).
-      const old = loadShopperSession();
-      if (old) void leaveShare(old.token);
+      // QA-43: antes, tenta enviar o que ficou na fila do link anterior; o que sobrar é avisado.
+      setBusy(true);
+      const lost = await flushOldSession();
+      setBusy(false);
       clearShopperStorage();
       const session: ShopperSession = { v: 1, token: result.data.sessionToken, expiresAt: result.data.expiresAt, localId: newId(), nickname: nick || null };
       saveShopperSession(session);
       forgetShareCode();
-      onDone({ kind: 'list', session });
+      onDone({ kind: 'list', session, ...(lost ? { notice: `Do link anterior: ${discardedText(lost)}`.trim() } : {}) });
       return;
     }
     if (result.kind === 'network') {
@@ -208,7 +237,7 @@ function ShopperNotice({ code, onDone }: { code: string; onDone: (p: Phase) => v
 
 /* ---------- a lista pelo link ---------- */
 
-function ShopperList({ session, onEnd }: { session: ShopperSession; onEnd: (p: Phase) => void }) {
+function ShopperList({ session, notice, onEnd }: { session: ShopperSession; notice?: string; onEnd: (p: Phase) => void }) {
   const [meta, setMeta] = useState<ShopperMeta>({ marketName: null, expiresAt: session.expiresAt });
   // Um aviso de fim por vez (a leitura e o envio podem notar juntos que a sessão morreu).
   const [store] = useState(() => {
@@ -230,7 +259,7 @@ function ShopperList({ session, onEnd }: { session: ShopperSession; onEnd: (p: P
       onEnd({
         kind: 'ended',
         title: EXPIRED_TITLE,
-        text: `O link foi cancelado ou expirou. ${lost ? (lost === 1 ? 'A alteração que ainda não tinha sido enviada foi descartada. ' : `As ${lost} alterações que ainda não tinham sido enviadas foram descartadas. `) : ''}${ASK_NEW}`,
+        text: `O link foi cancelado ou expirou. ${discardedText(lost)}${ASK_NEW}`,
       });
     }
     created.setSessionEndedHandler(() => hooks.onExpired());
@@ -259,12 +288,12 @@ function ShopperList({ session, onEnd }: { session: ShopperSession; onEnd: (p: P
 
   return (
     <ListsContext.Provider value={store}>
-      <ShopperListBody meta={meta} onLeave={leave} />
+      <ShopperListBody meta={meta} notice={notice} onLeave={leave} />
     </ListsContext.Provider>
   );
 }
 
-function ShopperListBody({ meta, onLeave }: { meta: ShopperMeta; onLeave: () => Promise<void> }) {
+function ShopperListBody({ meta, notice, onLeave }: { meta: ShopperMeta; notice?: string; onLeave: () => Promise<void> }) {
   const { view, loadError, pending } = useListsState();
   const listId = view?.lists[0]?.id ?? '';
   const content = useMemo(() => (view && listId ? listContent(view, listId) : null), [view, listId]);
@@ -289,6 +318,12 @@ function ShopperListBody({ meta, onLeave }: { meta: ShopperMeta; onLeave: () => 
   }
 
   const top = (
+    <>
+    {notice && (
+      <Alert variant="warning" title="Alterações não enviadas">
+        <p>{notice}</p>
+      </Alert>
+    )}
     <div className="card stack-sm shared-info">
       <p>
         <strong>Lista compartilhada com você.</strong> Quando terminar, avise quem enviou a lista para finalizar a compra.
@@ -300,6 +335,7 @@ function ShopperListBody({ meta, onLeave }: { meta: ShopperMeta; onLeave: () => 
       )}
       <p className="meta">O link vale até {formatDateTime(meta.expiresAt)} ou até a compra ser finalizada.</p>
     </div>
+    </>
   );
 
   const bottom = (

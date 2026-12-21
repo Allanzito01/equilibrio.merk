@@ -1,4 +1,5 @@
 import type { StoreKeys } from '../lists/store';
+import { normalizePath } from '../navigation';
 
 /*
  * Parte 4 — quem recebe o link ("comprador").
@@ -29,7 +30,8 @@ let pendingCode: string | null = null;
  * Chamado antes do primeiro desenho e a cada `hashchange` na tela do link.
  */
 export function captureShareCode(loc: Pick<Location, 'pathname' | 'search' | 'hash'> = window.location, hist: Pick<History, 'replaceState' | 'state'> = window.history): void {
-  if (loc.pathname !== SHARED_PATH || !loc.hash) return;
+  // QA-42: o roteador aceita a barra no fim (`/compartilhada/`); a captura também.
+  if (normalizePath(loc.pathname) !== SHARED_PATH || !loc.hash) return;
   const value = new URLSearchParams(loc.hash.slice(1)).get('c');
   hist.replaceState(hist.state, '', `${loc.pathname}${loc.search}`);
   if (value !== null) pendingCode = CODE.test(value) ? value : '';
@@ -87,6 +89,17 @@ export function saveShopperSession(session: ShopperSession): void {
 }
 
 /** Apaga a sessão, o cache e a fila do link (sair, cancelado, expirado). */
+/** Quantas alterações da sessão guardada ainda estão na fila do aparelho (QA-43). */
+export function storedShopperQueueLength(): number {
+  try {
+    const raw = localStorage.getItem(SHOPPER_KEYS.queue);
+    const parsed = raw ? (JSON.parse(raw) as { data?: unknown }) : null;
+    return Array.isArray(parsed?.data) ? parsed.data.length : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export function clearShopperStorage(): void {
   for (const key of [SHARE_SESSION_KEY, SHOPPER_KEYS.cache, SHOPPER_KEYS.queue, SHOPPER_KEYS.prices]) {
     try {

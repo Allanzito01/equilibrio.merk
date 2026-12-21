@@ -313,6 +313,14 @@ Contrato: `docs/api.md` ("Link compartilhado (Parte 4)"); decisões em `docs/pla
 - **Nomes limpos na fila do comprador (QA-40):** a fila de quem recebe usa o mesmo `ListsStore.mutate`
   do dono, então toda op entra com `withCleanNames` (`\u0000` e surrogate solto viram espaço); um
   400/413/422 fora do envelope segue as regras QA-26/28 (`bad_request` → bisseção).
+- **Correções da revisão das telas (QA-42..44):** a captura do `#c=` compara o caminho normalizado
+  (`/compartilhada/` e `/compartilhada/?x=1` também tiram o código da barra; a busca `?x=1` fica).
+  Ao abrir um link novo, a fila do link anterior é enviada antes (`sendPendingNow`, com prazo); o
+  que sobrar é avisado com o número ("Alterações não enviadas"). Sessão que venceu com o app
+  fechado: a fila é contada antes de apagar e a tela diz quantas foram descartadas. No simulado:
+  sublista de outra lista → `not_found`; apelido com o mesmo filtro do banco (U+00AD, U+180E,
+  U+200B–200F, U+202A–202E, U+2060–2064, U+2066–2069, U+FEFF, U+061C); `share.cancel` de lista de
+  outra conta → `ok` sem mudar nada.
 - **Testes:** `lib/share/share-mock|session.test.ts`, `pages/shared/p4-pages.test.tsx`; E2E `flows`
   (dono gera → comprador abre e marca → dono vê a marca → dono cancela → comprador vê "não vale mais")
   e `a11y` (painel, aviso, lista e saída, claro e escuro). Capturas 390 px: `docs/design/p4/`

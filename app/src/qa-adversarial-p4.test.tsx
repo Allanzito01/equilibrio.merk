@@ -148,7 +148,7 @@ describe('ADV-S1 · código no fragmento #c=', () => {
     expect(consoleText).not.toContain(SAMPLE_SHARE_CODE);
   });
 
-  it.fails('[QA-42] /compartilhada/#c=… (com barra no fim, que o roteador aceita) também tira o código da barra e abre o aviso', async () => {
+  it('[QA-42] /compartilhada/#c=… (com barra no fim, que o roteador aceita) também tira o código da barra e abre o aviso', async () => {
     const replaced: string[] = [];
     const hist = { state: null, replaceState: (_s: unknown, _t: string, url?: string | URL | null) => void replaced.push(String(url)) };
     captureShareCode({ pathname: '/compartilhada/', search: '', hash: `#c=${SAMPLE_SHARE_CODE}` }, hist);
@@ -156,12 +156,19 @@ describe('ADV-S1 · código no fragmento #c=', () => {
     expect(peekShareCode()).toBe(SAMPLE_SHARE_CODE);
   });
 
-  it('[QA-42] prova na tela: com a barra no fim, a rota abre mas pede "use o link" e o código FICA na barra', async () => {
-    window.history.replaceState(null, '', `/compartilhada/#c=${SAMPLE_SHARE_CODE}`);
-    captureShareCode();
-    renderApp(`/compartilhada/#c=${SAMPLE_SHARE_CODE}`);
-    expect(await screen.findByText('Para abrir uma lista compartilhada, use o link que você recebeu.')).toBeInTheDocument();
-    expect(window.location.hash).toBe(`#c=${SAMPLE_SHARE_CODE}`);
+  it('[QA-42] na tela: com a barra no fim (e com ?x=1), o código sai da barra e o aviso abre', async () => {
+    for (const path of ['/compartilhada/', '/compartilhada/?x=1']) {
+      cleanup();
+      forgetShareCode();
+      window.history.replaceState(null, '', `${path}#c=${SAMPLE_SHARE_CODE}`);
+      captureShareCode();
+      expect(window.location.hash).toBe('');
+      expect(window.location.href).not.toContain(SAMPLE_SHARE_CODE);
+      expect(window.location.search).toBe(path.includes('?') ? '?x=1' : '');
+      renderApp(path);
+      expect(await screen.findByRole('heading', { name: 'Você recebeu uma lista de compras' })).toBeInTheDocument();
+      expect(peekShareCode()).toBe(SAMPLE_SHARE_CODE);
+    }
   });
 
   it('painel do dono: o código só aparece depois de gerar, some ao fechar e ao sair da tela, e não vai para o aparelho', async () => {
@@ -307,7 +314,7 @@ describe('ADV-S4 · sair, sessão morta e link novo', () => {
     expect(reads()).toBe(n);
   });
 
-  it.fails('[QA-43] abrir um link NOVO com alterações ainda não enviadas do link anterior: avisa (ou envia antes) — não descarta calado', async () => {
+  it('[QA-43] abrir um link NOVO com alterações ainda não enviadas do link anterior: avisa (ou envia antes) — não descarta calado', async () => {
     openLink();
     await accept('Bia');
     setOnline(false);
@@ -329,7 +336,7 @@ describe('ADV-S4 · sair, sessão morta e link novo', () => {
     expect(warned || delivered).toBe(true);
   });
 
-  it.fails('[QA-43] sessão que venceu com o app fechado e alterações na fila: a tela diz quantas foram descartadas', async () => {
+  it('[QA-43] sessão que venceu com o app fechado e alterações na fila: a tela diz quantas foram descartadas', async () => {
     openLink();
     await accept('Bia');
     setOnline(false);
@@ -521,7 +528,7 @@ describe('ADV-S8 · mock ≡ banco (superfícies share)', () => {
     expect(loadDb().lists[ANA_ID]?.items.find((i) => i.name === 'Tomate')?.checked).toBe(false);
   });
 
-  it.fails('[QA-44] sublista de OUTRA lista da mesma dona no item.create/item.update do comprador → not_found (como o banco)', async () => {
+  it('[QA-44] sublista de OUTRA lista da mesma dona no item.create/item.update do comprador → not_found (como o banco)', async () => {
     setMockSessionUserId(ANA_ID);
     const L2 = '30000000-0000-4000-8000-000000000002';
     const foreignSection = crypto.randomUUID();
@@ -533,13 +540,13 @@ describe('ADV-S8 · mock ≡ banco (superfícies share)', () => {
     expect([r1.status, r2.status]).toEqual([404, 404]);
   });
 
-  it.fails('[QA-44] apelido com U+200B/U+FEFF/U+00AD: o simulado tira como o banco', async () => {
+  it('[QA-44] apelido com U+200B/U+FEFF/U+00AD: o simulado tira como o banco', async () => {
     const r = await mockShareCall({ action: 'open', code: SAMPLE_SHARE_CODE, nickname: 'Bi\u200b\ufeff\u00ada', accept18: true, acceptTerms: true });
     expect(r.status).toBe(200);
     expect(loadDb().shareSessions?.at(-1)?.nickname).toBe('Bia');
   });
 
-  it.fails('[QA-44] share.cancel de lista de outra conta: o banco responde ok (idempotente, nada muda); o simulado, not_found', () => {
+  it('[QA-44] share.cancel de lista de outra conta: o banco responde ok (idempotente, nada muda); o simulado, not_found', () => {
     const db = loadDb();
     const other = '00000000-0000-4000-8000-0000000000b1';
     const ana = db.users.find((u) => u.id === ANA_ID);

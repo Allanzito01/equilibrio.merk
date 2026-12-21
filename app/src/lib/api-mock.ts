@@ -435,7 +435,8 @@ function mockShareOwnerOp(db: MockDb, me: MockUser, ops: unknown[], others: Set<
   if (op.op === 'share.cancel') {
     if (Object.keys(op).some((k) => k !== 'op' && k !== 'listId')) return fail('invalid_input', 'Campo desconhecido.');
     if (typeof op.listId !== 'string' || !UUID.test(op.listId)) return fail('invalid_input', 'Identificador inválido.');
-    if (!snapshot.lists.some((l) => l.id === op.listId)) return fail('not_found', 'Lista não encontrada.');
+    // Como o banco (share_close sob RLS): lista de outra conta → 0 linhas, ok, nada muda (QA-44).
+    if (!snapshot.lists.some((l) => l.id === op.listId)) return { ok: true, applied: 0 };
     const ended = endShareLinks(db, op.listId, 'cancelled', iso);
     saveDb(db);
     return { ok: true, applied: ended };
@@ -568,6 +569,8 @@ function shareRead(db: MockDb, link: MockShareLink): ShareReadOutput {
 }
 
 /** D4: só item.create/update/delete na lista do link; o resto → forbidden (op conhecida) ou invalid_input. */
+const NICKNAME_STRIP = /[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u061c]/g;
+
 function checkShopperOps(s: ListsSnapshot, listId: string, ops: unknown): void {
   if (!Array.isArray(ops) || ops.length < 1 || ops.length > 200) throw new ShareFail('invalid_input', 'Envie de 1 a 200 alterações por vez.');
   const known = new Set(['list.create', 'list.update', 'list.delete', 'list.restore', 'list.finalize', 'section.create', 'section.update', 'section.delete', 'section.restore', 'item.restore', 'market.create', 'market.update', 'market.delete', 'purchase.delete', 'trash.empty', 'share.create', 'share.cancel']);
@@ -577,6 +580,11 @@ function checkShopperOps(s: ListsSnapshot, listId: string, ops: unknown): void {
     const kind = String(op.op);
     if (known.has(kind)) throw new ShareFail('forbidden', SHARE_FORBIDDEN_MESSAGE, i);
     if (kind === 'item.update' && 'position' in op) throw new ShareFail('invalid_input', 'Campo desconhecido: position.', i);
+    // QA-44: sublista de outra lista (mesmo que da mesma dona) → not_found, como o banco.
+    if ((kind === 'item.create' || kind === 'item.update') && typeof op.sectionId === 'string') {
+      const section = s.sections.find((x) => x.id === op.sectionId);
+      if (!section || section.listId !== listId) throw new ShareFail('not_found', 'Sublista não encontrada.', i);
+    }
     if (kind === 'item.create') {
       if (op.listId !== listId) throw new ShareFail('not_found', 'Lista não encontrada.', i);
       const existing = s.items.find((x) => x.id === op.id);
@@ -604,7 +612,8 @@ function shareAction(db: MockDb, body: unknown): unknown {
       }
       const rawNick = field(body, 'nickname');
       if (rawNick !== undefined && rawNick !== null && typeof rawNick !== 'string') throw new ShareFail('invalid_input', 'Apelido inválido.');
-      const nickname = typeof rawNick === 'string' ? cleanName(rawNick) || null : null;
+      // Mesmo filtro do banco (share_open): invisíveis e marcas de direção saem (QA-39/QA-44).
+      const nickname = typeof rawNick === 'string' ? cleanName(rawNick.replace(NICKNAME_STRIP, '')) || null : null;
       if (nickname && Array.from(nickname).length > NICKNAME_MAX) throw new ShareFail('invalid_input', `O apelido pode ter até ${NICKNAME_MAX} caracteres.`);
       const code = field(body, 'code');
       const link = typeof code === 'string' ? (db.shareLinks ?? []).find((l) => l.code === code) : undefined;
