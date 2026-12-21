@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import { ADMIN_PASS, PASS, collectProblems, login, loginOk, logout, skipCookieNotice } from './support/helpers';
+import { ADMIN_PASS, PASS, collectProblems, installFakeSpeech, login, loginOk, logout, say, skipCookieNotice } from './support/helpers';
 
 // Fluxos principais da Parte 1 no build "e2e" (API simulada no navegador, mesma CSP).
 
@@ -447,6 +447,57 @@ test('lista compartilhada: dono gera → comprador abre e marca → dono vê a m
   await expect(buyer.getByText('Este link não vale mais')).toBeVisible({ timeout: 15_000 });
   await expect(buyer.getByText(/O link foi cancelado ou expirou/)).toBeVisible();
   expect(await buyer.evaluate(() => localStorage.getItem('equilibrio-merk-shared-session'))).toBeNull();
+  expect(problems).toEqual([]);
+  expect(buyerProblems).toEqual([]);
+});
+
+test('lista por voz (simulada): aviso → falar → resumo → adicionar → aparece na lista → Desfazer, no dono e em quem recebeu o link', async ({ page, context }) => {
+  const problems = collectProblems(page);
+  await installFakeSpeech(page);
+  await loginOk(page, 'ana', PASS);
+  await page.getByRole('list', { name: 'Minhas listas' }).getByRole('link', { name: /Feira de sábado/ }).click();
+  const form = page.getByRole('form', { name: 'Novo item' });
+  await form.getByRole('button', { name: 'Falar os itens' }).click();
+  const notice = page.getByRole('region', { name: 'Antes de usar a voz' });
+  await expect(notice).toContainText('Nós não gravamos o áudio');
+  await notice.getByRole('button', { name: 'Usar a voz' }).click();
+  await expect(page.getByText(/^Ouvindo… fale os itens/)).toBeVisible();
+  await say(page, 'dois quilos de tomate, uma dúzia de bananas e três limões');
+  await form.getByRole('button', { name: 'Parar de ouvir' }).click();
+  const review = page.getByRole('form', { name: 'Confira os itens falados' });
+  await expect(page.getByText(/^Entendi: Tomate 2 kg · Bananas 1 dúzia · Limões 3 un\./)).toBeVisible();
+  await review.getByRole('button', { name: 'Adicionar' }).click();
+  // Tomate já estava (1,2 kg, não marcado): soma; o resto entra.
+  await expect(page.getByText('3 itens adicionados (1 somado a um item que já estava na lista).')).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: /Limões/ })).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: /Banana/ })).toHaveCount(2); // a "Banana" de antes e as "Bananas" faladas
+  await expect(page.getByText(/^3,2 kg ×/)).toBeVisible();
+  await page.getByRole('button', { name: 'Desfazer' }).click();
+  await expect(page.getByRole('checkbox', { name: /Limões/ })).toHaveCount(0);
+  await expect(page.getByText(/^1,2 kg ×/)).toBeVisible();
+
+  // Quem recebeu o link: mesma voz, aviso próprio da sessão.
+  await page.getByRole('button', { name: 'Compartilhar' }).click();
+  await page.getByRole('region', { name: 'Compartilhar a lista' }).getByRole('button', { name: 'Gerar link' }).click();
+  const url = await page.getByLabel('Link da lista').inputValue();
+  const buyer = await context.newPage();
+  const buyerProblems = collectProblems(buyer);
+  await skipCookieNotice(buyer);
+  await installFakeSpeech(buyer);
+  await buyer.goto(url);
+  await buyer.getByRole('checkbox', { name: 'Tenho 18 anos ou mais.' }).check();
+  await buyer.getByRole('button', { name: 'Continuar' }).click();
+  await expect(buyer.getByRole('heading', { name: 'Feira de sábado', level: 1 })).toBeVisible();
+  await buyer.getByRole('form', { name: 'Novo item' }).getByRole('button', { name: 'Falar os itens' }).click();
+  await buyer.getByRole('region', { name: 'Antes de usar a voz' }).getByRole('button', { name: 'Usar a voz' }).click();
+  await say(buyer, 'meio quilo de queijo');
+  await buyer.getByRole('button', { name: 'Parar de ouvir' }).click();
+  await buyer.getByRole('form', { name: 'Confira os itens falados' }).getByRole('button', { name: 'Adicionar' }).click();
+  await expect(buyer.getByRole('checkbox', { name: /Queijo/ })).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: /Queijo/ })).toBeVisible({ timeout: 15_000 }); // o dono vê (10 s)
+  await buyer.getByRole('button', { name: 'Desfazer' }).click();
+  await expect(buyer.getByRole('checkbox', { name: /Queijo/ })).toHaveCount(0);
+  await expect(page.getByRole('checkbox', { name: /Queijo/ })).toHaveCount(0, { timeout: 15_000 });
   expect(problems).toEqual([]);
   expect(buyerProblems).toEqual([]);
 });

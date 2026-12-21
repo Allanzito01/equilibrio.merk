@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { createContext, useContext, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Alert } from '../../components/Alert';
 import { Button } from '../../components/Button';
 import { Checkbox } from '../../components/Checkbox';
@@ -32,6 +32,8 @@ import { formatDayMonth, formatUnitPrice } from '../../lib/lists/price-format';
 import { estimateWithHistory, lastPriceFor, lastPriceUse, type LastPrice, type LastPriceUse, type PriceIndex } from '../../lib/lists/prices';
 import { listContent, marketById, sortedMarkets, summarize, type ListContent } from '../../lib/lists/selectors';
 import { useListPrices } from '../../lib/lists/use-prices';
+import { useVoice } from '../../lib/voice/useVoice';
+import { MicButton, VoiceHint, VoicePanel } from '../../components/lists/Voice';
 import { newId } from '../../lib/lists/store';
 import { useRouter, useSearchParam } from '../../lib/navigation';
 import { Link } from '../../lib/router';
@@ -253,6 +255,10 @@ function QuickAdd({
   const quantityInput = useRef<HTMLInputElement>(null);
   const quantityErrorId = useId();
   const validSection = sections.some((s) => s.id === sectionId) ? sectionId : NO_SECTION;
+  const { view } = useListsState();
+  const listItems = useMemo(() => (view?.items ?? []).filter((i) => i.listId === listId), [view, listId]);
+  // Parte 5: voz na mesma sublista escolhida aqui (D4).
+  const voice = useVoice({ listId, sectionId: validSection || null, items: listItems });
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -288,7 +294,9 @@ function QuickAdd({
   };
 
   return (
+    <>
     <form className="card stack-sm quick-add" onSubmit={onSubmit} noValidate aria-label="Novo item">
+      <div className={voice.supported ? 'quick-add__name quick-add__name--voice' : 'quick-add__name'}>
       <ItemNameCombobox
         inputRef={input}
         label="Adicionar item"
@@ -303,6 +311,9 @@ function QuickAdd({
         }}
         error={error}
       />
+        <MicButton voice={voice} />
+      </div>
+      <VoiceHint voice={voice} />
       {sections.length > 0 && (
         <SelectField
           label="Em qual sublista"
@@ -344,6 +355,8 @@ function QuickAdd({
         {status}
       </p>
     </form>
+    <VoicePanel voice={voice} />
+    </>
   );
 }
 

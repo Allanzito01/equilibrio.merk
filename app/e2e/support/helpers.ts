@@ -46,3 +46,45 @@ export async function logout(page: Page) {
   await page.getByRole('button', { name: 'Sair' }).click();
   await expect(page).toHaveURL(/\/entrar$/);
 }
+
+/**
+ * Web Speech API simulada no navegador (Parte 5, D9). `say(page, texto)` entrega um resultado
+ * final; nada de áudio de verdade.
+ */
+export async function installFakeSpeech(page: Page) {
+  await page.addInitScript(() => {
+    type Handler = ((e: unknown) => void) | null;
+    class FakeRecognition {
+      lang = '';
+      continuous = false;
+      interimResults = false;
+      maxAlternatives = 0;
+      onresult: Handler = null;
+      onerror: Handler = null;
+      onend: (() => void) | null = null;
+      started = false;
+      constructor() {
+        (window as unknown as { __rec: FakeRecognition }).__rec = this;
+      }
+      start() {
+        this.started = true;
+      }
+      stop() {
+        if (!this.started) return;
+        this.started = false;
+        this.onend?.();
+      }
+      abort() {
+        this.stop();
+      }
+    }
+    (window as unknown as { SpeechRecognition: unknown }).SpeechRecognition = FakeRecognition;
+  });
+}
+
+export async function say(page: Page, transcript: string) {
+  await page.evaluate((t) => {
+    const rec = (window as unknown as { __rec?: { onresult: ((e: unknown) => void) | null } }).__rec;
+    rec?.onresult?.({ resultIndex: 0, results: { length: 1, 0: { isFinal: true, length: 1, 0: { transcript: t } } } });
+  }, transcript);
+}

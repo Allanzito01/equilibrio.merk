@@ -432,3 +432,106 @@
 .shared__links {
   margin: 0;
 }
+
+/* ---------- Parte 5: lista por voz ---------- */
+.quick-add__name--voice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--space-2);
+  align-items: start;
+}
+.quick-add__name--voice > .mic-btn {
+  /* alinha com o campo (abaixo do rótulo) */
+  margin-top: calc(1.5em + var(--space-1));
+}
+.mic-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 48px;
+  block-size: 48px;
+  border-radius: 999px;
+  border: 2px solid var(--brand-strong);
+  background: var(--surface);
+  color: var(--brand-strong);
+  cursor: pointer;
+}
+.mic-btn:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+.mic-btn--on {
+  background: var(--brand-strong);
+  color: var(--on-brand);
+}
+.voice:empty {
+  display: none;
+}
+.voice__status:empty {
+  display: none;
+}
+.voice__listening {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 600;
+}
+.voice__dot {
+  inline-size: 0.75rem;
+  block-size: 0.75rem;
+  border-radius: 999px;
+  background: var(--danger-border);
+  flex: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .voice__dot {
+    animation: voice-pulse 1.2s ease-in-out infinite;
+  }
+}
+@keyframes voice-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+.voice-notice__title,
+.voice-review__title {
+  font-size: 1.15rem;
+  margin: 0;
+}
+.voice__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.voice__actions > .btn {
+  flex: 1 1 8rem;
+}
+.voice-review__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 1rem;
+}
+.voice-row {
+  display: grid;
+  gap: 0.5rem;
+  padding-block-end: 0.75rem;
+  border-block-end: 1px solid var(--border);
+}
+.voice-row__line {
+  display: grid;
+  grid-template-columns: minmax(0, 5.5rem) minmax(0, 1fr) auto;
+  gap: 0.5rem;
+  align-items: end;
+}
+.voice-undo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-weight: 600;
+}

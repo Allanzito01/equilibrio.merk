@@ -635,6 +635,11 @@ export class ListsStore {
     write(this.keys.prices, this.owner, Object.fromEntries(kept));
   }
 
+  /** Dono dos dados deste store (user id, ou `shopper:<id local>` na tela do link). */
+  get ownerId(): string {
+    return this.owner;
+  }
+
   /** Pendências do aparelho (para quem recebe o link avisar antes de sair). */
   get pendingCount(): number {
     return this.queue.length;

@@ -326,6 +326,46 @@ Contrato: `docs/api.md` ("Link compartilhado (Parte 4)"); decisões em `docs/pla
   e `a11y` (painel, aviso, lista e saída, claro e escuro). Capturas 390 px: `docs/design/p4/`
   (`screenshots-p4`).
 
+## Lista por voz (Parte 5)
+
+Contrato: `docs/plano-parte-5.md` (D1–D9); textos legais: Termos §8, Política §2.6, Avisos §4
+(`aviso-microfone`, texto exato lido de `docs/legal/avisos.md`).
+
+- **Só front (D1):** usa a Web Speech API do navegador (`lib/voice/speech.ts`, `lang = 'pt-BR'`,
+  `interimResults` só na tela). **Sem `MediaRecorder` e sem `getUserMedia` próprio**; o app não grava
+  nem recebe áudio. O texto reconhecido vira `item.create`/`item.update` comuns, que passam pela fila,
+  pela RPC (dono) ou pela função `share` (quem recebeu o link) e por todas as regras das Partes 2–4.
+- **Botão (D2):** microfone ao lado de "Adicionar item" (`components/lists/Voice.tsx`), na tela do dono
+  e na de quem recebeu o link (a mesma `QuickAdd`). Toque para começar e para parar; para sozinho
+  com 8 s sem fala nova ou 60 s no total. "Ouvindo…" em `aria-live`. Sem suporte (Firefox), o botão
+  some e aparece "Seu navegador não reconhece voz; digite o item."
+- **Primeiro uso (D3):** o `aviso-microfone` aparece antes de ligar; "Agora não" não liga nada (o aviso
+  volta no próximo toque); "Usar a voz" guarda `equilibrio-merk-voz:<dono>` = `1` no aparelho, por
+  conta (user id) ou por sessão de quem recebeu o link (`shopper:<id local>`). Só depois disso o
+  navegador pede a permissão.
+- **Parser (D4, `lib/voice/parse.ts`, funções puras):** separa por vírgula, " e ", " mais ",
+  "depois", "também", pausa (cada resultado final) e linha nova; números por extenso (1–20, dezenas,
+  centenas, "vinte e cinco", "duzentos e cinquenta"), "meio/meia", "um e meio", "dois quilos e meio",
+  dígitos com vírgula ou ponto e "500g"; unidades kg/g/L/ml/pacote/caixa/dúzia/bandeja/un. Decimal só
+  em kg/g/L/ml (até 3 casas); fora disso inteiro, mínimo 1, teto 9999. "Meia dúzia" vira 6 un. Tira
+  ruído ("eu quero", "coloca", "hum", "por favor") e artigos/preposições soltos; primeira letra
+  maiúscula; `cleanName` e limite de 80. Duplicados da mesma fala somam pela `itemKey` + unidade.
+  Bateria com mais de 80 frases em `parse.test.ts`.
+- **Duplicado na lista (D4):** item **não marcado** da mesma lista com a mesma `itemKey` e unidade
+  soma a quantidade (`item.update`); o resto entra na sublista escolhida no "Adicionar item".
+- **Conferir (D5):** "Entendi: Arroz 2 kg · Café 1 pacote · Leites 3 un" e um resumo editável (nome,
+  quantidade, unidade, "Tirar"), no máximo 50 itens por fala. Nada entra sem "Adicionar".
+- **Desfazer (D6):** "N itens adicionados · Desfazer" por 10 s; manda `item.delete` dos criados e
+  devolve as quantidades somadas, pela fila (funciona sem internet).
+- **Privacidade (D7):** o texto falado fica só no estado da tela até confirmar; nunca vai para
+  `localStorage`, log ou terceiros nossos (teste confere aparelho, console, `getUserMedia` e
+  `MediaRecorder`). Nada para a CSP liberar; `Permissions-Policy: microphone=(self)` já vale.
+- **Testes:** `lib/voice/parse.test.ts`, `pages/lists/p5-voice.test.tsx` (Web Speech simulada em
+  `test/fake-speech.ts`); E2E `flows` (aviso → fala → resumo → adicionar → Desfazer no dono e em quem
+  recebeu o link, que o dono vê) e `a11y` (aviso, ouvindo, resumo e desfazer, claro e escuro), com a
+  API simulada por `installFakeSpeech`/`say` (`e2e/support/helpers.ts`). Capturas 390 px:
+  `docs/design/p5/` (`screenshots-p5`).
+
 ## API (Edge Functions)
 
 `src/lib/api.ts` segue o contrato (POST JSON, `{ ok, data } | { ok, error: { code, message } }`).

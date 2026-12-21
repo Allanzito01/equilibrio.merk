@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { ADMIN_PASS, PASS, loginOk, skipCookieNotice } from './support/helpers';
+import { ADMIN_PASS, PASS, installFakeSpeech, loginOk, say, skipCookieNotice } from './support/helpers';
 
 // Acessibilidade (axe, regras WCAG 2.x A/AA): nenhuma violação séria ou crítica.
 async function audit(page: Page, label: string) {
@@ -50,6 +50,26 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.getByRole('tab', { name: /Mensagens/ }).click();
       await page.getByLabel('Sua resposta', { exact: true }).first().waitFor();
       await audit(page, 'admin/mensagens');
+    });
+
+    test('lista por voz: aviso do microfone, "Ouvindo…", resumo editável e Desfazer', async ({ page }) => {
+      await skipCookieNotice(page);
+      await installFakeSpeech(page);
+      await loginOk(page, 'ana', PASS);
+      await page.getByRole('list', { name: 'Minhas listas' }).getByRole('link', { name: /Compra do mês/ }).click();
+      await page.getByRole('button', { name: 'Falar os itens' }).click();
+      await page.getByRole('region', { name: 'Antes de usar a voz' }).waitFor();
+      await audit(page, 'voz/aviso');
+      await page.getByRole('button', { name: 'Usar a voz' }).click();
+      await page.getByText(/^Ouvindo… fale os itens/).waitFor();
+      await audit(page, 'voz/ouvindo');
+      await say(page, 'dois quilos de arroz, um pacote de café e três leites');
+      await page.getByRole('button', { name: 'Parar de ouvir' }).click();
+      await page.getByRole('form', { name: 'Confira os itens falados' }).waitFor();
+      await audit(page, 'voz/resumo');
+      await page.getByRole('form', { name: 'Confira os itens falados' }).getByRole('button', { name: 'Adicionar' }).click();
+      await page.getByRole('button', { name: 'Desfazer' }).waitFor();
+      await audit(page, 'voz/desfazer');
     });
 
     test('lista compartilhada: painel do dono com link, aviso e tela de quem recebe o link', async ({ page }) => {
