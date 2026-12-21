@@ -66,17 +66,18 @@ password_requirements = ""
 # Limites do GoTrue por IP (5 min). O bloqueio por conta (5 falhas → 15 min)
 # fica no banco (login_attempts), aplicado pela Edge Function login.
 email_sent = 1
-sms_sent = 0
-anonymous_users = 0
+sms_sent = 1  # mínimo aceito no hospedado; SMS e anônimos estão desligados
+anonymous_users = 1  # mínimo aceito no hospedado
 token_refresh = 150
 sign_in_sign_ups = 10
 token_verifications = 30
 
-[auth.sessions]
-# Sessão expira após 30 dias sem uso. ATENÇÃO: no projeto hospedado isto exige
-# plano Pro; no gratuito o front aplica os 30 dias (ver docs/security.md).
-timebox = "0"
-inactivity_timeout = "720h"
+# [auth.sessions] exige plano Pro no hospedado (o push falha com 402 no gratuito).
+# No gratuito o front aplica os 30 dias sem uso (ver docs/security.md). Para o
+# plano Pro, descomente:
+# [auth.sessions]
+# timebox = "0"
+# inactivity_timeout = "720h"
 
 [auth.email]
 # ATENÇÃO: no CLI, "auth.email.enable_signup" LIGA O PROVIDER de e-mail
