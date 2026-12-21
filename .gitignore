@@ -25,3 +25,13 @@ Thumbs.db
 app/dev-dist/
 app/node_modules/.tmp/
 app/dist-e2e/
+# ferramentas de IA/Orkestrai (locais, com caminhos da máquina; não vão ao repositório)
+.orkestrai/
+.agents/
+.claude/
+.cline/
+.cursor/
+.devin/
+.mcp.json
+opencode.json
+AGENTS.md
