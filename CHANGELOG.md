@@ -4,6 +4,19 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 1.0.0 — 20/12/2026 — As 6 partes concluídas
+
+- **Parte 5 concluída: lista por voz.** Toque no microfone e fale os itens
+  ("dois quilos de arroz, um pacote de café"); o app mostra um resumo para
+  conferir e só adiciona quando você confirma, com "Desfazer" por 10
+  segundos. O reconhecimento é do navegador ou do celular; nós não gravamos
+  o áudio.
+- Últimos ajustes da voz: uma pausa entre o nome e a quantidade não troca
+  mais o item; números por extenso no nome ("Café três corações") e
+  "pronto" no nome ("Feijão pronto") ficam como foram ditos.
+- Com isso o sistema tem tudo o que foi planejado: base e segurança, contas,
+  listas, mercados e preços, link compartilhado e voz.
+
 ## V 0.9.2 — 20/12/2026
 
 - Voz entende melhor números: "1.500 gramas", "mil e quinhentos", "um quilo
