@@ -734,8 +734,10 @@ describe('ADV-S11 · re-verificação v0.8.4 (QA-42/43)', () => {
     expect(Date.now() - t0).toBeLessThan(6000);
     expect(screen.getByText(/^Do link anterior:/)).toBeInTheDocument();
     // A op atrasada chega DEPOIS do leave da sessão antiga: aqui é recusada (share_expired). No
-    // servidor de verdade a ordem não é garantida: ela pode ser aplicada com o aviso dizendo
-    // "descartada" (QA-47, informativo).
+    // servidor de verdade a ordem não é garantida: por isso o aviso diz "pode não ter sido enviada"
+    // e não "descartada" (QA-47).
+    expect(screen.getByText(/^Do link anterior:/)).toHaveTextContent('A alteração que ainda estava sendo enviada pode não ter sido enviada.');
+    expect(screen.getByText(/^Do link anterior:/)).not.toHaveTextContent('descartada');
     await new Promise((r) => setTimeout(r, 1500));
     expect(itemByName('Ovos')?.checked).toBe(false);
     const session = JSON.parse(localStorage.getItem(SHARE_SESSION_KEY) ?? '{}') as { localId: string };
@@ -743,7 +745,7 @@ describe('ADV-S11 · re-verificação v0.8.4 (QA-42/43)', () => {
     expect(localStorage.getItem(SHOPPER_KEYS.cache) ?? '').not.toContain('Compra do mês');
   }, 20_000);
 
-  it.fails('[QA-46] link novo com a sessão antiga viva: o `leave` da sessão antiga não segura a tela (antes ia em segundo plano)', async () => {
+  it('[QA-46] link novo com a sessão antiga viva: o `leave` da sessão antiga não segura a tela (antes ia em segundo plano)', async () => {
     openLink();
     await accept('Bia');
     const fresh = anaNewLink();

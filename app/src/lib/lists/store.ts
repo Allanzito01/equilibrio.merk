@@ -558,16 +558,31 @@ export class ListsStore {
    * prazo. Durante a janela do rate_limited não força. Devolve quantas alterações sobraram.
    */
   async sendPendingNow(timeoutMs: number = SIGN_OUT_SEND_MS): Promise<number> {
+    this.flushTimedOut = false;
     if (this.queue.length && Date.now() >= this.rateLimitedUntil) {
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let timedOut = false;
       const deadline = new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, timeoutMs);
+        timer = setTimeout(() => {
+          timedOut = true;
+          resolve();
+        }, timeoutMs);
       });
       await Promise.race([this.sync(), deadline]);
       clearTimeout(timer);
+      this.flushTimedOut = timedOut && this.queue.length > 0;
     }
     return this.queue.length;
   }
+
+  /**
+   * QA-47: o último `sendPendingNow` passou do prazo com um envio ainda em andamento — o que sobrou
+   * pode ter chegado ao servidor (não dá para dizer "descartada").
+   */
+  get lastFlushUnconfirmed(): boolean {
+    return this.flushTimedOut;
+  }
+  private flushTimedOut = false;
 
   /**
    * Aplica alterações: confere as regras na hora (mesmas do servidor), mostra o resultado,

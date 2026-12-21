@@ -116,19 +116,29 @@ function ShopperLinks() {
  * QA-43: antes de trocar de link, tenta enviar a fila da sessão anterior (com prazo) e libera a
  * vaga dela. Devolve quantas alterações sobraram (essas são descartadas, com aviso).
  */
-async function flushOldSession(): Promise<number> {
+async function flushOldSession(): Promise<{ lost: number; unconfirmed: boolean }> {
   const queued = storedShopperQueueLength();
   const old = loadShopperSession(); // null se venceu: aí não há para onde enviar
-  if (!old) return queued;
+  if (!old) return { lost: queued, unconfirmed: false };
   let lost = queued;
+  let unconfirmed = false;
   if (queued) {
     const quiet = { onExpired: () => undefined, onMeta: () => undefined };
     const previous = new ListsStore(`shopper:${old.localId}`, createShopperBackend(old.token, quiet), undefined, { keys: SHOPPER_KEYS });
     lost = await previous.sendPendingNow().catch(() => previous.pendingCount);
+    unconfirmed = previous.lastFlushUnconfirmed; // QA-47: passou do prazo com o envio no ar
     previous.discard();
   }
-  await leaveShare(old.token).catch(() => undefined);
-  return lost;
+  // QA-46: o leave só libera a vaga; não segura a tela nova.
+  void leaveShare(old.token).catch(() => undefined);
+  return { lost, unconfirmed };
+}
+
+/** QA-47: envio da fila antiga sem resposta no prazo — pode ter chegado, pode não ter. */
+function unconfirmedText(n: number): string {
+  return n === 1
+    ? 'A alteração que ainda estava sendo enviada pode não ter sido enviada. Confira a lista anterior, se ainda tiver o link.'
+    : `As ${n} alterações que ainda estavam sendo enviadas podem não ter sido enviadas. Confira a lista anterior, se ainda tiver o link.`;
 }
 
 /* ---------- aviso-comprador-link (Avisos §5, texto exato) ---------- */
@@ -157,13 +167,13 @@ function ShopperNotice({ code, onDone }: { code: string; onDone: (p: Phase) => v
       // Um link novo substitui a sessão anterior deste aparelho (a vaga dela é liberada).
       // QA-43: antes, tenta enviar o que ficou na fila do link anterior; o que sobrar é avisado.
       setBusy(true);
-      const lost = await flushOldSession();
+      const { lost, unconfirmed } = await flushOldSession();
       setBusy(false);
       clearShopperStorage();
       const session: ShopperSession = { v: 1, token: result.data.sessionToken, expiresAt: result.data.expiresAt, localId: newId(), nickname: nick || null };
       saveShopperSession(session);
       forgetShareCode();
-      onDone({ kind: 'list', session, ...(lost ? { notice: `Do link anterior: ${discardedText(lost)}`.trim() } : {}) });
+      onDone({ kind: 'list', session, ...(lost ? { notice: `Do link anterior: ${unconfirmed ? unconfirmedText(lost) : discardedText(lost)}`.trim() } : {}) });
       return;
     }
     if (result.kind === 'network') {
