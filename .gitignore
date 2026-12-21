@@ -35,3 +35,4 @@ app/dist-e2e/
 .mcp.json
 opencode.json
 AGENTS.md
+.wrangler/

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="t">
+  <title id="t">equilibrio.merk — opção B1: sacola de compras com check</title>
+  <rect width="512" height="512" rx="112" fill="#17703c"/>
+  <!-- símbolo a 88%, dentro da zona segura do maskable (círculo de 40%) -->
+  <g transform="translate(256 256) scale(0.88) translate(-256 -290)">
+  <!-- alça -->
+  <path d="M196 204v-34a60 60 0 0 1 120 0v34" fill="none" stroke="#ffffff" stroke-width="32" stroke-linecap="round"/>
+  <!-- corpo da sacola -->
+  <path d="M146 196h220c10 0 18 8 19 18l14 180c1 13-9 24-22 24H135c-13 0-23-11-22-24l14-180c1-10 9-18 19-18z" fill="#ffffff"/>
+  <!-- furos da alça -->
+  <circle cx="196" cy="236" r="12" fill="#125a30"/>
+  <circle cx="316" cy="236" r="12" fill="#125a30"/>
+  <!-- check -->
+  <path d="M190 322l46 44 88-94" fill="none" stroke="#17703c" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>
