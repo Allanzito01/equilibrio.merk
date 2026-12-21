@@ -4,6 +4,16 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 0.9.0 — 20/12/2026 — Parte 4 concluída
+
+- **Link compartilhado da lista:** o dono gera um link (vale 7 dias ou até
+  finalizar a compra) e quem recebe vê e altera a lista sem criar conta, com
+  apelido opcional. As alterações aparecem marcadas para o dono, que pode
+  cancelar o link a qualquer momento.
+- Revisão de segurança concluída e liberada; último ajuste: abrir um segundo
+  link troca a tela na hora, e o aviso de alteração não confirmada ficou
+  mais preciso.
+
 ## V 0.8.4 — 20/12/2026
 
 - Link compartilhado: aberto com "/" a mais no endereço, o código também
