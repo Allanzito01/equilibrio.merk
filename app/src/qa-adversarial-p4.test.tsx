@@ -41,6 +41,8 @@ type Sent = { url: string; init: RequestInit; body: Record<string, unknown> };
 const sent: Sent[] = [];
 /** Resposta especial para um corpo (ex.: 400 fora do envelope); undefined = função simulada. */
 let hook: ((body: Record<string, unknown>) => Response | undefined) | null = null;
+/** Atraso (ms) por ação da função share, para simular servidor lento (re-verificação v0.8.4). */
+let slow: Record<string, number> = {};
 const MOCK_DB_KEY = 'equilibrio-merk-mock-db';
 
 function setOnline(value: boolean) {
@@ -62,6 +64,7 @@ beforeEach(() => {
   resetMockDb();
   sent.length = 0;
   hook = null;
+  slow = {};
   consoleText = '';
   for (const m of ['log', 'info', 'warn', 'error', 'debug'] as const) {
     vi.spyOn(console, m).mockImplementation((...args: unknown[]) => {
@@ -71,6 +74,8 @@ beforeEach(() => {
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body)) as Record<string, unknown>;
     sent.push({ url: String(url), init, body });
+    const wait = slow[String(body.action)];
+    if (wait) await new Promise((r) => setTimeout(r, wait));
     const special = hook?.(body);
     if (special) return special;
     const r = await mockShareCall(body);
@@ -644,5 +649,143 @@ describe('ADV-S10 · texto do aviso = Avisos §5', () => {
     const text = (form.textContent ?? '').replace(/\s+/g, ' ');
     for (const l of lines) expect(text).toContain(l);
     expect(within(form).getByRole('button', { name: 'Continuar' })).toBeInTheDocument();
+  });
+});
+
+// ===========================================================================
+// Re-verificação v0.8.4 (card "P4 · QA: re-verificação final"): regressões das correções
+// QA-42 (caminho normalizado) e QA-43 (fila antiga enviada ao abrir um link novo).
+describe('ADV-S11 · re-verificação v0.8.4 (QA-42/43)', () => {
+  /** Link A com 1 alteração na fila (sem internet); `prepare` mexe no link A; cola o link B. */
+  async function queuedThenNewLink(prepare?: () => void) {
+    openLink();
+    await accept('Bia');
+    const oldToken = sessionToken();
+    setOnline(false);
+    await userEvent.click(screen.getByRole('checkbox', { name: /Ovos/ }));
+    await waitFor(() => expect(localStorage.getItem(SHOPPER_KEYS.queue)).toContain('item.update'));
+    prepare?.();
+    const fresh = anaNewLink();
+    window.history.replaceState(null, '', `/compartilhada#c=${fresh.code}`);
+    await act(async () => {
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+    await screen.findByRole('heading', { name: 'Você recebeu uma lista de compras' });
+    setOnline(true);
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Tenho 18 anos ou mais.' }));
+    sent.length = 0;
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+    return { oldToken, fresh };
+  }
+  const withToken = (token: string) => sent.filter((s) => s.body.sessionToken === token).map((s) => s.body.action);
+  const ownerOf = (key: string) => (JSON.parse(localStorage.getItem(key) ?? 'null') as { owner?: string } | null)?.owner;
+
+  it('sessão antiga MORTA no servidor (link cancelado): tenta 1 vez, avisa "1 descartada", não aplica, para de usar o token velho e a sessão nova funciona', async () => {
+    const { oldToken, fresh } = await queuedThenNewLink(() => {
+      setMockSessionUserId(ANA_ID);
+      mockApplyListOps([{ op: 'share.cancel', listId: SAMPLE_LIST_ID } as never]);
+      setMockSessionUserId(null);
+    });
+    await screen.findByRole('heading', { name: 'Outra lista', level: 1 });
+    const alert = screen.getByText(/^Do link anterior:/);
+    expect(alert.textContent).toBe('Do link anterior: A alteração que ainda não tinha sido enviada foi descartada.');
+    expect(itemByName('Ovos')?.checked).toBe(false);
+    expect(withToken(oldToken)).toEqual(['ops', 'leave']);
+    const after = sent.length;
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(sent.slice(after).filter((s) => s.body.sessionToken === oldToken)).toEqual([]);
+    // As chaves do comprador agora são da sessão nova (o store velho não escreve nada depois).
+    const session = JSON.parse(localStorage.getItem(SHARE_SESSION_KEY) ?? '{}') as { token: string; localId: string };
+    expect(session.token).not.toBe(oldToken);
+    for (const key of [SHOPPER_KEYS.cache, SHOPPER_KEYS.queue]) expect([undefined, `shopper:${session.localId}`]).toContain(ownerOf(key));
+    expect(localStorage.getItem(SHOPPER_KEYS.queue) ?? '').not.toContain('item.update');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Adicionar item' }), { target: { value: 'Leite' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Adicionar' }));
+    await waitFor(() => expect(loadDb().lists[ANA_ID]?.items.find((i) => i.listId === fresh.listId && i.name === 'Leite')).toBeTruthy(), { timeout: 4000 });
+  });
+
+  it('sessão antiga VIVA: a alteração vai para a lista antiga (com o apelido), sem aviso, e a vaga antiga é liberada', async () => {
+    const { oldToken } = await queuedThenNewLink();
+    await screen.findByRole('heading', { name: 'Outra lista', level: 1 });
+    expect(itemByName('Ovos')).toMatchObject({ checked: true, shopperNickname: 'Bia' });
+    expect(screen.queryByText(/^Do link anterior:/)).not.toBeInTheDocument();
+    // depois do envio ok, o store velho relê a lista (gravação que o clearShopperStorage apaga em seguida)
+    expect(withToken(oldToken)).toEqual(['ops', 'read', 'leave']);
+    expect(localStorage.getItem(SHOPPER_KEYS.cache) ?? '').not.toContain('Compra do mês');
+    const link = loadDb().shareLinks?.find((l) => l.listId === SAMPLE_LIST_ID);
+    expect(loadDb().shareSessions?.filter((s) => s.linkId === link?.id).map((s) => s.nickname)).toEqual(['Maria']);
+  });
+
+  it('sessão antiga VENCIDA no aparelho: nada é enviado com o token velho e o aviso conta a alteração', async () => {
+    const { oldToken } = await queuedThenNewLink(() => {
+      const s = JSON.parse(localStorage.getItem(SHARE_SESSION_KEY) ?? '{}') as Record<string, unknown>;
+      localStorage.setItem(SHARE_SESSION_KEY, JSON.stringify({ ...s, expiresAt: new Date(Date.now() - 1000).toISOString() }));
+    });
+    await screen.findByRole('heading', { name: 'Outra lista', level: 1 });
+    expect(withToken(oldToken)).toEqual([]);
+    expect(screen.getByText(/^Do link anterior:/)).toHaveTextContent('A alteração que ainda não tinha sido enviada foi descartada.');
+  });
+
+  it('servidor lento (> 3 s) para a fila antiga: a tela segue em ~3 s; o store velho, parado, não escreve nas chaves da sessão nova quando a resposta chega', async () => {
+    const t0 = Date.now();
+    slow = { ops: 3500 };
+    await queuedThenNewLink();
+    await screen.findByRole('heading', { name: 'Outra lista', level: 1 }, { timeout: 6000 });
+    expect(Date.now() - t0).toBeLessThan(6000);
+    expect(screen.getByText(/^Do link anterior:/)).toBeInTheDocument();
+    // A op atrasada chega DEPOIS do leave da sessão antiga: aqui é recusada (share_expired). No
+    // servidor de verdade a ordem não é garantida: ela pode ser aplicada com o aviso dizendo
+    // "descartada" (QA-47, informativo).
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(itemByName('Ovos')?.checked).toBe(false);
+    const session = JSON.parse(localStorage.getItem(SHARE_SESSION_KEY) ?? '{}') as { localId: string };
+    for (const key of [SHOPPER_KEYS.cache, SHOPPER_KEYS.queue]) expect([undefined, `shopper:${session.localId}`]).toContain(ownerOf(key));
+    expect(localStorage.getItem(SHOPPER_KEYS.cache) ?? '').not.toContain('Compra do mês');
+  }, 20_000);
+
+  it.fails('[QA-46] link novo com a sessão antiga viva: o `leave` da sessão antiga não segura a tela (antes ia em segundo plano)', async () => {
+    openLink();
+    await accept('Bia');
+    const fresh = anaNewLink();
+    window.history.replaceState(null, '', `/compartilhada#c=${fresh.code}`);
+    await act(async () => {
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+    await screen.findByRole('heading', { name: 'Você recebeu uma lista de compras' });
+    slow = { leave: 5000 };
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Tenho 18 anos ou mais.' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+    // Com o leave lento (até 15 s no cliente), a lista nova deveria aparecer logo.
+    await screen.findByRole('heading', { name: 'Outra lista', level: 1 }, { timeout: 2000 });
+  }, 20_000);
+
+  it('caminho normalizado: barra(s) no fim, ?busca e hashchange capturam; caminhos parecidos não', () => {
+    const run = (pathname: string, search: string, hash: string) => {
+      forgetShareCode();
+      const replaced: string[] = [];
+      captureShareCode({ pathname, search, hash }, { state: null, replaceState: (_s: unknown, _t: string, url?: string | URL | null) => void replaced.push(String(url)) });
+      return { replaced, code: peekShareCode() };
+    };
+    expect(run('/compartilhada//', '?x=1&y=2', `#c=${SAMPLE_SHARE_CODE}`)).toEqual({ replaced: ['/compartilhada//?x=1&y=2'], code: SAMPLE_SHARE_CODE });
+    expect(run('/compartilhada/', '', `#x=1&c=${SAMPLE_SHARE_CODE}`)).toEqual({ replaced: ['/compartilhada/'], code: SAMPLE_SHARE_CODE });
+    expect(run('/compartilhada/', '?c=outro', `#c=curto`)).toEqual({ replaced: ['/compartilhada/?c=outro'], code: '' });
+    for (const other of ['/compartilhadas', '/compartilhada-x/', '/lista/', '/', '/x/compartilhada']) {
+      expect(run(other, '', `#c=${SAMPLE_SHARE_CODE}`), other).toEqual({ replaced: [], code: null });
+    }
+    // código só na busca (não é o formato do link): não é lido nem apagado
+    expect(run('/compartilhada', `?c=${SAMPLE_SHARE_CODE}`, '')).toEqual({ replaced: [], code: null });
+  });
+
+  it('hashchange com a tela aberta em /compartilhada/?x=1: o código novo sai da barra e o aviso abre', async () => {
+    window.history.replaceState(null, '', '/compartilhada/?x=1');
+    renderApp('/compartilhada/?x=1');
+    await screen.findByText('Para abrir uma lista compartilhada, use o link que você recebeu.');
+    window.history.replaceState(null, '', `/compartilhada/?x=1#c=${SAMPLE_SHARE_CODE}`);
+    await act(async () => {
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+    expect(await screen.findByRole('heading', { name: 'Você recebeu uma lista de compras' })).toBeInTheDocument();
+    expect(window.location.href).not.toContain(SAMPLE_SHARE_CODE);
+    expect(window.location.search).toBe('?x=1');
   });
 });
