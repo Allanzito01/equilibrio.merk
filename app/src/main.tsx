@@ -4,6 +4,7 @@ import { App } from './App';
 import { AuthProvider } from './components/AuthProvider';
 import { RouterProvider } from './lib/router';
 import { captureShareCode } from './lib/share/session';
+import './lib/pwa/install'; // ouve o beforeinstallprompt desde o início (botão "Instalar app")
 import './styles/tokens.css';
 import './styles/base.css';
 import './styles/components.css';

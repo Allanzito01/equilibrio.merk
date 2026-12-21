@@ -1,8 +1,17 @@
 import { formatVersion, APP_VERSION } from '../lib/version';
-import { IconHeart } from './Icon';
+import { IconGitHub, IconHeart, IconLinkedIn, IconWhatsApp } from './Icon';
 
 export const AUTHOR_NAME = 'AllanZito';
 export const AUTHOR_URL = 'https://www.linkedin.com/in/allan-melo-684158b8/';
+export const WHATSAPP_URL = 'https://wa.me/5521965087659';
+export const GITHUB_URL = 'https://github.com/Allanzito01';
+
+/** Contatos do desenvolvedor no rodapé (ícones próprios; a CSP não deixa carregar de fora). */
+const CONTACTS = [
+  { href: WHATSAPP_URL, label: 'WhatsApp do desenvolvedor (abre em nova aba)', Icon: IconWhatsApp },
+  { href: GITHUB_URL, label: 'GitHub do desenvolvedor (abre em nova aba)', Icon: IconGitHub },
+  { href: AUTHOR_URL, label: 'LinkedIn do desenvolvedor (abre em nova aba)', Icon: IconLinkedIn },
+] as const;
 
 export interface CreditFooterProps {
   version?: string;
@@ -31,6 +40,13 @@ export function CreditFooter({ version = APP_VERSION, year = new Date().getFullY
           <a className="credit-footer__link" href={AUTHOR_URL} target="_blank" rel="noopener noreferrer">
             {AUTHOR_NAME}
           </a>
+          <span className="credit-footer__social">
+            {CONTACTS.map(({ href, label, Icon }) => (
+              <a key={label} className="credit-footer__icon" href={href} target="_blank" rel="noopener noreferrer" aria-label={label}>
+                <Icon width={18} height={18} />
+              </a>
+            ))}
+          </span>
         </span>
       </p>
     </footer>

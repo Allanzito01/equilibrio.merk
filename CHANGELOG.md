@@ -4,6 +4,14 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 1.1.0 — 21/12/2026 — Contatos e botão Instalar
+
+- **Contatos no rodapé:** ícones do WhatsApp, do GitHub e do LinkedIn ao lado
+  do nome do desenvolvedor.
+- **Botão "Instalar app":** no Android/Chrome instala com um toque; no iPhone
+  mostra o caminho (Compartilhar → Adicionar à Tela de Início). Some quando o
+  app já está instalado.
+
 ## V 1.0.1 — 21/12/2026 — Logo novo
 
 - **Logo novo:** uma sacola de compras com o "e" de equilibrio. Aparece na

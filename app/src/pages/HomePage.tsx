@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Alert } from '../components/Alert';
+import { InstallButton } from '../components/InstallButton';
 import { Button } from '../components/Button';
 import { Field } from '../components/Field';
 import { Header } from '../components/Header';
@@ -58,6 +59,7 @@ export function HomePage() {
         <Link className="btn btn--secondary btn--block" to={PATHS.contact}>
           Fale com o administrador
         </Link>
+        <InstallButton quiet />
         <SignOutButton />
       </div>
     </PageLayout>

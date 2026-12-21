@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Alert } from '../../components/Alert';
 import { BrandBlock } from '../../components/BrandBlock';
+import { InstallButton } from '../../components/InstallButton';
 import { Button } from '../../components/Button';
 import { Captcha } from '../../components/Captcha';
 import { Field } from '../../components/Field';
@@ -100,6 +101,7 @@ export function LoginPage() {
             Registre-se
           </Link>
         </form>
+        <InstallButton />
         <p className="login__help center">
           <Link to={PATHS.contact}>Fale com o administrador</Link>
         </p>

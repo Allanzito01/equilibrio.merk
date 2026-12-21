@@ -67,6 +67,15 @@ app/
   src/styles/       tokens.css (design tokens), base, components, pages, screens, lists, credit-footer
 ```
 
+**Rodapé e "Instalar app":**
+- **Rodapé (`CreditFooter`):** ao lado de "AllanZito" (link do LinkedIn) ficam três ícones SVG próprios, sem CDN por causa da CSP: WhatsApp (`wa.me`), GitHub e LinkedIn. Cada um abre em nova aba (`noopener noreferrer`), tem `aria-label` "… do desenvolvedor (abre em nova aba)", usa a cor AA do link e tem alvo de 44 px no celular.
+- **Instalar app (`lib/pwa/install.ts` + `InstallButton`):**
+  - O `main.tsx` importa o módulo cedo para guardar o `beforeinstallprompt`.
+  - Com o evento (Chrome, Edge, Android), o botão chama `prompt()` e some quando a pessoa aceita ou quando chega o `appinstalled`.
+  - No iPhone e no iPad, o botão abre a ajuda "Toque em Compartilhar ⬆️ e depois em Adicionar à Tela de Início."
+  - Com o app já instalado (`display-mode: standalone` ou `navigator.standalone`), não aparece nada.
+  - O botão fica no login, abaixo do formulário, e discreto no fim do menu da tela inicial.
+
 **Logo (B2, sacola com o "e"):** a fonte é `app/src/assets/logo-b2.svg` (igual a
 `docs/design/logo/opcao-b2.svg`). O `npm run icons` gera os PNG do PWA a partir dele: 192 e 512 com
 cantos arredondados, e o maskable 512 e o apple-touch com fundo cheio, com o símbolo dentro da zona

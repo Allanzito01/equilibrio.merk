@@ -86,6 +86,43 @@
   outline-offset: 2px;
 }
 
+/* Contatos (WhatsApp, GitHub, LinkedIn): mesma cor do link (AA); alvo de toque de 44 px no celular. */
+.credit-footer__by {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+}
+
+.credit-footer__social {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 4px;
+}
+
+.credit-footer__icon {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: #86efac;
+  transition: all 0.3s ease;
+}
+
+.credit-footer__icon:hover,
+.credit-footer__icon:focus-visible {
+  color: #ffffff;
+  background: rgba(74, 222, 128, 0.1);
+}
+
+.credit-footer__icon:focus-visible {
+  outline: 2px solid #86efac;
+  outline-offset: 2px;
+}
+
 @keyframes heartBeat {
   0%,
   100% {
@@ -120,5 +157,10 @@
 
   .credit-footer__divider {
     display: none;
+  }
+
+  .credit-footer__icon {
+    width: 44px;
+    height: 44px;
   }
 }

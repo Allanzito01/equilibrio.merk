@@ -170,3 +170,25 @@
   border: 2px dashed var(--border);
   border-radius: var(--radius-lg);
 }
+
+/* Botão "Instalar app" (login e menu do app logado) */
+.install {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.install-btn__icon {
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-right: var(--space-2);
+  vertical-align: -0.2em;
+}
+
+.install__help {
+  margin: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
