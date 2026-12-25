@@ -4,6 +4,17 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 1.2.0 — 25/12/2026 — Compra no mercado e extrato de cupom
+
+- **Editar no mercado:** o formulário cabe na tela do celular, o cursor já vai
+  para o preço e dá para **falar o valor** no microfone ("doze e noventa").
+- **"Marcar como pego?"** aparece depois de pôr o preço num item.
+- **Pegos no fim:** o que falta pegar fica sempre em cima, também dentro de cada
+  sublista.
+- **Extrato com cara de cupom de mercado** (impressora térmica), com botão
+  **Compartilhar** (WhatsApp e outros apps) e **"Ver extrato"** nas compras antigas.
+- Banco preparado para os grupos automáticos (próxima versão).
+
 ## V 1.1.1 — 21/12/2026 — Segurança das chaves
 
 - **Segurança:** as funções do servidor passam a usar as chaves novas do
