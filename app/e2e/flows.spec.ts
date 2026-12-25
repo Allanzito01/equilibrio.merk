@@ -235,6 +235,9 @@ async function editItem(page: Page, name: string, fields: { quantity?: string; u
   if (fields.price) await form.getByLabel('Preço por unidade (R$)').fill(fields.price);
   await form.getByRole('button', { name: 'Salvar item' }).click();
   await expect(form).toHaveCount(0);
+  // Preço salvo num item não pego: "Marcar como pego?" — estes fluxos não marcam.
+  const ask = page.getByRole('alertdialog');
+  if (await ask.count()) await ask.getByRole('button', { name: 'Agora não' }).click();
 }
 
 async function setLimit(page: Page, value: string) {
@@ -375,6 +378,7 @@ test('mercados: último preço na lista → comparar mercados → "Usar" → sug
   await editor.getByRole('button', { name: /Usar o último preço/ }).click();
   await expect(editor.getByLabel('Preço por unidade (R$)')).toHaveValue('3,99');
   await editor.getByRole('button', { name: 'Salvar item' }).click();
+  await page.getByRole('alertdialog', { name: 'Marcar Esponja como pego?' }).getByRole('button', { name: 'Agora não' }).click();
   await expect(page.getByTestId('estimate-note')).toHaveCount(0);
 
   // Sugestão: "toma" → Tomate (kg), escolhido pelo teclado.
@@ -500,4 +504,56 @@ test('lista por voz (simulada): aviso → falar → resumo → adicionar → apa
   await expect(page.getByRole('checkbox', { name: /Queijo/ })).toHaveCount(0, { timeout: 15_000 });
   expect(problems).toEqual([]);
   expect(buyerProblems).toEqual([]);
+});
+
+/* ===== Compra no mercado: editar o item no celular ===== */
+
+test('no mercado (360×640): editor cabe na tela, foco no preço, "Marcar como pego?" e pegos no fim', async ({ page }) => {
+  const problems = collectProblems(page);
+  await skipCookieNotice(page);
+  await page.setViewportSize({ width: 360, height: 640 });
+  await loginOk(page, 'ana', PASS);
+  await page.getByRole('list', { name: 'Minhas listas' }).getByRole('link', { name: /Compra do mês/ }).click();
+  const limpeza = page.getByRole('region', { name: 'Sublista Limpeza' });
+  const names = () => limpeza.locator('.item__name bdi').allTextContents();
+  expect(await names()).toEqual(['Detergente 500 ml', 'Esponja', 'Sabão líquido 3 L']);
+
+  // a barra fixa do total fica no fim da tela: traz a linha para o meio antes de tocar
+  const edit = page.getByRole('button', { name: 'Editar Esponja' });
+  await edit.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await edit.click();
+  const dialog = page.getByRole('dialog', { name: 'Editar Esponja' });
+  const price = dialog.getByLabel('Preço por unidade (R$)');
+  await expect(price).toBeFocused();
+  await expect(price).toHaveAttribute('inputmode', 'decimal');
+  // Botões de ação sempre visíveis: inteiros dentro da janela, mesmo com o formulário rolável.
+  const save = dialog.getByRole('button', { name: 'Salvar item' });
+  const remove = dialog.getByRole('button', { name: 'Apagar item' });
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await expect(remove).toBeInViewport({ ratio: 1 });
+  const box = await dialog.boundingBox();
+  expect(box && box.y >= 0 && box.y + box.height <= 640).toBe(true);
+  // Campo em foco no topo do formulário continua visível, e os botões também.
+  await dialog.getByLabel('Nome').focus();
+  await expect(dialog.getByLabel('Nome')).toBeInViewport();
+  await expect(save).toBeInViewport({ ratio: 1 });
+
+  // Teclado aberto: a área visível encolhe (simulado) e a folha acompanha.
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await price.focus();
+  await expect(price).toBeInViewport();
+
+  await price.fill('3,49');
+  await save.click();
+  const ask = page.getByRole('alertdialog', { name: 'Marcar Esponja como pego?' });
+  await expect(ask.getByRole('button', { name: 'Sim, marcar' })).toBeFocused();
+  await ask.getByRole('button', { name: 'Sim, marcar' }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(page.getByRole('checkbox', { name: /Esponja/ })).toBeChecked();
+  await expect(page.getByRole('checkbox', { name: /Esponja/ })).toBeFocused();
+  // pegos no fim, na ordem original
+  await expect.poll(names).toEqual(['Detergente 500 ml', 'Sabão líquido 3 L', 'Esponja']);
+  await expect(page.getByText(/Esponja.*marcado como pego; foi para o fim da lista\./)).toBeAttached();
+  expect(problems).toEqual([]);
 });

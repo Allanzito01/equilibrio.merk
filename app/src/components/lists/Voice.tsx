@@ -20,6 +20,27 @@ function microphoneNotice(): { title: string; body: string } {
   return title ? { title, body: rest.join('\n').trim() } : { title: 'Antes de usar a voz', body: text };
 }
 
+/** O mesmo aviso de primeiro uso (texto exato), para outros microfones da tela (ex.: o do preço). */
+export function MicNotice({ onAccept, onDecline }: { onAccept: () => void; onDecline: () => void }) {
+  const notice = microphoneNotice();
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => title.current?.focus(), []);
+  return (
+    <section className="card stack-sm voice-notice" aria-labelledby="price-voice-notice-title">
+      <h3 className="voice-notice__title" id="price-voice-notice-title" tabIndex={-1} ref={title}>
+        {notice.title}
+      </h3>
+      <Markdown source={notice.body} />
+      <div className="voice__actions">
+        <Button onClick={onAccept}>Usar a voz</Button>
+        <Button variant="secondary" onClick={onDecline}>
+          Agora não
+        </Button>
+      </div>
+    </section>
+  );
+}
+
 /** D2: botão de microfone ao lado de "Adicionar item" (some sem suporte). */
 export function MicButton({ voice }: { voice: VoiceState }) {
   const { supported, phase, onMic, bindMic } = voice;

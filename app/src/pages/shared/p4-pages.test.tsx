@@ -60,7 +60,8 @@ describe('dono: marcas e painel Compartilhar', () => {
     renderApp(listPath(L), { profile: ANA, lists: new FakeListsBackend(ownerSnapshot()) });
     await screen.findByRole('heading', { name: 'Mercado', level: 1 });
     const marks = screen.getAllByTestId('shopper-mark').map((m) => m.textContent);
-    expect(marks).toEqual(['alterado por Maria', 'alterado pelo comprador']);
+    // O item pego (Maria) fica embaixo dos não pegos.
+    expect(marks).toEqual(['alterado pelo comprador', 'alterado por Maria']);
   });
 
   it('gera o link (só uma vez na tela, nunca no aparelho), mostra aparelhos, e cancela com confirmação', async () => {
@@ -282,7 +283,8 @@ describe('QA-39/QA-40: nomes isolados e limpos', () => {
       items: lists.snapshot.items.map((i) => (i.id === id(2) ? { ...i, name: 'Arroz\u202e 5kg', shopperNickname: 'Ana\u061cMaria' } : i)),
     };
     renderApp(listPath(L), { profile: ANA, lists });
-    const [mark] = await screen.findAllByTestId('shopper-mark');
+    await screen.findAllByTestId('shopper-mark');
+    const mark = screen.getByRole('checkbox', { name: /Arroz/ }).closest('li')?.querySelector<HTMLElement>('[data-testid="shopper-mark"]');
     if (!mark) throw new Error('sem marca');
     expect(mark.querySelector('bdi')?.textContent).toBe('Ana\u061cMaria');
     expect(mark.textContent).toBe('alterado por Ana\u061cMaria');

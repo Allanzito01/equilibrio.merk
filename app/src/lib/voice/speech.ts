@@ -48,6 +48,8 @@ export interface ListenHandlers {
   onInterim: (text: string) => void;
   /** Fim da escuta: as frases finais (cada pausa é um pedaço) ou o erro do navegador. */
   onEnd: (finals: string[], error: string | null) => void;
+  /** Para na primeira frase final (ex.: um preço só). */
+  stopOnFinal?: boolean;
 }
 
 /** Uma escuta. `stop()` encerra e entrega o que foi entendido; `abort()` descarta. */
@@ -91,6 +93,7 @@ export function listen(handlers: ListenHandlers): Listening | null {
       const text = result?.[0]?.transcript ?? '';
       if (result?.isFinal) {
         if (text.trim()) finals.push(text);
+        if (text.trim() && handlers.stopOnFinal) rec.stop();
       } else {
         interim += text;
       }

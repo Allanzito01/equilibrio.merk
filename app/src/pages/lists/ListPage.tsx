@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Alert } from '../../components/Alert';
 import { Button } from '../../components/Button';
 import { Checkbox } from '../../components/Checkbox';
@@ -9,6 +9,9 @@ import { IconError } from '../../components/Icon';
 import { ItemNameCombobox } from '../../components/lists/ItemNameCombobox';
 import { SyncStatus } from '../../components/lists/SyncStatus';
 import { PageLayout } from '../../components/PageLayout';
+import { Sheet } from '../../components/Sheet';
+import { PickDialog } from '../../components/lists/PickDialog';
+import { PriceMic } from '../../components/lists/PriceMic';
 import { SelectField } from '../../components/SelectField';
 import { TotalFooter } from '../../components/TotalFooter';
 import { comparePath, PATHS, purchasePath } from '../../lib/access';
@@ -471,11 +474,16 @@ function NewSection({ listId, mutate }: { listId: string; mutate: Mutate }) {
 
 /* ---------- itens ---------- */
 
+/** Não pegos em cima, pegos embaixo; a ordem original fica dentro de cada bloco. */
+function pickedLast(items: readonly ListItem[]): ListItem[] {
+  return [...items.filter((i) => !i.checked), ...items.filter((i) => i.checked)];
+}
+
 function ItemList({ items, sections, mutate }: { items: ListItem[]; sections: ListSection[]; mutate: Mutate }) {
   if (!items.length) return null;
   return (
     <ul className="sublist__items">
-      {items.map((item) => (
+      {pickedLast(items).map((item) => (
         <ItemRow key={item.id} item={item} sections={sections} mutate={mutate} />
       ))}
     </ul>
@@ -491,16 +499,43 @@ function describe(item: ListItem, last: LastPrice | null): string {
 
 function ItemRow({ item, sections, mutate }: { item: ListItem; sections: ListSection[]; mutate: Mutate }) {
   const [editing, setEditing] = useState(false);
+  const [askPick, setAskPick] = useState(false);
   const prices = useContext(PriceContext);
   const owner = useContext(ModeContext) === 'owner';
   const last = item.priceCents === null ? lastPriceFor(prices.index, item, prices.marketId) : null;
   const mark = owner ? shopperMark(item) : null;
+  const checkId = useId();
+  const editButton = useRef<HTMLButtonElement>(null);
+  // Ao marcar/desmarcar, o item muda de lugar (pegos no fim): o foco continua na caixa dele.
+  const keepFocus = useRef(false);
+  useEffect(() => {
+    if (!keepFocus.current) return;
+    keepFocus.current = false;
+    document.getElementById(checkId)?.focus();
+  }, [item.checked, checkId]);
+
+  const setChecked = (checked: boolean) => {
+    keepFocus.current = true;
+    const name = isolate(item.name);
+    mutate(
+      [{ op: 'item.update', id: item.id, checked }],
+      checked ? `"${name}" marcado como pego; foi para o fim da lista.` : `"${name}" desmarcado; voltou para os itens a pegar.`,
+    );
+  };
+
+  const closeEditor = (priceSaved: boolean) => {
+    setEditing(false);
+    if (priceSaved && !item.checked) setAskPick(true); // "Marcar como pego?" só se ainda não pego
+    else editButton.current?.focus();
+  };
+
   return (
     <li className={item.checked ? 'item item--picked' : 'item'}>
       <Checkbox
+        id={checkId}
         className="item__check"
         checked={item.checked}
-        onChange={(e) => mutate([{ op: 'item.update', id: item.id, checked: e.target.checked }])}
+        onChange={(e) => setChecked(e.target.checked)}
         label={
           <span className="item__name">
             <bdi>{item.name}</bdi>
@@ -525,22 +560,55 @@ function ItemRow({ item, sections, mutate }: { item: ListItem; sections: ListSec
       />
       <div className="item__side">
         <span className="item__price">{item.priceCents === null ? '—' : formatBRL(lineCents(item.quantity, item.priceCents))}</span>
-        <Button
-          variant="ghost"
-          className="item__edit"
+        <button
+          ref={editButton}
+          type="button"
+          className="btn btn--ghost item__edit"
+          aria-haspopup="dialog"
           aria-expanded={editing}
-          aria-label={`${editing ? 'Fechar' : 'Editar'} ${item.name}`}
-          onClick={() => setEditing((v) => !v)}
+          aria-label={`Editar ${item.name}`}
+          onClick={() => setEditing(true)}
         >
-          {editing ? 'Fechar' : 'Editar'}
-        </Button>
+          Editar
+        </button>
       </div>
-      {editing && <ItemEditor item={item} sections={sections} mutate={mutate} onClose={() => setEditing(false)} />}
+      {editing && <ItemEditor item={item} sections={sections} mutate={mutate} onClose={closeEditor} />}
+      {askPick && (
+        <PickDialog
+          name={item.name}
+          onYes={() => {
+            setAskPick(false);
+            setChecked(true);
+          }}
+          onNo={() => {
+            setAskPick(false);
+            document.getElementById(checkId)?.focus();
+          }}
+        />
+      )}
     </li>
   );
 }
 
-function ItemEditor({ item, sections, mutate, onClose }: { item: ListItem; sections: ListSection[]; mutate: Mutate; onClose: () => void }) {
+function ItemEditor({
+  item,
+  sections,
+  mutate,
+  onClose,
+}: {
+  item: ListItem;
+  sections: ListSection[];
+  mutate: Mutate;
+  /** priceSaved: salvou um preço diferente do que tinha (pergunta "Marcar como pego?"). */
+  onClose: (priceSaved: boolean) => void;
+}) {
+  const titleId = useId();
+  const priceInput = useRef<HTMLInputElement>(null);
+  // No mercado, o que se muda é o preço: o campo já abre com foco e o valor selecionado.
+  useEffect(() => {
+    priceInput.current?.focus();
+    priceInput.current?.select();
+  }, []);
   const [name, setName] = useState(item.name);
   const [quantity, setQuantity] = useState(formatQuantity(item.quantity));
   const [unit, setUnit] = useState<Unit>(item.unit);
@@ -582,11 +650,21 @@ function ItemEditor({ item, sections, mutate, onClose }: { item: ListItem; secti
       [{ op: 'item.update', id: item.id, name: cleanName(name), quantity: q, unit, priceCents: p, sectionId: sectionId || null }],
       'Item salvo.',
     );
-    if (ok) onClose();
+    if (ok) onClose(p !== null && p !== item.priceCents);
   };
 
   return (
-    <form className="item__editor stack-sm" onSubmit={onSubmit} noValidate aria-label={`Editar o item ${item.name}`}>
+    <Sheet labelledBy={titleId} onClose={() => onClose(false)}>
+    <form className="item__editor sheet__form" onSubmit={onSubmit} noValidate aria-label={`Editar o item ${item.name}`}>
+      <div className="sheet__header">
+        <h2 className="sheet__title" id={titleId}>
+          Editar <bdi>{item.name}</bdi>
+        </h2>
+        <Button variant="ghost" className="sheet__close" aria-label={`Fechar ${item.name}`} onClick={() => onClose(false)}>
+          Fechar
+        </Button>
+      </div>
+      <div className="sheet__body stack-sm">
       <Field label="Nome" value={name} maxLength={ITEM_NAME_MAX * 2} onChange={(e) => setName(e.target.value)} error={errors.name} />
       <div className="item__editor-row">
         <Field
@@ -606,15 +684,21 @@ function ItemEditor({ item, sections, mutate, onClose }: { item: ListItem; secti
           options={UNIT_OPTIONS}
         />
       </div>
-      <Field
-        label="Preço por unidade (R$)"
-        hint={DECIMAL_UNITS.has(unit) ? `Preço de 1 ${UNIT_LABEL[unit]}.` : undefined}
-        inputMode="decimal"
-        placeholder="Ex.: 12,99"
-        value={price}
-        onChange={(e) => setPrice(e.target.value)}
-        error={errors.price}
-      />
+      <div className="price-row">
+        <Field
+          className="price-row__field"
+          inputRef={priceInput}
+          label="Preço por unidade (R$)"
+          hint={DECIMAL_UNITS.has(unit) ? `Preço de 1 ${UNIT_LABEL[unit]}.` : undefined}
+          inputMode="decimal"
+          autoComplete="off"
+          placeholder="Ex.: 12,99"
+          value={price}
+          onChange={(e) => setPrice(e.target.value)}
+          error={errors.price}
+        />
+        <PriceMic itemName={item.name} onValue={setPrice} />
+      </div>
       {last && use && <LastPriceBox last={last} use={use} notice={unitNotice} staleSince={prices.staleSince} onUse={onUse} />}
       {sections.length > 0 && (
         <SelectField
@@ -624,18 +708,22 @@ function ItemEditor({ item, sections, mutate, onClose }: { item: ListItem; secti
           options={[{ value: NO_SECTION, label: 'Sem sublista' }, ...sections.map((s) => ({ value: s.id, label: s.name }))]}
         />
       )}
-      <Button type="submit" block>
-        Salvar item
-      </Button>
-      <Button
-        variant="ghost"
-        className="btn--ghost-danger"
-        block
-        onClick={() => mutate([{ op: 'item.delete', id: item.id }], `"${isolate(item.name)}" foi para a lixeira.`)}
-      >
-        Apagar item
-      </Button>
+      </div>
+      <div className="sheet__footer">
+        <Button type="submit" block>
+          Salvar item
+        </Button>
+        <Button
+          variant="ghost"
+          className="btn--ghost-danger"
+          block
+          onClick={() => mutate([{ op: 'item.delete', id: item.id }], `"${isolate(item.name)}" foi para a lixeira.`)}
+        >
+          Apagar item
+        </Button>
+      </div>
     </form>
+    </Sheet>
   );
 }
 

@@ -441,3 +441,11 @@ Contrato final: `docs/api.md`. Códigos de erro → textos simples em `src/lib/e
   `login`/`register` (renovado a cada tentativa, pois vale uma vez). Para ligar (decisão do dono):
   chave pública no build, segredo no Supabase (Auth > Captcha) e `CAPTCHA_ENABLED=true` nas Edge
   Functions. Ao ligar, conferir a tela no celular e o console (CSP) com a chave real.
+
+## Compra no mercado: editar o item
+
+- **Editar** abre uma folha (`components/Sheet.tsx`, `role="dialog"`) que cabe a partir de 320×568. Ela usa `max-height: 100dvh`, ou a altura do `visualViewport` quando o teclado abre (`--sheet-vh`). O conteúdo rola por dentro e **Salvar/Apagar** ficam num rodapé fixo. O campo que recebe foco rola para a vista (`scrollIntoView`). O foco fica preso na folha, e Esc ou o fundo fecham sem salvar.
+- O campo de **preço** abre com foco e com o valor selecionado (`inputmode="decimal"`).
+- **🎤 no preço** (`components/lists/PriceMic.tsx`) usa `lib/voice/speech.ts` com `stopOnFinal` e o mesmo aviso de primeiro uso da lista por voz. A fala passa por `parsePriceBRL` (`lib/voice/price.ts`, função pura) e só preenche o campo: nada é salvo nem gravado. Sem suporte a voz, o botão não aparece. Erro de permissão mostra uma mensagem amigável.
+- Ao salvar um preço novo num item **não pego**, aparece "Marcar *Arroz* como pego?" (`PickDialog`, `role="alertdialog"`), com foco em **Sim, marcar**. Esc vale como **Agora não**, e o foco volta para a caixa do item. Item já pego não pergunta.
+- **Ordem:** em cada sublista e na parte sem sublista, os não pegos ficam em cima e os pegos embaixo, cada bloco na ordem original. Ao marcar, o item muda de lugar, a mudança é anunciada no `role="status"` e o foco continua na caixa dele. Vale também para quem recebeu o link, porque a tela é a mesma (`ListScreen`).

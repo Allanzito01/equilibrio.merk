@@ -188,8 +188,14 @@
 
 .item__editor-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: var(--space-3);
+}
+
+.item__editor-row > *,
+.item__editor-row .field__select {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .field__select {
@@ -534,4 +540,121 @@
   border-radius: var(--radius);
   background: var(--surface-2);
   font-weight: 600;
+}
+
+/* ---------- Editar item no mercado: folha que cabe na tela (320×568 em diante) ---------- */
+.sheet-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.sheet {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 34rem;
+  /* teclado aberto: a área visível (visualViewport) manda; senão, 100dvh */
+  max-height: min(100dvh, var(--sheet-vh, 100dvh));
+  background: var(--surface);
+  color: var(--text);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.3);
+  overflow: hidden;
+}
+
+@supports not (height: 100dvh) {
+  .sheet {
+    max-height: min(100vh, var(--sheet-vh, 100vh));
+  }
+}
+
+.sheet__form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 auto;
+  padding: 0;
+}
+
+.sheet__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.sheet__title {
+  margin: 0;
+  font-size: var(--font-size-lg, 1.125rem);
+  overflow-wrap: anywhere;
+}
+
+.sheet__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-3) var(--space-4);
+}
+
+/* Salvar/Apagar sempre visíveis, fora da rolagem */
+.sheet__footer {
+  flex: 0 0 auto;
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.sheet--small .sheet__body {
+  padding-top: var(--space-4);
+}
+
+@media (min-width: 40rem) {
+  .sheet-layer {
+    align-items: center;
+  }
+  .sheet {
+    border-radius: var(--radius-lg);
+    max-height: min(90dvh, var(--sheet-vh, 90dvh));
+  }
+}
+
+/* Preço + 🎤 */
+.price-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--space-2);
+  align-items: end;
+}
+
+.price-row__field {
+  min-width: 0;
+}
+
+.price-row .price-mic {
+  margin-bottom: 0;
+}
+
+.price-mic__status:empty {
+  display: none;
+}
+
+.price-row .price-mic__status,
+.price-row .price-mic__notice {
+  grid-column: 1 / -1;
 }
