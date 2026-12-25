@@ -289,7 +289,7 @@ test('listas: criar → sublista → itens → marcar → limite muda de cor →
   await expect(page.getByRole('radio', { name: 'Reaproveitar a lista' })).toBeChecked();
   await page.getByRole('button', { name: 'Confirmar e finalizar' }).click();
   await expect(page).toHaveURL(/\/compra\?id=/);
-  await expect(page.getByText('Total R$ 108,88')).toBeVisible();
+  await expect(page.getByRole('article', { name: /Extrato da compra/ })).toContainText('TOTAL R$ 108,88');
   await expect(page.getByRole('list', { name: 'Itens da compra' })).toContainText('Picanha');
 
   await page.goto('/historico');
@@ -398,7 +398,7 @@ test('mercados: último preço na lista → comparar mercados → "Usar" → sug
   await expect(page.getByLabel('Mercado desta compra')).toHaveValue(/34000000-0000-4000-8000-000000000001/);
   await page.getByLabel('Mercado desta compra').selectOption({ label: 'Atacadão da Vila' });
   await page.getByRole('button', { name: 'Confirmar e finalizar' }).click();
-  await expect(page.getByText(/Finalizada em .* · Atacadão da Vila/)).toBeVisible();
+  await expect(page.getByRole('article', { name: /Extrato da compra/ })).toContainText('Mercado: Atacadão da Vila');
 
   // Meus mercados: cadastrar um novo.
   await page.goto('/mercados');
@@ -555,5 +555,77 @@ test('no mercado (360×640): editor cabe na tela, foco no preço, "Marcar como p
   // pegos no fim, na ordem original
   await expect.poll(names).toEqual(['Detergente 500 ml', 'Sabão líquido 3 L', 'Esponja']);
   await expect(page.getByText(/Esponja.*marcado como pego; foi para o fim da lista\./)).toBeAttached();
+  expect(problems).toEqual([]);
+});
+
+test('extrato de compra antiga (simulado): histórico → "Ver extrato" → cupom → compartilhar PNG + texto → alternativas sem Web Share', async ({ page, context }) => {
+  const problems = collectProblems(page);
+  // Web Share falso que aceita arquivos e guarda o que recebeu (o PNG é o de verdade, do canvas).
+  await page.addInitScript(() => {
+    const w = window as unknown as { __shared?: unknown[] };
+    w.__shared = [];
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: (data?: ShareData) => !!data });
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      value: async (data: ShareData) => {
+        const files = await Promise.all(
+          (data.files ?? []).map(async (f) => ({ name: f.name, type: f.type, size: f.size, head: Array.from(new Uint8Array(await f.slice(0, 4).arrayBuffer())) })),
+        );
+        w.__shared?.push({ title: data.title, text: data.text, files });
+      },
+    });
+  });
+  await loginOk(page, 'ana', PASS);
+  await page.goto('/historico');
+  const old = page.getByRole('list', { name: 'Compras finalizadas' }).getByRole('link', { name: /Feira de sábado/ });
+  await expect(old).toContainText('Ver extrato');
+  await old.click();
+
+  const receipt = page.getByRole('article', { name: 'Extrato da compra · equilibrio.merk' });
+  await expect(receipt).toContainText('Mercado: Hortifrúti São José');
+  await expect(receipt).toContainText('Data: 12/12/2026 06:15');
+  await expect(receipt.getByRole('list', { name: 'Itens da compra' })).toContainText('Tomate 1,5 kg × R$ 7,99 R$ 11,99');
+  await expect(receipt).toContainText('TOTAL R$ 28,89');
+  await expect(receipt).toContainText('Itens 3 itens');
+  await expect(receipt).toContainText('Obrigado pela preferência!');
+  // Papel claro também é o que se vê: fundo creme e fonte monoespaçada.
+  const paper = receipt.locator('.receipt__paper');
+  await expect(paper).toHaveCSS('background-color', 'rgb(255, 253, 245)');
+  expect(await paper.evaluate((el) => getComputedStyle(el).fontFamily)).toMatch(/monospace/);
+  expect((await receipt.boundingBox())?.width).toBeLessThanOrEqual(380);
+
+  await page.getByRole('button', { name: 'Compartilhar extrato' }).click();
+  await expect(page.getByText('Extrato compartilhado.')).toBeVisible();
+  const [shared] = (await page.evaluate(() => (window as unknown as { __shared: unknown[] }).__shared)) as {
+    title: string;
+    text: string;
+    files: { name: string; type: string; size: number; head: number[] }[];
+  }[];
+  expect(shared?.title).toBe('Extrato · Feira de sábado');
+  expect(shared?.text).toContain('TOTAL                   R$ 28,89');
+  expect(shared?.files).toHaveLength(1);
+  expect(shared?.files[0]).toMatchObject({ name: 'extrato-2026-12-12.png', type: 'image/png', head: [137, 80, 78, 71] });
+  expect(shared?.files[0]?.size).toBeGreaterThan(2000);
+
+  // Sem Web Share (computador): "Copiar texto" e "Enviar pelo WhatsApp".
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.addInitScript(() => {
+    for (const target of [navigator, Navigator.prototype] as unknown as Record<string, unknown>[]) {
+      delete target.share;
+      delete target.canShare;
+    }
+  });
+  await page.reload();
+  const plain = page;
+  await plain.getByRole('article', { name: /Extrato da compra/ }).waitFor();
+  await expect(plain.getByRole('button', { name: 'Compartilhar extrato' })).toHaveCount(0);
+  await plain.getByRole('button', { name: 'Copiar texto' }).click();
+  await expect(plain.getByText('Copiado para a área de transferência.')).toBeVisible();
+  // A área de transferência do Windows devolve \r\n; o app copia com \n.
+  const copied = (await plain.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n');
+  expect(copied).toContain('equilibrio.merk');
+  expect(copied).toContain('TOTAL                   R$ 28,89');
+  const wa = plain.getByRole('link', { name: 'Enviar pelo WhatsApp (abre em nova aba)' });
+  expect(decodeURIComponent((await wa.getAttribute('href'))?.replace('https://wa.me/?text=', '') ?? '')).toBe('```\n' + copied + '\n```');
   expect(problems).toEqual([]);
 });

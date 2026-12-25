@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Alert } from '../../components/Alert';
 import { Badge } from '../../components/Badge';
 import { Button } from '../../components/Button';
@@ -6,12 +6,14 @@ import { ConfirmBox } from '../../components/ConfirmBox';
 import { Header } from '../../components/Header';
 import { SyncStatus } from '../../components/lists/SyncStatus';
 import { PageLayout } from '../../components/PageLayout';
+import { Receipt } from '../../components/Receipt';
+import { ReceiptShare } from '../../components/ReceiptShare';
 import { PATHS, purchasePath } from '../../lib/access';
 import type { Purchase } from '../../lib/api-types';
 import { formatBRL, formatDateTime } from '../../lib/format';
 import { useListsState, useListsStore } from '../../lib/lists/context';
-import { formatQuantity, UNIT_LABEL } from '../../lib/lists/money';
 import { useRouter, useSearchParam } from '../../lib/navigation';
+import { buildReceipt } from '../../lib/receipt/model';
 import { Link } from '../../lib/router';
 
 const newestFirst = (a: Purchase, b: Purchase) => b.finishedAt.localeCompare(a.finishedAt);
@@ -51,7 +53,8 @@ export function HistoryPage() {
                   </span>
                   <span className="list-card__total">
                     {formatBRL(p.totalCents)} {isOver(p) && <Badge variant="danger">acima do limite</Badge>}
-                  </span>
+                  </span>{' '}
+                  <span className="purchase-card__cta">Ver extrato ›</span>
                 </Link>
               </li>
             ))}
@@ -63,7 +66,7 @@ export function HistoryPage() {
   );
 }
 
-/** /compra?id=… — detalhe de uma compra do histórico. */
+/** /compra?id=… — extrato (cupom) de uma compra do histórico, com Compartilhar. */
 export function PurchasePage() {
   const id = useSearchParam('id') ?? '';
   const store = useListsStore();
@@ -72,6 +75,7 @@ export function PurchasePage() {
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const purchase = view?.purchases.find((p) => p.id === id);
+  const receipt = useMemo(() => (purchase ? buildReceipt(purchase) : null), [purchase]);
 
   const onDelete = () => {
     const result = store.mutate([{ op: 'purchase.delete', id }]);
@@ -92,41 +96,10 @@ export function PurchasePage() {
             <p>Ela pode ter sido apagada do histórico.</p>
           </Alert>
         )}
-        {purchase && (
+        {purchase && receipt && (
           <>
-            <div className="card stack-sm">
-              <p className="meta">
-                Finalizada em {formatDateTime(purchase.finishedAt)}
-                {purchase.marketName ? (
-                  <>
-                    {' · '}
-                    <bdi>{purchase.marketName}</bdi>
-                  </>
-                ) : null}
-              </p>
-              <p className="purchase__total">
-                Total <strong>{formatBRL(purchase.totalCents)}</strong>
-              </p>
-              <p className="meta">
-                {purchase.limitCents !== null ? `Limite ${formatBRL(purchase.limitCents)}` : 'Sem limite de gasto'}
-                {isOver(purchase) ? ' · passou do limite' : ''}
-              </p>
-            </div>
-            <ul className="plain-list card purchase__items" aria-label="Itens da compra">
-              {purchase.items.map((item, index) => (
-                <li key={index} className="row row--between purchase__item">
-                  <div>
-                    <p className="purchase__item-name"><bdi>{item.name}</bdi></p>
-                    <p className="meta">
-                      {formatQuantity(item.quantity)} {UNIT_LABEL[item.unit]}
-                      {item.price_cents !== null ? ` × ${formatBRL(item.price_cents)}` : ' · sem preço'}
-                      {item.section ? ` · ${item.section}` : ''}
-                    </p>
-                  </div>
-                  <strong>{item.price_cents !== null ? formatBRL(item.line_cents) : '—'}</strong>
-                </li>
-              ))}
-            </ul>
+            <Receipt receipt={receipt} />
+            <ReceiptShare receipt={receipt} />
             {error && (
               <Alert variant="error">
                 <p>{error}</p>

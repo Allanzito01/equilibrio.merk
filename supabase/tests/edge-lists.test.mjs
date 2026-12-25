@@ -2,13 +2,14 @@
 // Parte 2 · Edge Functions e listas: account.export inclui listas, sublistas,
 // itens (inclusive os da lixeira) e compras; account.delete e admin.delete_user
 // apagam tudo pela cascata. Parte 3 (0015): mercados e preços pagos também.
+// 0019: a memória item → grupo (item_category_memory) também.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { rows, asUser } from './support/db.mjs';
 import { setupEdge, STRONG, ADMIN_PW } from './support/edge.mjs';
 
-const TABLES = ['shopping_lists', 'list_sections', 'list_items', 'purchases', 'markets', 'price_points'];
+const TABLES = ['shopping_lists', 'list_sections', 'list_items', 'purchases', 'markets', 'price_points', 'item_category_memory'];
 
 /**
  * @param {import('@electric-sql/pglite').PGlite} db
@@ -93,6 +94,12 @@ describe('account.export com listas (Parte 2)', () => {
       { purchaseId: ids.purchase, marketId: ids.market, marketName: 'Atacadão', name: 'Sal', unit: 'un', baseUnit: 'un', quantity: 1, unitPriceCents: 300 },
     );
     assert.ok(pp.boughtAt && pp.id);
+    // 0019: "Queijo" foi criado na sublista "Frios" => a memória aprendeu.
+    assert.deepEqual(
+      d.itemCategories.map((/** @type {any} */ c) => ({ itemKey: c.itemKey, group: c.group, subgroup: c.subgroup, hits: c.hits })),
+      [{ itemKey: 'queijo', group: 'Frios', subgroup: null, hits: 1 }],
+    );
+    assert.ok(d.itemCategories[0].updatedAt);
     const s = JSON.stringify(d);
     assert.ok(!s.includes(other), 'sem ids de outra pessoa');
     assert.ok(!s.includes('owner_id') && !s.includes(id), 'sem owner_id');
@@ -103,19 +110,19 @@ describe('account.export com listas (Parte 2)', () => {
     await e.seedUser('nina');
     const t = await e.tokenFor('nina');
     const d = (await e.call('account', { action: 'export' }, { token: t })).json.data;
-    assert.deepEqual([d.lists, d.purchases, d.markets, d.pricePoints], [[], [], [], []]);
+    assert.deepEqual([d.lists, d.purchases, d.markets, d.pricePoints, d.itemCategories], [[], [], [], [], []]);
   });
 });
 
 describe('exclusão da conta com listas', () => {
-  it('account.delete apaga listas, sublistas, itens, compras, mercados e preços', async () => {
+  it('account.delete apaga listas, sublistas, itens, compras, mercados, preços e grupos aprendidos', async () => {
     const e = await setupEdge();
     const id = await e.seedUser('olga');
     const other = await e.seedUser('pedro');
     await seedLists(e.db, id);
     await seedLists(e.db, other);
     const before = await countAll(e.db, other);
-    assert.equal(await countAll(e.db, id), 8); // 2 listas + 1 sublista + 2 itens + 1 compra + 1 mercado + 1 preço
+    assert.equal(await countAll(e.db, id), 9); // 2 listas + 1 sublista + 2 itens + 1 compra + 1 mercado + 1 preço + 1 grupo aprendido
     const t = await e.tokenFor('olga');
     const r = await e.call('account', { action: 'delete', password: STRONG }, { token: t });
     assert.deepEqual(r.json, { ok: true, data: null });

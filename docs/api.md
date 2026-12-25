@@ -1,4 +1,4 @@
-# API — Edge Functions (Parte 1), listas (Parte 2), mercados (Parte 3) e link compartilhado (Parte 4)
+# API — Edge Functions (Parte 1), listas (Parte 2), mercados (Parte 3), link compartilhado (Parte 4) e grupos automáticos
 
 > Fonte: nota "Contrato técnico — Partes 0 e 1". Este arquivo descreve o que
 > **está implementado** em `supabase/functions/`. Mudanças de contrato só via líder.
@@ -114,7 +114,8 @@
     "pricePoints": [{ "id", "purchaseId", "marketId", "marketName", "name", "unit", "baseUnit",
                       "quantity", "unitPriceCents", "boughtAt" }],
     "shareLinks": [{ "id", "listId", "status", "expiresAt", "createdAt", "cancelledAt",
-                     "expiredAt", "sessions" }] }
+                     "expiredAt", "sessions" }],
+    "itemCategories": [{ "itemKey", "group", "subgroup", "hits", "updatedAt" }] }
   ```
   Parte 2: `lists` traz também as listas, sublistas e itens da lixeira
   (`deletedAt` preenchido); `purchases` vem da mais nova para a mais antiga. Os
@@ -125,10 +126,11 @@
   `pricePoints[].marketId` vem da compra (`purchases.market_id`); o campo e o
   formato continuam iguais. Parte 4 (0017): `shareLinks` (do mais novo para o mais
   antigo; sem hash e sem código) e `items[].shopperMarked/shopperNickname`; ainda
-  formato `1`.
+  formato `1`. Grupos automáticos (0019): `itemCategories` (mais usados primeiro);
+  ainda formato `1`.
 - `delete`: confere a senha e apaga **definitivamente** o usuário (conta, profile,
   mensagens, sessões, listas, sublistas, itens, compras, mercados, preços pagos, links
-  compartilhados e as sessões de quem recebeu o link). Fica só o evento
+  compartilhados, as sessões de quem recebeu o link e os grupos aprendidos). Fica só o evento
   `account_delete` no histórico de segurança (ids pseudônimos + ip_hash, até 6
   meses). Admin → `forbidden` (admin só pelo script). Depois disso o front faz
   `signOut()` local.
@@ -708,3 +710,71 @@ o chute inviável com o limite por IP.
 - O código do link é gerado no banco (`share.create`). A entropia vem de 3
   `gen_random_uuid()` (366 bits do CSPRNG do servidor), condensados por `sha256`
   em 32 bytes. Não usa pgcrypto.
+
+## Grupos automáticos (memória item → grupo, 0019)
+
+O sistema aprende a qual grupo (sublista) cada item costuma ir, por conta. Exemplos:
+"Sabão em pó" → Limpeza, "Pão" → Padaria, "Queijo" → Frios. O front usa isso para
+agrupar sozinho nas próximas compras: um dicionário embutido para quem está
+começando, mais esta memória, que vence o dicionário.
+
+### Como aprende (não há op nova)
+
+O aprendizado acontece **dentro da `apply_list_ops` do dono**, no servidor, sem
+nada a mais no lote:
+
+| op | ensina quando | efeito |
+|---|---|---|
+| `item.create` | tem `sectionId` | `group` = nome da sublista; `hits` + 1 (ou cria com 1) |
+| `item.update` | `sectionId` muda para **outra** sublista | `group` = nome da sublista nova; `hits` + 1; `subgroup` vira `null` se o grupo mudou |
+
+- O nome do grupo é lido da sublista **no banco**. O cliente não manda nome de
+  grupo.
+- A chave é `item_key(nome do item)`, a mesma dos preços pagos (ver "Chave do
+  produto"). O front calcula a mesma chave com `itemKey()` para casar o item
+  digitado com a memória.
+- **Não ensinam:**
+  - item sem sublista;
+  - `item.update` que mantém a sublista ou só muda outros campos;
+  - tirar o item da sublista (`sectionId: null`);
+  - `item.restore`;
+  - reenvio do mesmo `item.create` (id que já existe; a fila offline reenvia);
+  - item cujo nome não gera chave (só pontuação);
+  - **quem usa o link compartilhado** (Parte 4): a memória é do dono, e um
+    anônimo com o link não a ensina.
+- **Grupo:** o nome da sublista com a mesma limpeza dos nomes (sem marcas de
+  direção, espaços juntados, pontas aparadas), **até 40 caracteres**. Nome de
+  sublista mais longo é cortado em 40.
+- **Subgrupo:** reservado. O aprendizado de hoje não preenche (sempre `null`); a
+  coluna existe para quando houver sublista dentro de sublista.
+- **Teto:** 2000 chaves por conta. Ao passar, saem as de menor `hits` e, no
+  empate, as mais antigas. A chave recém-aprendida nunca sai.
+- **Semente:** a migration já aprendeu com os itens que estavam em sublistas no
+  dia em que entrou. `hits` = quantos itens tinham a chave; o grupo é o do item
+  alterado por último.
+
+### Leitura: `item_categories()`
+
+```js
+const { data, error } = await supabase.rpc('item_categories');
+// data: [{ itemKey: 'sabao em po', group: 'Limpeza', subgroup: null, hits: 3, updatedAt: '2026-12-25T…' }, …]
+```
+
+- Devolve a memória **da própria conta**, dos mais usados para os menos usados
+  (`hits` desc, `updatedAt` desc), no máximo 2000 linhas. O front guarda em cache
+  e recarrega quando quiser, por exemplo ao abrir uma lista.
+- Conta pendente, desativada ou com senha provisória → erro `42501` ("conta sem
+  acesso"), como `share_status`. Admin vê só a própria memória (vazia), nunca a
+  dos outros.
+- Também dá para ler direto da tabela, com o RLS do dono:
+  `supabase.from('item_category_memory').select('item_key,group_name,subgroup_name,hits,updated_at')`.
+  A RPC é o caminho recomendado (formato camelCase, ordenado).
+- **Escrita:** nenhum papel do PostgREST escreve na tabela, nem `service_role`.
+  Para "esquecer" um item hoje, mova-o para outra sublista (o grupo muda). Apagar
+  a memória pela interface fica para um card futuro, se o dono pedir.
+
+### Exportação e exclusão
+
+- `account.export` traz `itemCategories` (mesmo formato da RPC).
+- Excluir a conta apaga a memória (cascata `owner_id → profiles`).
+

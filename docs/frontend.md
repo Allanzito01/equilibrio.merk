@@ -94,7 +94,7 @@ Rotas em `src/routes.ts`; o id vai na query (`useSearchParam`), exceto `/listas/
 | `/entrar`, `/registrar` | Entrar, Registre-se | só visitante (logado vai ao início) |
 | `/aguardando`, `/fale-conosco`, `/termos`, `/politica`, `/exemplo` | — | público |
 | `/`, `/conta`, `/trocar-senha` | Início (Minhas listas), Minha conta, Trocar senha | logado |
-| `/lista?id=…`, `/lixeira`, `/historico`, `/compra?id=…` | Lista, Lixeira, Histórico de compras, Detalhe da compra | logado |
+| `/lista?id=…`, `/lixeira`, `/historico`, `/compra?id=…` | Lista, Lixeira, Histórico de compras, Extrato da compra (cupom) | logado |
 | `/mercados`, `/listas/:id/comparar` | Meus mercados, Comparar mercados (Parte 3) | logado |
 | `/compartilhada#c=…` | Lista compartilhada — tela de quem recebe o link (Parte 4) | público (sem login) |
 | `/admin` | Painel do administrador (ativar, desativar, senha provisória, recusar cadastro / excluir conta) | só papel `admin` |
@@ -207,8 +207,8 @@ Contrato: `docs/plano-parte-2.md` e `docs/api.md` ("Listas (Parte 2)").
   fica a última usada) + Adicionar; a validação é a mesma do editor, `quantityInputProblem` em
   `money.ts`; abaixo de 375 px o botão desce para a própria linha; sublistas recolhíveis, caixa de marcar de 48 × 48 px, quantidade/unidade/preço,
   rodapé fixo com carrinho, limite e estimativa, finalizar com reaproveitar/encerrar); Lixeira
-  (restaurar, dias restantes, esvaziar com confirmação); Histórico (lista + detalhe, apagar com
-  confirmação). Capturas 390 px: `docs/design/p2/` (`npm run screenshots`).
+  (restaurar, dias restantes, esvaziar com confirmação); Histórico (lista + "Ver extrato", apagar com
+  confirmação; o extrato é descrito em "Extrato da compra"). Capturas 390 px: `docs/design/p2/` (`npm run screenshots`).
 - **Testes:** `lists/money|ops|store.test.ts`, `pages/lists/lists-pages.test.tsx`; E2E `flows`
   (fluxo completo e modo offline com `context.setOffline`) e `a11y` (telas das listas, claro e escuro).
 
@@ -341,6 +341,46 @@ Contrato: `docs/api.md` ("Link compartilhado (Parte 4)"); decisões em `docs/pla
   (dono gera → comprador abre e marca → dono vê a marca → dono cancela → comprador vê "não vale mais")
   e `a11y` (painel, aviso, lista e saída, claro e escuro). Capturas 390 px: `docs/design/p4/`
   (`screenshots-p4`).
+
+## Extrato da compra (cupom térmico)
+
+`/compra?id=…` mostra a compra finalizada como **cupom de impressora térmica**. É a tela aberta
+logo depois de "Finalizar compra" e pelo "Ver extrato" de cada compra do Histórico. Usa só o retrato
+guardado em `purchases`, sem RPC nova nem mudança no banco.
+
+- **Modelo único:** `lib/receipt/model.ts` (`buildReceipt`) agrupa os itens por sublista, na ordem
+  em que foram finalizados. O modelo alimenta três saídas:
+  - a tela (`components/Receipt.tsx`);
+  - o texto de 32 colunas (`lib/receipt/text.ts`), com valores alinhados à direita. Nomes longos
+    quebram por palavra; uma palavra maior que a linha é cortada. Caracteres de controle e de
+    direção são retirados;
+  - o PNG (`lib/receipt/image.ts`), desenhado em `<canvas>` próprio com as mesmas linhas do texto.
+- **Conteúdo:** marca, "EXTRATO DA COMPRA", mercado, lista, data e hora, e os itens (nome, depois
+  "qtd unidade × preço" e o valor). Com sublistas, mostra o nome de cada grupo; o subtotal aparece só
+  com 2 ou mais grupos. Depois vêm o TOTAL, o nº de itens, o limite (e "passou do limite"),
+  "Obrigado pela preferência!" e "Não é documento fiscal".
+- **Visual (`styles/receipt.css`):** papel creme `#fffdf5` e tinta `#1c1b18`, fixos, então o cupom
+  continua claro no tema escuro. Fonte monoespaçada do sistema (a CSP não permite fonte externa),
+  largura de até 380 px e picote em cima e embaixo feito com `conic-gradient`. O contraste AA é
+  testado em `styles/receipt.test.ts`.
+- **Acessibilidade:** `article` com título ("Extrato da compra · equilibrio.merk"), `dl` para
+  mercado, lista e data, e listas "Itens da compra" (uma por sublista). Os tracejados ficam com
+  `aria-hidden`.
+- **Compartilhar (`components/ReceiptShare.tsx`, `lib/receipt/share.ts`):**
+  1. Com `navigator.share` e `canShare({ files })`, envia o PNG do cupom mais o texto. O PNG é gerado
+     ao abrir a tela, para o toque chamar `share` na hora (o Safari exige isso).
+  2. Com `navigator.share` sem suporte a arquivos, envia só o texto.
+  3. Sem `navigator.share`, mostra "Copiar texto" e o link "Enviar pelo WhatsApp". O link é
+     `https://wa.me/?text=` com o texto entre ```, para o WhatsApp usar fonte monoespaçada.
+
+  Cancelar (`AbortError`) não mostra nada. Outra falha mostra um aviso e as opções do caminho 3.
+- **Testes:**
+  - `lib/receipt/receipt.test.ts`: formato BRL, alinhamento e quebra;
+  - `lib/receipt/share.test.ts`: os 3 caminhos, cancelar e falha;
+  - `pages/lists/receipt-page.test.tsx`: a tela;
+  - E2E `flows` "extrato de compra antiga": PNG real do canvas, cópia e WhatsApp;
+  - `a11y` na tela "compra";
+  - captura claro e escuro em `docs/design/extrato-termico.png` (`screenshots-extrato`).
 
 ## Lista por voz (Parte 5)
 

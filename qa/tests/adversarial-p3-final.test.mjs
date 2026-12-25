@@ -43,6 +43,7 @@ async function summary(who, keys) {
 async function exportOf(who) {
   const e = (await asService(db, (d) => rows(d, 'select public.export_lists($1) as r', [who])))[0].r;
   delete e.shareLinks;
+  delete e.itemCategories; // 0019 (Dev Banco): campo novo, fora da comparação da 0016
   for (const l of e.lists) for (const i of l.items) { delete i.shopperMarked; delete i.shopperNickname; }
   return e;
 }

@@ -213,9 +213,11 @@ describe('LST-2 · bypass da RPC (escrita direta e marcador)', () => {
     // Parte 3 (0015): price_summary e item_suggestions entraram depois de revisadas pelo Dev Banco
     // (só leitura, SECURITY INVOKER, sem set_config); o QA da Parte 3 confere de novo.
     // Parte 4 (0017, Dev Banco; a revisar pelo QA da Parte 4): share_status, só leitura e invoker.
-    assert.deepEqual(exposed.map((f) => f.proname), ['apply_list_ops', 'is_active_user', 'is_admin', 'item_suggestions', 'price_summary', 'share_status'],
+    // 0019 (Dev Banco; a revisar pelo QA): item_categories, só leitura e invoker. A escrita da
+    // memória é do trigger list_items_learn_category (definer, EXECUTE para ninguém).
+    assert.deepEqual(exposed.map((f) => f.proname), ['apply_list_ops', 'is_active_user', 'is_admin', 'item_categories', 'item_suggestions', 'price_summary', 'share_status'],
       'função nova exposta no public: revise se ela abre o marcador ou escreve nas listas');
-    const readOnly = ['item_suggestions', 'price_summary', 'share_status'];
+    const readOnly = ['item_categories', 'item_suggestions', 'price_summary', 'share_status'];
     for (const f of exposed) {
       if (f.proname === 'apply_list_ops') continue;
       assert.doesNotMatch(f.prosrc, /set_config|equilibrio\.list_ops|execute\s/i, f.proname);

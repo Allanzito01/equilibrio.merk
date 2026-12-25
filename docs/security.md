@@ -1214,3 +1214,51 @@ Outros testes:
 - `EQ_TEST_KEYS=new npm --prefix supabase test` roda **toda** a suíte com as
   legadas desligadas no projeto falso. O Supabase falso imita o gateway.
 
+## 9. Grupos automáticos (migration 0019)
+
+> Tabela `public.item_category_memory`, trigger `list_items_learn_category`, RPC
+> `public.item_categories()`. Contrato em [`api.md`](api.md) ("Grupos
+> automáticos"). Testes: `supabase/tests/item-categories.test.mjs` e
+> `edge-lists.test.mjs` (export e exclusão).
+
+- **Leitura:** RLS `owner_id = auth.uid() and is_active_user()`. Nenhuma política
+  usa `is_admin()`: o admin não vê a memória dos outros (teste).
+  - `authenticated` e `service_role` só têm SELECT; o `service_role` lê para a
+    exportação.
+  - `anon` não tem grant.
+  - `item_categories()` é SECURITY INVOKER, `search_path=''`, só leitura, EXECUTE
+    só para `authenticated`. Conta inativa → 42501.
+- **Escrita:** nenhum papel do PostgREST tem INSERT/UPDATE/DELETE (teste). Só o
+  trigger `public.list_items_learn_category()` escreve:
+  - é SECURITY DEFINER, `search_path=''`, EXECUTE para ninguém;
+  - dispara depois de INSERT ou de UPDATE de `section_id` em `list_items`;
+  - só age com o marcador `equilibrio.list_ops` ligado e `equilibrio.shared_ops`
+    desligado, ou seja, na `apply_list_ops` do dono e nunca na `apply_shared_ops`
+    do link compartilhado;
+  - grava para `new.owner_id` (a linha já passou pelo RLS de `list_items`, então é
+    sempre a conta de quem chama);
+  - lê o nome da sublista no banco, conferindo que é da mesma conta e da mesma
+    lista;
+  - não recebe texto do cliente.
+- **Abuso:** em SQL cru, um usuário pode ligar o marcador da `apply_list_ops`
+  (§5.7). No máximo, ele ensina a **própria** memória, como faria pela interface.
+  - O teto de 2000 linhas por conta limita o tamanho.
+  - O lote da `apply_list_ops` (200 ops, 60 lotes/min) limita o ritmo.
+  - Um lote de 200 itens novos numa conta cheia mantém 2000 (teste).
+- **Nomes:** CHECKs `group_name`/`subgroup_name` = `app_private.category_name(...)`
+  (a mesma limpeza do `lo_name` da 0018: sem marcas de direção, espaços juntados,
+  pontas aparadas) e 1 a 40 caracteres. Valem até para o superusuário (teste).
+  `item_key` 1–200, sem controles.
+- **Desempenho:** o trigger faz um upsert por item e só conta as linhas quando a
+  chave é nova (no máximo 2000 por conta). Os testes de listas levaram o mesmo
+  tempo com e sem o trigger (39 s × 40 s).
+- **LGPD:** é dado da própria conta, derivado das listas; nada novo é coletado.
+  Entra no `account.export` (`itemCategories`) e sai na exclusão da conta
+  (cascata). Não tem rotina de retenção própria: vive enquanto a conta existir,
+  como as listas. O teto de 2000 limita o volume.
+- **Para o QA revisar:**
+  - os inventários `schema.test.mjs`, LST-2, MKT-6 e FIN-1 (export comparado sem
+    `itemCategories`) foram atualizados pelo Dev Banco;
+  - a definer nova (`list_items_learn_category`) fica no `public`, como as
+    funções de trigger da 0018, sem EXECUTE para ninguém.
+

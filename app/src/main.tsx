@@ -11,6 +11,7 @@ import './styles/components.css';
 import './styles/pages.css';
 import './styles/screens.css';
 import './styles/lists.css';
+import './styles/receipt.css';
 import './styles/credit-footer.css';
 
 // Parte 4 (D2): o código do link compartilhado (#c=) é lido e TIRADO da barra antes de tudo.

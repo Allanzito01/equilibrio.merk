@@ -32,13 +32,14 @@ describe('migrations', () => {
       '0016_p3_qa_fixes.sql',
       '0017_share_links.sql',
       '0018_p4_qa_fixes.sql',
+      '0019_item_categories.sql',
     ]);
   });
 
   it('cria as tabelas das Partes 0/1, 2, 3 e 4', async () => {
     const t = await rows(db, `select tablename from pg_tables where schemaname = 'public' order by 1`);
     assert.deepEqual(t.map((r) => r.tablename), [
-      'admin_messages', 'audit_log', 'list_items', 'list_sections', 'login_attempts', 'markets', 'price_points', 'profiles', 'purchases', 'rate_limits', 'share_links', 'share_sessions', 'shopping_lists',
+      'admin_messages', 'audit_log', 'item_category_memory', 'list_items', 'list_sections', 'login_attempts', 'markets', 'price_points', 'profiles', 'purchases', 'rate_limits', 'share_links', 'share_sessions', 'shopping_lists',
     ]);
   });
 });
@@ -75,6 +76,8 @@ describe('padrão negar', () => {
     assert.deepEqual(g, [
       { table_name: 'admin_messages', privs: 'SELECT' },
       { table_name: 'audit_log', privs: 'SELECT' },
+      // 0019: só leitura; a escrita é do trigger de list_items (definer).
+      { table_name: 'item_category_memory', privs: 'SELECT' },
       { table_name: 'list_items', privs: 'DELETE,INSERT,SELECT,UPDATE' },
       { table_name: 'list_sections', privs: 'DELETE,INSERT,SELECT,UPDATE' },
       { table_name: 'markets', privs: 'DELETE,INSERT,SELECT,UPDATE' },
@@ -104,7 +107,8 @@ describe('padrão negar', () => {
     );
     assert.ok(f.length >= 10);
     assert.deepEqual(f.filter((r) => r.anon).map((r) => r.proname), []);
-    assert.deepEqual(f.filter((r) => r.authd).map((r) => r.proname), ['apply_list_ops', 'is_active_user', 'is_admin', 'item_suggestions', 'price_summary', 'share_status']);
+    // 0019: item_categories (leitura, invoker).
+    assert.deepEqual(f.filter((r) => r.authd).map((r) => r.proname), ['apply_list_ops', 'is_active_user', 'is_admin', 'item_categories', 'item_suggestions', 'price_summary', 'share_status']);
   });
 
   it('tabelas criadas depois também nascem sem grant para anon/authenticated', async () => {

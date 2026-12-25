@@ -171,3 +171,20 @@ expõe; o Deno sim).
 - Para rodar a suíte inteira no modo `new`:
   - bash: `EQ_TEST_KEYS=new npm --prefix supabase test`;
   - PowerShell: `$env:EQ_TEST_KEYS='new'; npm --prefix supabase test`.
+
+## Grupos automáticos (0019)
+
+- `item-categories.test.mjs`:
+  - aprende ao criar um item numa sublista e ao movê-lo para outra; não aprende
+    sem sublista, na mesma sublista, ao restaurar, no reenvio, nem pelo link
+    compartilhado;
+  - teto de 2000 (sai a de menor `hits` e mais antiga; lote de 199 numa conta
+    cheia);
+  - limpeza e corte do nome em 40, e as CHECKs;
+  - RLS: outra conta e o admin não leem; ninguém do PostgREST escreve; conta
+    inativa recusada;
+  - grants;
+  - cascata e semente da migration.
+- `edge-lists.test.mjs`: `account.export` traz `itemCategories`, e
+  `account.delete`/`admin.delete_user` apagam a memória.
+

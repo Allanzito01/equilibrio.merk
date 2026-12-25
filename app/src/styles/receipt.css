@@ -1,0 +1,216 @@
+/*
+ * Extrato da compra no visual de cupom de impressora térmica.
+ * O papel continua claro no tema escuro, como um cupom de verdade: as cores abaixo são
+ * fixas (não seguem os tokens do tema). Contraste AA verificado em src/styles/receipt.test.ts.
+ * Fonte: pilha monoespaçada do sistema (a CSP não permite fontes externas).
+ */
+.receipt {
+  --receipt-paper: #fffdf5;
+  --receipt-ink: #1c1b18;
+  --receipt-muted: #57534a;
+  --receipt-danger: #a3261b;
+  --receipt-tooth: 10px;
+  --font-mono: ui-monospace, 'SFMono-Regular', 'Cascadia Mono', 'Segoe UI Mono', Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace;
+
+  width: 100%;
+  max-width: 380px;
+  margin-inline: auto;
+  color-scheme: light;
+  filter: drop-shadow(0 2px 6px rgb(0 0 0 / 0.16));
+}
+
+.receipt__paper {
+  position: relative;
+  margin-block: var(--receipt-tooth);
+  padding: var(--space-4) var(--space-5);
+  background: var(--receipt-paper);
+  color: var(--receipt-ink);
+  font-family: var(--font-mono);
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Picote: dentes de serra em cima e embaixo, feitos com gradiente cônico. */
+.receipt__paper::before,
+.receipt__paper::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  height: var(--receipt-tooth);
+  background-repeat: repeat-x;
+  background-size: calc(var(--receipt-tooth) * 2) var(--receipt-tooth);
+}
+
+.receipt__paper::before {
+  bottom: 100%;
+  background-image: conic-gradient(from 135deg at 50% 0, var(--receipt-paper) 90deg, transparent 0);
+}
+
+.receipt__paper::after {
+  top: 100%;
+  background-image: conic-gradient(from -45deg at 50% 100%, var(--receipt-paper) 90deg, transparent 0);
+}
+
+.receipt p,
+.receipt ul,
+.receipt dl,
+.receipt dd,
+.receipt h2 {
+  margin: 0;
+}
+
+.receipt ul {
+  padding: 0;
+  list-style: none;
+}
+
+.receipt__head {
+  text-align: center;
+}
+
+.receipt__brand {
+  font-family: inherit;
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+}
+
+.receipt__kicker,
+.receipt__fine,
+.receipt__columns {
+  color: var(--receipt-muted);
+  font-size: 0.8125rem;
+}
+
+.receipt__rule {
+  overflow: hidden;
+  margin-block: var(--space-2);
+  color: var(--receipt-muted);
+  white-space: nowrap;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  user-select: none;
+}
+
+.receipt__meta div {
+  display: flex;
+  gap: 0.6ch;
+}
+
+.receipt__meta dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.receipt__row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: 1ch;
+}
+
+.receipt__value {
+  margin-inline-start: auto;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.receipt__item {
+  padding-block: 0.15rem;
+}
+
+.receipt__item-name {
+  display: block;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.receipt__detail {
+  padding-inline-start: 2ch;
+}
+
+.receipt__group + .receipt__group {
+  margin-top: var(--space-3);
+}
+
+.receipt__group-name {
+  font-weight: 700;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+
+.receipt__subtotal {
+  margin-top: 0.15rem;
+  padding-top: 0.15rem;
+  border-top: 1px dashed var(--receipt-muted);
+}
+
+.receipt__total {
+  font-size: 1.375rem;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.receipt__over {
+  color: var(--receipt-danger);
+  font-weight: 700;
+  text-align: right;
+}
+
+.receipt__thanks {
+  font-weight: 700;
+  text-align: center;
+}
+
+.receipt__fine {
+  text-align: center;
+}
+
+.receipt ::selection {
+  background: #c9e8d4;
+  color: var(--receipt-ink);
+}
+
+/* Ações de compartilhar */
+.receipt-share {
+  width: 100%;
+  max-width: 380px;
+  margin-inline: auto;
+}
+
+.receipt-share__fallback {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.receipt-share__fallback .btn {
+  width: 100%;
+}
+
+.receipt-share__whatsapp {
+  gap: var(--space-2);
+}
+
+.receipt-share__whatsapp svg {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.receipt-share [role='status']:empty {
+  display: none;
+}
+
+/* Histórico: chamada "Ver extrato" no cartão da compra */
+.purchase-card__cta {
+  color: var(--link);
+  font-weight: 700;
+  font-size: var(--font-size-sm);
+}
+
+@media print {
+  .receipt {
+    filter: none;
+  }
+}

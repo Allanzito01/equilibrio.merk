@@ -76,6 +76,8 @@ export async function account(body, ctx) {
       pricePoints: shopping?.pricePoints ?? [],
       // Parte 4 (formato 1, só campos novos): links compartilhados, sem hash nem token.
       shareLinks: shopping?.shareLinks ?? [],
+      // 0019: grupos automáticos (memória item → grupo).
+      itemCategories: shopping?.itemCategories ?? [],
     };
   }
 

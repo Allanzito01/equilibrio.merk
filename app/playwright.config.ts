@@ -43,6 +43,7 @@ export default defineConfig({
     { name: 'screenshots-p3', testMatch: /screens-p3\.spec\.ts/, use: { ...capture, baseURL: `http://localhost:${MOCK_PORT}` } },
     { name: 'screenshots-p4', testMatch: /screens-p4\.spec\.ts/, use: { ...capture, baseURL: `http://localhost:${MOCK_PORT}` } },
     { name: 'screenshots-p5', testMatch: /screens-p5\.spec\.ts/, use: { ...capture, baseURL: `http://localhost:${MOCK_PORT}` } },
+    { name: 'screenshots-extrato', testMatch: /screens-extrato\.spec\.ts/, use: { ...capture, baseURL: `http://localhost:${MOCK_PORT}` } },
   ],
   webServer: [
     {

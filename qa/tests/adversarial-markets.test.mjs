@@ -420,8 +420,9 @@ describe('MKT-6 · grants e exposição', () => {
     assert.deepEqual(fns.filter((f) => f.anon).map((f) => f.f), []);
     // Parte 4 (0017, Dev Banco; a revisar pelo QA da Parte 4): share_status (leitura, invoker) e
     // as definers do comprador, que só service_role executa (adversarial-lists LST-2 confere os grants).
+    // 0019 (Dev Banco; a revisar pelo QA): item_categories (leitura, invoker).
     assert.deepEqual(fns.filter((f) => f.s === 'public' && f.authd).map((f) => f.f).sort(),
-      ['apply_list_ops', 'is_active_user', 'is_admin', 'item_suggestions', 'price_summary', 'share_status']);
+      ['apply_list_ops', 'is_active_user', 'is_admin', 'item_categories', 'item_suggestions', 'price_summary', 'share_status']);
     assert.deepEqual(fns.filter((f) => f.s === 'app_private' && f.d).map((f) => f.f).sort(),
       // 0018 (QA-38): share_cancel_owner_links, só dos triggers de conta (EXECUTE para ninguém).
       ['list_ops_rate_hit', ...['apply_shared_ops', 'share_cancel_owner_links', 'share_create_rate_hit', 'share_leave', 'share_open', 'share_read', 'share_session_lookup']].sort());
