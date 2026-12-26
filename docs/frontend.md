@@ -577,3 +577,24 @@ Contrato final: `docs/api.md`. Códigos de erro → textos simples em `src/lib/e
   - tem teto de 2000;
   - entra na exportação e sai na exclusão da conta.
 
+
+## Tema claro/escuro (Minha conta › Aparência)
+
+- **Escolha:** Automático (igual ao celular, padrão) · Claro · Escuro. Ela fica no card "Aparência" de Minha conta e num link discreto "Aparência: …" na tela de entrada, que funciona sem login. O controle usa radios nativos com cara de seletor segmentado (`components/ThemePicker.tsx`, `styles/theme.css`).
+- **Onde fica salvo:** `localStorage['eq.theme']` = `light` | `dark`. No Automático a chave é apagada. Não vai para o servidor e não é dado pessoal.
+- **Como aplica** (`lib/theme.ts`):
+  - O `<html>` recebe `data-theme="light|dark"` (o tema em uso) e `data-theme-mode` (a escolha).
+  - Os tokens escuros e o cabeçalho escuro respondem a `:root[data-theme='dark']`.
+  - No Automático, `startTheme()` (chamado no `main.tsx`) acompanha `prefers-color-scheme` pelo `matchMedia` e as outras abas pelo evento `storage`.
+  - `<meta name="theme-color">` e `<meta name="color-scheme">` acompanham. Num tema forçado, as duas metas de theme-color ficam com a cor escolhida.
+- **Sem piscar:** `public/theme-boot.js` é um script clássico, bloqueante e pequeno no `<head>` do `index.html`, e aplica o tema antes da 1ª pintura.
+  - É servido pelo próprio site, então a CSP continua `script-src 'self'`, sem inline, sem hash e sem `'unsafe-inline'`. As regras do QA (nenhum script inline) continuam valendo.
+  - O SW o guarda junto do app (offline) e o `_headers` o serve com `no-cache`.
+  - O hash na CSP para um script inline foi descartado: um script inline exigiria afrouxar a regra do QA, e qualquer edição exigiria trocar o hash.
+  - Aplicar só no módulo do app também foi descartado: ele roda depois do CSS pintar, e o app piscaria.
+  - Se o arquivo falhar, o `main.tsx` aplica o mesmo tema antes do primeiro render. `src/theme-boot.test.ts` testa o script.
+- **O extrato (cupom) continua claro** em qualquer tema: ele usa cores fixas.
+- **Testes:**
+  - Vitest: `lib/theme.test.tsx` e `theme-boot.test.ts`.
+  - E2E: `e2e/theme.a11y.spec.ts` (Escuro → recarregar continua escuro, tema no `<html>` antes do app montar, sem violação de CSP, axe com cada tema forçado e o celular no oposto).
+  - Capturas: `npx playwright test --project=screenshots-tema` → `docs/design/tema/`.

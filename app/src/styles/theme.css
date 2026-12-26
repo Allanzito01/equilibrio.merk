@@ -1,0 +1,79 @@
+/* Aparência (Minha conta e tela de entrada): seletor segmentado com radios nativos. */
+.theme-picker {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.theme-picker__options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.theme-picker__option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-target);
+  padding: 0 var(--space-2);
+  border-radius: calc(var(--radius) - 4px);
+  color: var(--text);
+  font-weight: 700;
+  text-align: center;
+  cursor: pointer;
+}
+
+/* o radio fica por cima da opção inteira (clique/toque em qualquer ponto), invisível */
+.theme-picker__option input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.theme-picker__option:has(input:checked) {
+  background: var(--brand-strong);
+  color: var(--on-brand);
+}
+
+.theme-picker__option:has(input:focus-visible) {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.theme-picker .meta {
+  margin: var(--space-2) 0 0;
+}
+
+.theme-disclosure {
+  font-size: var(--font-size-sm);
+  text-align: center;
+}
+
+.theme-disclosure > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-target);
+  color: var(--link);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.theme-disclosure[open] {
+  text-align: start;
+}
+
+.theme-disclosure[open] > summary {
+  display: flex;
+  justify-content: center;
+}

@@ -17,7 +17,7 @@ function parseVars(block: string): Record<string, string> {
   return vars;
 }
 
-const darkStart = css.indexOf('@media (prefers-color-scheme: dark)');
+const darkStart = css.indexOf(":root[data-theme='dark']");
 const light = parseVars(css.slice(0, darkStart));
 const dark = { ...light, ...parseVars(css.slice(darkStart)) };
 

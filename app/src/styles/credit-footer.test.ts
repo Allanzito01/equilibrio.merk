@@ -25,7 +25,7 @@ const textColor = rgba(/\.credit-footer__info \{[^}]*?color: rgba\(([^)]+)\)/);
 const techColor = rgba(/\.credit-footer \.tech \{[^}]*?color: rgba\(([^)]+)\)/);
 
 function tokenHex(name: string, dark: boolean): string {
-  const darkStart = tokens.indexOf('@media (prefers-color-scheme: dark)');
+  const darkStart = tokens.indexOf(":root[data-theme='dark']");
   const part = dark ? tokens.slice(darkStart) : tokens.slice(0, darkStart);
   const m = new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})`).exec(part);
   if (!m) throw new Error(`token ${name} ausente`);

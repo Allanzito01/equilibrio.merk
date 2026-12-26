@@ -4,6 +4,13 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 1.4.0 — 26/12/2026 — Tema claro ou escuro
+
+- **Aparência:** em Minha conta (e na tela de entrada) você escolhe o tema:
+  **Automático** (igual ao celular), **Claro** ou **Escuro**. Fica salvo no aparelho
+  e já abre no tema certo, sem piscar.
+- Por baixo: o banco já aceita marcar item como **em falta** (a tela chega na próxima versão).
+
 ## V 1.3.1 — 25/12/2026 — Centavos no preço por voz
 
 - **Preço falado:** "15,50", "15.50", "quinze e cinquenta", "15 reais e 50

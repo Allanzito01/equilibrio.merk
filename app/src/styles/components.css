@@ -317,26 +317,24 @@
   outline-color: var(--on-brand);
 }
 
-@media (prefers-color-scheme: dark) {
-  .app-header {
-    background: var(--surface);
-    color: var(--text);
-    border-bottom: 3px solid var(--brand);
-  }
+:root[data-theme='dark'] .app-header {
+  background: var(--surface);
+  color: var(--text);
+  border-bottom: 3px solid var(--brand);
+}
 
-  .app-header__back,
-  .app-header__action {
-    color: var(--link);
-  }
+:root[data-theme='dark'] .app-header__back,
+:root[data-theme='dark'] .app-header__action {
+  color: var(--link);
+}
 
-  .app-header__back:hover,
-  .app-header__action:hover {
-    background: var(--surface-2);
-  }
+:root[data-theme='dark'] .app-header__back:hover,
+:root[data-theme='dark'] .app-header__action:hover {
+  background: var(--surface-2);
+}
 
-  .app-header :focus-visible {
-    outline-color: var(--focus);
-  }
+:root[data-theme='dark'] .app-header :focus-visible {
+  outline-color: var(--focus);
 }
 
 /* ===== Rodapé fixo de total ===== */

@@ -69,41 +69,48 @@
   --shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 4px 16px rgb(0 0 0 / 0.06);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --brand: #4cc77f;
-    --brand-strong: #4cc77f;
-    --brand-stronger: #6fd698;
-    --on-brand: #06210f;
+/*
+ * Tema: o <html> recebe data-theme="light|dark" (src/lib/theme.ts e o script do index.html, antes
+ * de pintar). No modo Automático o valor segue prefers-color-scheme do aparelho.
+ */
+:root[data-theme='light'] {
+  color-scheme: light;
+}
 
-    --bg: #0e1411;
-    --surface: #17201b;
-    --surface-2: #1f2a24;
-    --text: #e7efe9;
-    --text-muted: #a9b8af;
-    --border: #2e3b34;
-    --border-strong: #7d8c84;
-    --focus: #6fd698;
-    --link: #6fd698;
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --brand: #4cc77f;
+  --brand-strong: #4cc77f;
+  --brand-stronger: #6fd698;
+  --on-brand: #06210f;
 
-    --info-bg: #10233f;
-    --info-text: #9cc3ff;
-    --info-border: #6d9fe8;
-    --success-bg: #10301d;
-    --success-text: #86e0a8;
-    --success-border: #4cc77f;
-    --warning-bg: #3a2f05;
-    --warning-text: #ffd75e;
-    --warning-border: #e0b02a;
-    --danger-bg: #3b1512;
-    --danger-text: #ff9b8f;
-    --danger-border: #ff7b6b;
+  --bg: #0e1411;
+  --surface: #17201b;
+  --surface-2: #1f2a24;
+  --text: #e7efe9;
+  --text-muted: #a9b8af;
+  --border: #2e3b34;
+  --border-strong: #7d8c84;
+  --focus: #6fd698;
+  --link: #6fd698;
 
-    --meter-track: #2e3b34;
-    --meter-ok: #4cc77f;
-    --meter-warning: #e0b02a;
-    --meter-over: #ff7b6b;
+  --info-bg: #10233f;
+  --info-text: #9cc3ff;
+  --info-border: #6d9fe8;
+  --success-bg: #10301d;
+  --success-text: #86e0a8;
+  --success-border: #4cc77f;
+  --warning-bg: #3a2f05;
+  --warning-text: #ffd75e;
+  --warning-border: #e0b02a;
+  --danger-bg: #3b1512;
+  --danger-text: #ff9b8f;
+  --danger-border: #ff7b6b;
 
-    --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 4px 16px rgb(0 0 0 / 0.3);
-  }
+  --meter-track: #2e3b34;
+  --meter-ok: #4cc77f;
+  --meter-warning: #e0b02a;
+  --meter-over: #ff7b6b;
+
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 4px 16px rgb(0 0 0 / 0.3);
 }

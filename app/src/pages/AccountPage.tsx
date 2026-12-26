@@ -15,6 +15,7 @@ import { downloadJson, exportFilename } from '../lib/download';
 import { friendlyError } from '../lib/errors';
 import { Link } from '../lib/router';
 import { useApiCall } from '../lib/use-api';
+import { AppearanceSection } from '../components/ThemePicker';
 
 export const DELETED_NOTICE = 'Sua conta foi excluída e os seus dados foram apagados.';
 
@@ -151,6 +152,8 @@ export function AccountPage() {
             Trocar senha
           </Link>
         </section>
+
+        <AppearanceSection />
 
         <ExportSection />
 

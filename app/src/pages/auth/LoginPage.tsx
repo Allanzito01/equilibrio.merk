@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Alert } from '../../components/Alert';
 import { BrandBlock } from '../../components/BrandBlock';
 import { InstallButton } from '../../components/InstallButton';
+import { ThemeDisclosure } from '../../components/ThemePicker';
 import { UpdateTools } from '../../components/UpdateTools';
 import { Button } from '../../components/Button';
 import { Captcha } from '../../components/Captcha';
@@ -110,6 +111,7 @@ export function LoginPage() {
         <p className="login__legal center muted">
           <Link to={PATHS.privacy}>Política de privacidade</Link> · <Link to={PATHS.terms}>Termos de uso</Link>
         </p>
+        <ThemeDisclosure />
         <UpdateTools variant="discreet" />
       </div>
     </PageLayout>

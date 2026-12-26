@@ -29,6 +29,9 @@
 /registerSW.js
   Cache-Control: no-cache
 
+/theme-boot.js
+  Cache-Control: no-cache
+
 /manifest.webmanifest
   Cache-Control: no-cache
 
