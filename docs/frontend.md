@@ -48,6 +48,69 @@ principais, claro e escuro, e falha com qualquer violação séria ou crítica.
 Fonte única: campo `version` do `package.json` da **raiz**. O Vite injeta `__APP_VERSION__` no build
 e o rodapé de crédito mostra "V 0.1.0" em todas as telas. Diário: `CHANGELOG.md` (atualizado pelo líder).
 
+## Atualização do app (aviso "Nova versão disponível")
+
+O PWA usa `registerType: 'prompt'`: uma versão nova só entra depois do OK da pessoa. O registro do
+service worker fica no próprio app (`useRegisterSW` em `components/UpdateProvider.tsx`, montado no
+`main.tsx`), sem script inline (CSP). O `injectRegister` está desligado, então não existe mais
+`registerSW.js`. O `clientsClaim` fica ligado: na primeira visita o SW assume a página na hora e o
+app funciona offline desde o início. Nas atualizações não há `skipWaiting` automático.
+
+- **Detecção:**
+  - SW novo esperando (`onNeedRefresh`);
+  - rede de segurança: `/version.json` mais novo que a versão embutida no JS. O arquivo é gerado
+    no build com a versão da raiz (`build/version-file-plugin.ts`) e fica fora do precache. Pega
+    o cliente com JS antigo mesmo se o SW falhar.
+- **Quando checa** (`registration.update()` mais `/version.json`): ao abrir, a cada 30 min, quando
+  a aba volta a ficar visível, no `pageshow` (o app instalado fica suspenso, não fechado) e ao
+  reconectar. Há um intervalo mínimo de 10 s para não checar duas vezes seguidas.
+- **Modal** (`components/UpdateDialog.tsx`): `alertdialog` com o título "Nova versão disponível",
+  o texto "O equilibrio.merk foi atualizado para a versão X.Y.Z. Toque em OK para carregar as
+  novidades." e os botões [OK, atualizar] e "Depois". Fica fora do `#root`, que vira `inert`; o
+  foco começa no OK e fica preso no modal; Esc = "Depois".
+- **OK** (`applyUpdate` em `lib/pwa/update.ts`), o equivalente ao Ctrl+F5:
+  1. se há alterações na fila offline e há internet, envia antes ("Enviando suas alterações…"),
+     com prazo de 10 s. As filas se registram em `lib/pwa/pending.ts` (`ListsStore.start/stop`).
+     O que sobrar continua no localStorage e vai depois (as ops são idempotentes);
+  2. `updateServiceWorker(true)` (skipWaiting) e espera o SW novo assumir (`controllerchange`, 5 s);
+  3. limpa o Cache Storage:
+     - com SW novo ativo, apaga tudo menos o precache dele. Apagar o precache novo deixaria o app
+       sem abrir offline até a próxima versão;
+     - sem SW novo e com internet (rede de segurança), apaga todos os caches e desregistra o SW;
+       o reload busca tudo da rede e registra de novo;
+  4. `location.reload()`.
+
+  Caches com o prefixo `equilibrio-merk-data` nunca são apagados (reservado; hoje não há nenhum).
+  **Nunca** toca no localStorage nem no IndexedDB: a sessão e a fila sobrevivem. Se um passo
+  falhar, o reload acontece mesmo assim.
+- **"Depois":** o modal some e volta depois de 30 min, ou na próxima abertura do app. A escolha
+  não é guardada no aparelho, de propósito: quem está no meio da compra adia, mas não fica numa
+  versão velha para sempre. Ao fechar todas as abas, o SW novo assume sozinho na próxima abertura.
+- **Outra aba atualizou:** quando o SW novo assume, esta aba recarrega (`onNeedReload`).
+- **"Verificar atualizações" e "Recarregar o app"** (`components/UpdateTools.tsx`). Servem para o app
+  instalado em tela cheia, onde não há Ctrl+F5. Ficam na tela Minha conta (seção "Atualizações") e
+  na entrada (links discretos, perto do rodapé).
+  - **Verificar** checa na hora. Com versão nova, abre o mesmo modal, mesmo depois de "Depois". Sem
+    versão nova, mostra "Você já está na versão X.Y.Z". Sem internet, avisa que não deu para
+    verificar.
+  - **Recarregar o app** faz a mesma limpeza do OK e recarrega.
+- **Cache HTTP** (`public/_headers`): `/`, `/index.html`, `/version.json`, `/sw.js` e o manifest vão
+  com `Cache-Control: no-cache`. `/assets/*` continua imutável (nomes com hash).
+- **Transição a partir da v1.2.0:** quem está na v1.2.0 (`autoUpdate`, sem o aviso) recebe esta versão
+  quando o app é fechado de vez e aberto de novo, porque o SW novo espera. Daí em diante o aviso
+  funciona.
+- **Testes:**
+  - Vitest: `lib/pwa/update.test.ts` (ordem do OK, fila, offline, falhas, localStorage, registro das
+    filas), `components/update-provider.test.tsx` (modal, OK, "Depois" com 30 min, Esc, rede de
+    segurança, checagens periódicas, visibilitychange, pageshow e online, Verificar, Recarregar e
+    telas) e `lib/pwa/build-files.test.ts` (`_headers`, `version.json` e configuração do PWA);
+  - E2E `smoke`, no build de produção com o SW real: `version.json`; "Verificar atualizações";
+    rede de segurança com OK (caches limpos, SW desregistrado, localStorage intacto, precache
+    refeito); SW novo publicado com o app aberto (aviso, OK, o SW novo controla a página, sem
+    desregistrar, precache preservado). O SW novo é simulado registrando `/sw.js?v=2`, porque o
+    Playwright não intercepta o download do `sw.js` feito pelo `registration.update()`;
+  - `a11y`: modal e entrada, claro e escuro.
+
 ## Estrutura
 
 ```

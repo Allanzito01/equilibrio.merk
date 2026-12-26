@@ -4,6 +4,7 @@ import type { ListsBackend } from './backend';
 import { applyOps, applyOpsLenient, emptySnapshot, isLiveItem, OpError, withCleanNames, withDefaults } from './ops';
 import { PRICE_SUMMARY_MAX_KEYS, SUGGESTION_PREFIX_MAX } from './prices';
 import { learnFromOps, type CategoryMemory } from '../categories/group';
+import { registerPendingSender } from '../pwa/pending';
 
 /*
  * Listas no aparelho + fila de alterações (modo sem internet).
@@ -334,6 +335,8 @@ export class ListsStore {
   start(): void {
     this.stopped = false; // o StrictMode do React chama start → stop → start
     this.detach?.();
+    // Aviso de "Nova versão": espera esta fila antes de recarregar (lib/pwa/pending.ts).
+    const unregister = registerPendingSender(this);
     const onOnline = () => this.retryNow();
     const onOffline = () => this.set({ online: false });
     const onVisible = () => {
@@ -346,6 +349,7 @@ export class ListsStore {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       document.removeEventListener('visibilitychange', onVisible);
+      unregister();
     };
     void this.sync();
   }

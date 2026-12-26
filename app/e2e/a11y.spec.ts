@@ -26,6 +26,19 @@ for (const scheme of ['light', 'dark'] as const) {
       }
     });
 
+    test('aviso "Nova versão disponível" e botões de atualização', async ({ page }) => {
+      await skipCookieNotice(page);
+      await page.route('**/version.json*', (route) => route.fulfill({ contentType: 'application/json', body: '{"version":"99.0.0"}' }));
+      await page.goto('/entrar');
+      await page.getByRole('alertdialog', { name: 'Nova versão disponível' }).waitFor();
+      await audit(page, 'aviso de nova versão');
+      await page.getByRole('button', { name: 'Depois' }).click();
+      await page.unroute('**/version.json*');
+      await page.getByRole('button', { name: 'Verificar atualizações' }).click();
+      await page.getByText(/Você já está na versão/).waitFor();
+      await audit(page, 'entrada: verificar atualizações');
+    });
+
     test('telas de quem está logado', async ({ page }) => {
       await loginOk(page, 'ana', PASS);
       for (const path of ['/', '/conta', '/trocar-senha', '/fale-conosco']) {

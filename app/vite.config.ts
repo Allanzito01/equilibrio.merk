@@ -3,19 +3,25 @@ import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import { securityHeaders } from './build/security-headers-plugin';
 import { readAppVersion } from './build/version';
+import { versionFile } from './build/version-file-plugin';
+
+const appVersion = readAppVersion();
 
 export default defineConfig({
   define: {
-    __APP_VERSION__: JSON.stringify(readAppVersion()),
+    __APP_VERSION__: JSON.stringify(appVersion),
   },
   plugins: [
     react(),
     // _headers final (CSP com o host exato do Supabase); também aplicado pelo vite preview
     securityHeaders(),
+    // /version.json (versão da raiz): rede de segurança do aviso "Nova versão disponível"
+    versionFile(appVersion),
     VitePWA({
-      // Registro por arquivo externo (registerSW.js): compatível com CSP sem script inline.
-      injectRegister: 'script',
-      registerType: 'autoUpdate',
+      // Registro pelo app (virtual:pwa-register/react, em components/UpdateProvider.tsx): sem
+      // script inline (CSP). 'prompt': o SW novo espera o OK do aviso "Nova versão disponível".
+      injectRegister: false,
+      registerType: 'prompt',
       includeAssets: ['favicon.svg', 'icons/apple-touch-icon.png'],
       manifest: {
         id: '/',
@@ -43,6 +49,9 @@ export default defineConfig({
         // Nunca guardar em cache respostas da API/Supabase (dados pessoais e sessões).
         runtimeCaching: [],
         cleanupOutdatedCaches: true,
+        // Primeira visita: o SW assume a página na hora (offline desde o início, como no
+        // 'autoUpdate' de antes). Nas atualizações o SW novo espera o OK: sem skipWaiting.
+        clientsClaim: true,
       },
     }),
   ],

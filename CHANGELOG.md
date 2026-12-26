@@ -4,6 +4,16 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 1.3.0 — 25/12/2026 — Grupos automáticos e aviso de atualização
+
+- **Grupos automáticos:** ao adicionar um item, o app já põe na sublista certa
+  (sabão em pó → Limpeza, pão → Padaria, queijo → Frios…) e **aprende** com o seu
+  uso quando você move um item. Dá para desligar nos ajustes da lista.
+- **Aviso de atualização:** quando sair uma versão nova aparece "Nova versão
+  disponível"; o OK recarrega tudo (como o Ctrl+F5), sem apagar login nem listas.
+- **App instalado:** botões "Verificar atualizações" e "Recarregar o app" em
+  Minha conta e na tela de entrada; o app confere se há versão nova ao abrir.
+
 ## V 1.2.0 — 25/12/2026 — Compra no mercado e extrato de cupom
 
 - **Editar no mercado:** o formulário cabe na tela do celular, o cursor já vai

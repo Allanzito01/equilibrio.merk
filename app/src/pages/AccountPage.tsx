@@ -7,6 +7,7 @@ import { Field } from '../components/Field';
 import { Header } from '../components/Header';
 import { SignOutButton } from '../components/lists/SignOutButton';
 import { PageLayout } from '../components/PageLayout';
+import { UpdateTools } from '../components/UpdateTools';
 import { PATHS } from '../lib/access';
 import { api } from '../lib/api';
 import { useAuth, useProfile } from '../lib/auth-context';
@@ -152,6 +153,8 @@ export function AccountPage() {
         </section>
 
         <ExportSection />
+
+        <UpdateTools variant="card" />
 
         {profile.role === 'admin' ? (
           <Alert variant="info" title="Conta de administrador" live="off">

@@ -1,4 +1,5 @@
 import { render } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { App } from '../App';
 import { AuthProvider } from '../components/AuthProvider';
 import { COOKIE_NOTICE_KEY } from '../components/CookieNotice';
@@ -123,7 +124,14 @@ export class FakeListsBackend implements ListsBackend {
 
 export function renderApp(
   path: string,
-  options: { profile?: ProfileSummary | null; backend?: FakeBackend; showCookies?: boolean; lists?: FakeListsBackend } = {},
+  options: {
+    profile?: ProfileSummary | null;
+    backend?: FakeBackend;
+    showCookies?: boolean;
+    lists?: FakeListsBackend;
+    /** Envolve o <App /> (ex.: UpdateProvider, como no main.tsx). */
+    wrap?: (app: ReactElement) => ReactElement;
+  } = {},
 ) {
   window.history.replaceState(null, '', path);
   if (!options.showCookies) localStorage.setItem(COOKIE_NOTICE_KEY, NOTICE_VERSION);
@@ -133,7 +141,7 @@ export function renderApp(
     <RouterProvider>
       <ListsBackendContext.Provider value={lists}>
         <AuthProvider backend={backend}>
-          <App />
+          {options.wrap ? options.wrap(<App />) : <App />}
         </AuthProvider>
       </ListsBackendContext.Provider>
     </RouterProvider>,

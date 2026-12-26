@@ -1,4 +1,5 @@
-import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { expect, test, type Page } from '@playwright/test';
 import { collectProblems, skipCookieNotice } from './support/helpers';
 
 // Roda contra o build de PRODUÇÃO (vite preview) com os cabeçalhos de public/_headers.
@@ -94,4 +95,112 @@ test('PWA: manifest pt-BR e service worker registrado', async ({ page, request }
 test('rota desconhecida cai na página 404 do app (fallback SPA)', async ({ page }) => {
   await page.goto('/qualquer/coisa');
   await expect(page.getByRole('heading', { name: 'Página não encontrada' })).toBeVisible();
+});
+
+/* ---------- Aviso de atualização (service worker real do build de produção) ---------- */
+
+const rootVersion = (JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string }).version;
+
+/** Marca no sessionStorage (sobrevive ao reload) se o app desregistrou o SW (caminho "Ctrl+F5"). */
+async function watchUnregister(page: Page) {
+  await page.addInitScript(() => {
+    const original = ServiceWorkerRegistration.prototype.unregister;
+    ServiceWorkerRegistration.prototype.unregister = function (this: ServiceWorkerRegistration) {
+      sessionStorage.setItem('e2e-unregistered', '1');
+      return original.call(this);
+    };
+  });
+}
+const unregistered = (page: Page) => page.evaluate(() => sessionStorage.getItem('e2e-unregistered'));
+
+/** Espera o SW controlar a página (primeira visita: registra, ativa e assume). */
+async function swReady(page: Page) {
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+    if (!navigator.serviceWorker.controller) {
+      await new Promise<void>((resolve) => navigator.serviceWorker.addEventListener('controllerchange', () => resolve(), { once: true }));
+    }
+  });
+}
+
+test('version.json: versão da raiz, sem cache do service worker', async ({ request }) => {
+  const response = await request.get('/version.json');
+  expect(response.status()).toBe(200);
+  expect(await response.json()).toEqual({ version: rootVersion });
+});
+
+test('"Verificar atualizações" na entrada: sem versão nova mostra a versão atual', async ({ page }) => {
+  await skipCookieNotice(page);
+  await page.goto('/entrar');
+  await swReady(page);
+  await page.getByRole('button', { name: 'Verificar atualizações' }).click();
+  await expect(page.getByRole('status').filter({ hasText: `Você já está na versão ${rootVersion}.` })).toBeVisible();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+});
+
+test('rede de segurança: version.json mais novo abre o aviso; OK limpa os caches e recarrega sem apagar o localStorage', async ({ page }) => {
+  const problems = collectProblems(page);
+  await skipCookieNotice(page);
+  await watchUnregister(page);
+  await page.goto('/entrar');
+  await swReady(page);
+  expect(await page.evaluate(async () => (await caches.keys()).some((k) => k.startsWith('workbox-precache')))).toBe(true);
+  await page.evaluate(() => {
+    localStorage.setItem('e2e-marcador', 'sessão e fila ficam');
+    (window as unknown as { __antes?: boolean }).__antes = true;
+  });
+
+  await page.route('**/version.json*', (route) => route.fulfill({ contentType: 'application/json', body: '{"version":"99.0.0"}' }));
+  await page.getByRole('button', { name: 'Verificar atualizações' }).click();
+  const dialog = page.getByRole('alertdialog', { name: 'Nova versão disponível' });
+  await expect(dialog).toContainText('O equilibrio.merk foi atualizado para a versão 99.0.0. Toque em OK para carregar as novidades.');
+  await expect(page.getByRole('button', { name: 'OK, atualizar' })).toBeFocused();
+
+  await page.getByRole('button', { name: 'Depois' }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('button', { name: 'Verificar atualizações' }).click();
+  await expect(dialog).toBeVisible();
+
+  await page.unroute('**/version.json*'); // depois do reload, a versão publicada volta a ser a atual
+  await Promise.all([page.waitForEvent('load'), page.getByRole('button', { name: 'OK, atualizar' }).click()]);
+  await expect(page.getByRole('button', { name: 'Entrar' })).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { __antes?: boolean }).__antes)).toBeUndefined(); // recarregou
+  expect(await page.evaluate(() => localStorage.getItem('e2e-marcador'))).toBe('sessão e fila ficam');
+  expect(await unregistered(page)).toBe('1'); // sem SW novo: Ctrl+F5 de verdade
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await swReady(page); // registrou de novo e voltou a guardar o app para usar offline
+  await expect.poll(() => page.evaluate(async () => (await caches.keys()).some((k) => k.startsWith('workbox-precache')))).toBe(true);
+  expect(problems).toEqual([]);
+});
+
+test('SW novo publicado com o app aberto: aviso → OK → o SW novo assume e a página recarrega', async ({ page }) => {
+  await skipCookieNotice(page);
+  await watchUnregister(page);
+  await page.goto('/entrar');
+  await swReady(page);
+  await page.evaluate(() => {
+    localStorage.setItem('e2e-marcador', 'sessão e fila ficam');
+    (window as unknown as { __antes?: boolean }).__antes = true;
+  });
+  await page.route('**/version.json*', (route) => route.fulfill({ contentType: 'application/json', body: '{"version":"99.0.0"}' }));
+
+  // "Publica" um SW novo: outro endereço de script conta como versão nova para o navegador
+  // (o Playwright não intercepta o download do sw.js feito pelo registration.update()).
+  await page.evaluate(() => navigator.serviceWorker.register('/sw.js?v=2', { scope: '/' }).then(() => undefined));
+  const dialog = page.getByRole('alertdialog', { name: 'Nova versão disponível' });
+  await expect(dialog).toBeVisible({ timeout: 20_000 }); // needRefresh do vite-plugin-pwa
+  await expect(dialog).toContainText('versão 99.0.0');
+  expect(await page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.waiting?.scriptURL)).toMatch(/\/sw\.js\?v=2$/);
+
+  await Promise.all([page.waitForEvent('load'), page.getByRole('button', { name: 'OK, atualizar' }).click()]);
+  await expect(page.getByRole('button', { name: 'Entrar' })).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { __antes?: boolean }).__antes)).toBeUndefined(); // recarregou
+  // O SW NOVO controla a página. (Ao recarregar, o app registra '/sw.js' de novo, outro endereço
+  // para o navegador, e aparece mais um SW esperando: efeito só do truque do ?v=2 deste teste.)
+  const controller = await page.evaluate(() => navigator.serviceWorker.controller?.scriptURL ?? null);
+  expect(controller).toMatch(/\/sw\.js\?v=2$/);
+  expect(await unregistered(page)).toBeNull(); // ativou o SW novo (skipWaiting), sem desregistrar
+  expect(await page.evaluate(() => localStorage.getItem('e2e-marcador'))).toBe('sessão e fila ficam');
+  // O precache do SW novo ficou: o app continua abrindo sem internet.
+  expect(await page.evaluate(async () => (await caches.keys()).some((k) => k.startsWith('workbox-precache')))).toBe(true);
 });

@@ -13,6 +13,16 @@
   Cross-Origin-Resource-Policy: same-origin
   X-Permitted-Cross-Domain-Policies: none
 
+# HTML e versão sempre revalidados: o app nunca fica preso numa versão antiga.
+/
+  Cache-Control: no-cache
+
+/index.html
+  Cache-Control: no-cache
+
+/version.json
+  Cache-Control: no-cache
+
 /sw.js
   Cache-Control: no-cache
 

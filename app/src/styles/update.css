@@ -1,0 +1,47 @@
+/* Aviso de atualização do PWA e botões "Verificar atualizações" / "Recarregar o app". */
+
+.update-dialog {
+  z-index: 2000; /* acima das folhas da lista */
+}
+
+.link-button {
+  display: inline-block;
+  min-height: var(--touch-target);
+  padding: var(--space-3) var(--space-1);
+  border: 0;
+  background: transparent;
+  color: var(--link);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+  cursor: pointer;
+}
+
+.link-button:disabled {
+  color: var(--text-muted);
+  cursor: progress;
+}
+
+.update-tools--discreet {
+  font-size: var(--font-size-sm);
+}
+
+.update-tools--discreet p {
+  margin: 0;
+}
+
+/* Aviso curto: "Você já está na versão X.Y.Z" */
+.update-toast {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 600;
+  text-align: center;
+}
+
+.update-toast:empty {
+  display: none;
+}
