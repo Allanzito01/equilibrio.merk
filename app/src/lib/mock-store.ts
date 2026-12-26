@@ -34,6 +34,15 @@ export interface MockDb {
   /** Parte 4: links compartilhados e sessões de comprador (simulados). */
   shareLinks?: MockShareLink[];
   shareSessions?: MockShareSession[];
+  /** Grupos automáticos (0019): memória item → grupo de cada conta (chave = id do usuário). */
+  categories?: Record<string, Record<string, MockCategory>>;
+}
+
+export interface MockCategory {
+  group: string;
+  subgroup: string | null;
+  hits: number;
+  updatedAt: string;
 }
 
 /**

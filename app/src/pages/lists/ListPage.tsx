@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Alert } from '../../components/Alert';
 import { Button } from '../../components/Button';
 import { Checkbox } from '../../components/Checkbox';
@@ -11,6 +11,10 @@ import { SyncStatus } from '../../components/lists/SyncStatus';
 import { PageLayout } from '../../components/PageLayout';
 import { Sheet } from '../../components/Sheet';
 import { PickDialog } from '../../components/lists/PickDialog';
+import { GroupToast } from '../../components/lists/GroupToast';
+import type { Placement } from '../../lib/categories/group';
+import { setAutoGroup, useAutoGroup } from '../../lib/categories/setting';
+import { useGroupOps, type GroupOps } from '../../lib/categories/use-auto-group';
 import { PriceMic } from '../../components/lists/PriceMic';
 import { SelectField } from '../../components/SelectField';
 import { TotalFooter } from '../../components/TotalFooter';
@@ -124,6 +128,15 @@ export function ListScreen({
   const estimate = estimateWithHistory(items, prices.index, marketId);
   const priceInfo: PriceInfo = { index: prices.index, marketId, staleSince: prices.staleSince };
   useSharePolling(list.id, owner); // D7: com o link ativo, busca as mudanças a cada 10 s
+  // Grupos automáticos: a memória da conta é recarregada ao abrir a lista (o cache vale enquanto isso).
+  useEffect(() => {
+    if (owner) void store.loadCategories();
+  }, [store, owner, list.id]);
+  const groupOps = useGroupOps(list.id, owner);
+  const autoGroupOn = useAutoGroup();
+  const [placed, setPlaced] = useState<Placement[] | null>(null);
+  const closeToast = useCallback(() => setPlaced(null), [setPlaced]);
+  const liveIn = (sectionId: string) => items.filter((i) => i.sectionId === sectionId).length;
 
   const mutate = (ops: ListOp[], ok?: string) => {
     const result = store.mutate(ops);
@@ -149,7 +162,26 @@ export function ListScreen({
       <div className="stack">
         <SyncStatus />
         {top}
-        <QuickAdd listId={list.id} sections={sections.map((s) => s.section)} status={status} onStatus={setStatus} />
+        <QuickAdd
+          listId={list.id}
+          sections={sections.map((s) => s.section)}
+          status={status}
+          onStatus={setStatus}
+          groupOps={groupOps}
+          onGrouped={(p) => setPlaced(p.length ? p : null)}
+          notice={
+            placed && (
+              <GroupToast
+                key={placed.map((p) => p.itemId).join()}
+                placed={placed}
+                sections={sections.map((s) => s.section)}
+                liveIn={liveIn}
+                mutate={mutate}
+                onClose={closeToast}
+              />
+            )
+          }
+        />
 
         {items.length === 0 && <p className="muted">A lista está vazia. Adicione o primeiro item acima.</p>}
 
@@ -190,6 +222,12 @@ export function ListScreen({
           <p className="meta" data-testid="list-market">
             Onde vou comprar: <strong>{market ? market.name : 'sem mercado definido'}</strong>
           </p>
+          <Checkbox
+            checked={autoGroupOn}
+            onChange={(e) => setAutoGroup(e.target.checked)}
+            label="Agrupar automaticamente"
+            description="Itens novos vão para a sublista do grupo (Limpeza, Padaria…), criada se faltar. Vale neste aparelho."
+          />
           <Button variant="secondary" block aria-expanded={editingList} onClick={() => setEditingList((v) => !v)}>
             {editingList ? 'Fechar edição da lista' : 'Editar nome, limite e mercado'}
           </Button>
@@ -240,11 +278,19 @@ function QuickAdd({
   sections,
   status,
   onStatus,
+  groupOps,
+  onGrouped,
+  notice,
 }: {
   listId: string;
   sections: ListSection[];
   status: string;
   onStatus: (s: string) => void;
+  /** "Adicionado em Limpeza · Trocar": logo abaixo do campo do nome (fica à vista no celular). */
+  notice?: ReactNode;
+  /** Grupos automáticos: põe os itens sem sublista na sublista do grupo. */
+  groupOps: GroupOps;
+  onGrouped: (placed: Placement[]) => void;
 }) {
   const store = useListsStore();
   const [name, setName] = useState('');
@@ -261,7 +307,7 @@ function QuickAdd({
   const { view } = useListsState();
   const listItems = useMemo(() => (view?.items ?? []).filter((i) => i.listId === listId), [view, listId]);
   // Parte 5: voz na mesma sublista escolhida aqui (D4).
-  const voice = useVoice({ listId, sectionId: validSection || null, items: listItems, fieldRef: input });
+  const voice = useVoice({ listId, sectionId: validSection || null, items: listItems, fieldRef: input, groupOps, onGrouped });
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -274,21 +320,29 @@ function QuickAdd({
       (nameProblem ? input : quantityInput).current?.focus();
       return;
     }
-    const result = store.mutate([
-      {
-        op: 'item.create',
-        id: newId(),
-        listId,
-        sectionId: validSection || null,
-        name: clean,
-        quantity: parseQuantity(quantity),
-        unit,
-      },
-    ]);
+    const create: ListOp = {
+      op: 'item.create',
+      id: newId(),
+      listId,
+      sectionId: validSection || null,
+      name: clean,
+      quantity: parseQuantity(quantity),
+      unit,
+    };
+    // Sublista escolhida aqui manda; "Sem sublista" deixa o grupo automático decidir.
+    const grouped = validSection ? { ops: [create], placed: [] } : groupOps([create]);
+    let result = store.mutate(grouped.ops);
+    let placed = grouped.placed;
+    if (!result.ok && grouped.placed.length) {
+      // ex.: a lista já tem 30 sublistas — adiciona sem agrupar
+      result = store.mutate([create]);
+      placed = [];
+    }
     if (!result.ok) {
       setError(result.message);
       return;
     }
+    onGrouped(placed);
     setError(null);
     setName('');
     setQuantity('1');
@@ -317,6 +371,7 @@ function QuickAdd({
         <MicButton voice={voice} />
       </div>
       <VoiceHint voice={voice} />
+      {notice}
       {sections.length > 0 && (
         <SelectField
           label="Em qual sublista"

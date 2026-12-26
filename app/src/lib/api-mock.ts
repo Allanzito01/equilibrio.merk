@@ -20,13 +20,15 @@ import {
   setMockSessionUserId,
   uuid,
   SHARE_DAYS,
+  type MockCategory,
   type MockDb,
   type MockShareLink,
   type MockShareSession,
   type MockUser,
 } from './mock-store';
 import { applyOps, cleanName, emptySnapshot, isLiveItem, MAX_ROWS_PER_BATCH, OpError } from './lists/ops';
-import { priceSummaryFrom, ReadInputError, suggestionsFrom } from './lists/prices';
+import { itemKey, priceSummaryFrom, ReadInputError, suggestionsFrom } from './lists/prices';
+import { categoryName, learnFromOps, type CategoryRow } from './categories/group';
 import { USERNAME_MAX, USERNAME_MIN, USERNAME_PATTERN } from './validation';
 
 /*
@@ -155,6 +157,7 @@ function handle(name: FunctionName, body: unknown, db: MockDb): unknown {
           messages: db.messages.filter((m) => m.senderId === me.id).map(({ senderId: _s, senderUsername: _u, id: _i, ...m }) => m),
           securityEvents: db.audit.filter((e) => e.targetId === me.id).map((e) => ({ event: e.event, createdAt: e.createdAt })),
           ...exportLists(db.lists[me.id] ?? emptySnapshot()), // listas, sublistas, itens, compras, mercados e preços
+          itemCategories: categoryRows(db, me.id), // grupos automáticos (0019)
         };
       }
       if (action === 'delete') {
@@ -164,6 +167,7 @@ function handle(name: FunctionName, body: unknown, db: MockDb): unknown {
         db.users = db.users.filter((u) => u.id !== me.id);
         db.messages = db.messages.filter((m) => m.senderId !== me.id);
         db.lists = Object.fromEntries(Object.entries(db.lists).filter(([owner]) => owner !== me.id));
+        if (db.categories) db.categories = Object.fromEntries(Object.entries(db.categories).filter(([owner]) => owner !== me.id));
         setMockSessionUserId(null);
         return null;
       }
@@ -204,6 +208,7 @@ function handle(name: FunctionName, body: unknown, db: MockDb): unknown {
           db.users = db.users.filter((u) => u.id !== t.id);
           db.messages = db.messages.filter((m) => m.senderId !== t.id);
           db.lists = Object.fromEntries(Object.entries(db.lists).filter(([owner]) => owner !== t.id));
+          if (db.categories) db.categories = Object.fromEntries(Object.entries(db.categories).filter(([owner]) => owner !== t.id));
           db.failures = Object.fromEntries(Object.entries(db.failures).filter(([name]) => name !== t.username));
           return null;
         }
@@ -339,7 +344,11 @@ export function mockApplyListOps(ops: unknown): ApplyOpsResponse {
       ownedByOther: (id) => others.has(id),
       rowBudget: MAX_ROWS_PER_BATCH, // QA-18
     });
+    const before = db.lists[me.id] ?? emptySnapshot();
+    categoriesOf(db, me.id); // semente com o estado de ANTES (como a migration)
     db.lists[me.id] = next;
+    // 0019: o dono ensina a memória item → grupo nas próprias ops (o link compartilhado não passa aqui).
+    learnCategories(db, me.id, before, next, ops as ListOp[], now);
     // D8: finalizar expira o link na hora; mandar a lista para a lixeira cancela.
     for (const op of ops as ListOp[]) {
       if (op.op === 'list.finalize') endShareLinks(db, op.id, 'expired', now);
@@ -377,6 +386,75 @@ export function mockPriceSummary(keys: unknown[] | null): ApiResult<PriceSummary
 
 export function mockItemSuggestions(prefix: string): ApiResult<ItemSuggestion[]> {
   return readRpc((s) => suggestionsFrom(s.pricePoints ?? [], prefix));
+}
+
+/* ===== Grupos automáticos — memória item → grupo (mesmas regras da 0019) ===== */
+
+const CATEGORY_MAX_ROWS = 2000;
+
+/** A migration já aprende com os itens que estavam em sublistas (semente), uma vez por conta. */
+function categoriesOf(db: MockDb, ownerId: string): Record<string, MockCategory> {
+  db.categories ??= {};
+  const existing = db.categories[ownerId];
+  if (existing) return existing;
+  const memory: Record<string, MockCategory> = {};
+  const s = db.lists[ownerId] ?? emptySnapshot();
+  const items = s.items.filter((i) => i.sectionId && !i.deletedAt).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
+  for (const item of items) {
+    const key = itemKey(item.name);
+    const section = s.sections.find((x) => x.id === item.sectionId && x.listId === item.listId);
+    const group = section ? categoryName(section.name) : null;
+    if (!key || !group) continue;
+    const prev = memory[key];
+    memory[key] = { group, subgroup: null, hits: (prev?.hits ?? 0) + 1, updatedAt: item.updatedAt };
+  }
+  db.categories[ownerId] = memory;
+  return memory;
+}
+
+function learnCategories(db: MockDb, ownerId: string, before: ListsSnapshot, after: ListsSnapshot, ops: ListOp[], now: string): void {
+  if (!Array.isArray(ops)) return;
+  let memory = categoriesOf(db, ownerId);
+  for (const [key, group] of learnFromOps(before, after, ops)) {
+    const prev = memory[key];
+    const inserted = !prev;
+    memory[key] = {
+      group,
+      subgroup: prev && prev.group === group ? prev.subgroup : null,
+      hits: (prev?.hits ?? 0) + 1,
+      updatedAt: now,
+    };
+    const keys = Object.keys(memory);
+    if (inserted && keys.length > CATEGORY_MAX_ROWS) {
+      // saem as de menor hits e, no empate, as mais antigas; a recém-aprendida nunca sai
+      const out = keys
+        .filter((k) => k !== key)
+        .sort((a, b) => (memory[a] as MockCategory).hits - (memory[b] as MockCategory).hits || (memory[a] as MockCategory).updatedAt.localeCompare((memory[b] as MockCategory).updatedAt))
+        .slice(0, keys.length - CATEGORY_MAX_ROWS);
+      const drop = new Set(out);
+      memory = Object.fromEntries(Object.entries(memory).filter(([k]) => !drop.has(k)));
+      (db.categories ??= {})[ownerId] = memory;
+    }
+  }
+}
+
+function categoryRows(db: MockDb, ownerId: string): CategoryRow[] {
+  return Object.entries(categoriesOf(db, ownerId))
+    .map(([itemKey, c]) => ({ itemKey, group: c.group, subgroup: c.subgroup, hits: c.hits, updatedAt: c.updatedAt }))
+    .sort((a, b) => b.hits - a.hits || b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, CATEGORY_MAX_ROWS);
+}
+
+/** item_categories(): conta sem acesso → erro (42501); o resto lê a própria memória. */
+export function mockItemCategories(): ApiResult<CategoryRow[]> {
+  const db = loadDb();
+  const me = db.users.find((u) => u.id === getMockSessionUserId());
+  if (!me || me.status !== 'active' || me.mustChangePassword) {
+    return { ok: false, error: { code: 'forbidden', message: 'Conta sem acesso.' } };
+  }
+  const rows = categoryRows(db, me.id);
+  saveDb(db); // guarda a semente
+  return { ok: true, data: rows };
 }
 
 /* ===== Parte 4 — link compartilhado (mesmas regras da 0017 e da função `share`) ===== */

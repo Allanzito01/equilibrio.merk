@@ -489,3 +489,28 @@ Contrato final: `docs/api.md`. Códigos de erro → textos simples em `src/lib/e
 - **🎤 no preço** (`components/lists/PriceMic.tsx`) usa `lib/voice/speech.ts` com `stopOnFinal` e o mesmo aviso de primeiro uso da lista por voz. A fala passa por `parsePriceBRL` (`lib/voice/price.ts`, função pura) e só preenche o campo: nada é salvo nem gravado. Sem suporte a voz, o botão não aparece. Erro de permissão mostra uma mensagem amigável.
 - Ao salvar um preço novo num item **não pego**, aparece "Marcar *Arroz* como pego?" (`PickDialog`, `role="alertdialog"`), com foco em **Sim, marcar**. Esc vale como **Agora não**, e o foco volta para a caixa do item. Item já pego não pergunta.
 - **Ordem:** em cada sublista e na parte sem sublista, os não pegos ficam em cima e os pegos embaixo, cada bloco na ordem original. Ao marcar, o item muda de lugar, a mudança é anunciada no `role="status"` e o foco continua na caixa dele. Vale também para quem recebeu o link, porque a tela é a mesma (`ListScreen`).
+
+## Grupos automáticos
+
+- **Dicionário embutido** (`app/src/lib/categories/dictionary.ts`): cerca de 370 itens comuns → grupo › subgrupo, em 12 grupos (Hortifrúti, Padaria, Frios e Laticínios, Açougue e Peixaria, Mercearia, Bebidas, Limpeza, Higiene e Beleza, Congelados, Bebê, Pet, Utilidades).
+  - A chave é a do banco (`itemKey`).
+  - A busca vai por níveis, do nome inteiro até a primeira palavra ("sabão em pó Omo 1 kg" → "sabão em pó"). Cada nível tenta também o plural simples (limões → limão, pães → pão).
+- **Prioridade** (`lib/categories/group.ts`, `resolveGroup`): em cada nível, a memória da conta (`item_categories()`, lida ao abrir a lista e guardada no aparelho com a chave `equilibrio-merk-lists-categories`, ligada à conta) vem antes do dicionário. O nome mais específico ganha: "leite condensado" vai para Mercearia mesmo que a conta tenha ensinado "leite".
+- **Ao adicionar** (digitado ou por voz) com "Sem sublista": `autoGroup` põe o item na sublista com o nome do grupo (sem diferença de maiúsculas/acentos) e acrescenta um `section.create` no mesmo lote se ela faltar.
+  - Também funciona sem internet.
+  - Se a lista já tem 30 sublistas, o item entra sem agrupar.
+  - Sublista escolhida em "Em qual sublista" manda.
+  - Quem usa o link compartilhado não agrupa.
+- **Aviso** (`components/lists/GroupToast.tsx`): aparece logo abaixo do campo, com "Adicionado em Limpeza · Trocar".
+  - "Trocar" abre a escolha da sublista e move o item.
+  - Se a sublista foi criada só para ele e ficou vazia, ela vai para a lixeira.
+  - O aviso some depois de 8 s, se ninguém estiver nele.
+  - No Desfazer da voz, as sublistas criadas que ficaram vazias saem junto.
+- **Aprender:** o banco aprende nas ops (0019). O app atualiza o cache na hora, em `ListsStore.mutate`, com as mesmas regras do trigger (`learnFromOps`).
+- **Desligar:** "Agrupar automaticamente", no cartão de ajustes da lista. Fica ligado por padrão e é guardado no aparelho (`equilibrio-merk-agrupar`).
+- **Modo simulado:** a memória fica no banco simulado (localStorage), com o mesmo contrato:
+  - a semente vem dos itens em sublistas;
+  - aprende nas ops do dono;
+  - tem teto de 2000;
+  - entra na exportação e sai na exclusão da conta.
+

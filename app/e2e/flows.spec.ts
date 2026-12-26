@@ -323,7 +323,8 @@ test('listas sem internet: alterações ficam na fila, finalizar é bloqueado e 
   await page.getByLabel('Adicionar item').fill('Leite');
   await page.getByRole('button', { name: 'Adicionar', exact: true }).click();
   await page.getByRole('checkbox', { name: /Feijão carioca/ }).check();
-  await expect(page.getByText('Sem internet — 2 alterações aguardando envio')).toBeVisible();
+  // grupos automáticos funcionam sem internet: "Leite" cria "Frios e Laticínios" (+1 alteração)
+  await expect(page.getByText('Sem internet — 3 alterações aguardando envio')).toBeVisible();
 
   await page.getByRole('button', { name: 'Finalizar compra' }).click();
   await expect(page.getByText('Para finalizar a compra é preciso estar com internet.')).toBeVisible();
@@ -333,7 +334,7 @@ test('listas sem internet: alterações ficam na fila, finalizar é bloqueado e 
   // sair com fila pendente: avisa antes
   await page.getByRole('link', { name: 'Voltar' }).click();
   await page.getByRole('button', { name: 'Sair' }).click();
-  await expect(page.getByText(/Há 2 alterações das suas listas que ainda não foram enviadas/)).toBeVisible();
+  await expect(page.getByText(/Há 3 alterações das suas listas que ainda não foram enviadas/)).toBeVisible();
   await page.getByRole('button', { name: 'Cancelar' }).click();
 
   await context.setOffline(false);
@@ -627,5 +628,50 @@ test('extrato de compra antiga (simulado): histórico → "Ver extrato" → cupo
   expect(copied).toContain('TOTAL                   R$ 28,89');
   const wa = plain.getByRole('link', { name: 'Enviar pelo WhatsApp (abre em nova aba)' });
   expect(decodeURIComponent((await wa.getAttribute('href'))?.replace('https://wa.me/?text=', '') ?? '')).toBe('```\n' + copied + '\n```');
+  expect(problems).toEqual([]);
+});
+
+/* ===== Grupos automáticos ===== */
+
+test('grupos automáticos: "sabão em pó" e "pão" numa lista vazia criam Limpeza e Padaria; Trocar; desligar', async ({ page }) => {
+  const problems = collectProblems(page);
+  await skipCookieNotice(page);
+  await loginOk(page, 'ana', PASS);
+  await page.getByLabel('Nova lista').fill('Feira da semana');
+  await page.getByRole('button', { name: 'Criar lista' }).click();
+  await page.getByRole('list', { name: 'Minhas listas' }).getByRole('link', { name: /Feira da semana/ }).click();
+  await expect(page.getByRole('heading', { name: 'Feira da semana', level: 1 })).toBeVisible();
+
+  const field = page.getByRole('combobox', { name: 'Adicionar item' });
+  await field.fill('sabão em pó');
+  await page.getByRole('button', { name: 'Adicionar' }).click();
+  await expect(page.locator('.group-toast')).toContainText('Adicionado em Limpeza');
+  await field.fill('pão');
+  await page.getByRole('button', { name: 'Adicionar' }).click();
+  await expect(page.locator('.group-toast')).toContainText('Adicionado em Padaria');
+
+  const limpeza = page.getByRole('region', { name: 'Sublista Limpeza' });
+  const padaria = page.getByRole('region', { name: 'Sublista Padaria' });
+  await expect(limpeza.getByRole('checkbox', { name: /sabão em pó/ })).toBeVisible();
+  await expect(padaria.getByRole('checkbox', { name: /pão/ })).toBeVisible();
+
+  // Trocar: "pão" vai para Limpeza (só para testar) e a Padaria criada para ele sai
+  await page.getByRole('button', { name: 'Trocar a sublista de pão' }).click();
+  await page.getByLabel('Mover pão para').selectOption({ label: 'Limpeza' });
+  await page.getByRole('button', { name: 'Mover', exact: true }).click();
+  await expect(padaria).toHaveCount(0);
+  await expect(limpeza.getByRole('checkbox', { name: /pão/ })).toBeVisible();
+
+  // aprendeu (modo simulado = memória no localStorage): "pães" (singular "pão") vai para Limpeza
+  await field.fill('pães');
+  await page.getByRole('button', { name: 'Adicionar' }).click();
+  await expect(page.locator('.group-toast')).toContainText('Adicionado em Limpeza');
+
+  // desligado: volta a ficar sem sublista e nada de aviso
+  await page.getByRole('checkbox', { name: /Agrupar automaticamente/ }).uncheck();
+  await field.fill('banana');
+  await page.getByRole('button', { name: 'Adicionar' }).click();
+  await expect(page.getByRole('region', { name: 'Sublista Hortifrúti' })).toHaveCount(0);
+  await expect(page.getByRole('checkbox', { name: /banana/ })).toBeVisible();
   expect(problems).toEqual([]);
 });

@@ -261,7 +261,8 @@ describe('D2/D5/D6: ouvir → conferir → adicionar → desfazer (dono)', () =>
     await act(async () => {
       window.dispatchEvent(new Event('online'));
     });
-    await waitFor(() => expect(lists.sent.flat().map((o) => o.op)).toEqual(['item.create', 'item.delete']));
+    // Grupos automáticos: café cria "Mercearia"; o Desfazer apaga o item e a sublista que ficou vazia.
+    await waitFor(() => expect(lists.sent.flat().map((o) => o.op)).toEqual(['section.create', 'item.create', 'item.delete', 'section.delete']));
     expect(items(lists).map((i) => i.name)).toEqual(['Arroz']);
   });
 

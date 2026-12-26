@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import type { ListItem, Unit } from '../api-types';
+import type { ListItem, ListOp, Unit } from '../api-types';
+import type { Placement } from '../categories/group';
 import { useListsStore } from '../lists/context';
 import { formatQuantity, parseQuantity, quantityInputProblem } from '../lists/money';
 import { cleanName, ITEM_NAME_MAX } from '../lists/ops';
@@ -26,6 +27,8 @@ export interface VoiceRow {
 export interface VoiceUndo {
   text: string;
   plan: Pick<VoicePlan, 'createdIds' | 'added'>;
+  /** Sublistas criadas pelo grupo automático (saem no Desfazer se ficarem vazias). */
+  createdSections?: string[];
 }
 
 /** QA-48: linha sem nome (pedaço só com quantidade) vem marcada. */
@@ -62,12 +65,17 @@ export function useVoice({
   sectionId,
   items,
   fieldRef,
+  groupOps,
+  onGrouped,
 }: {
   listId: string;
   sectionId: string | null;
   items: readonly ListItem[];
   /** Sem suporte de voz, o foco volta a este campo ("Adicionar item"). */
   fieldRef?: RefObject<HTMLInputElement>;
+  /** Grupos automáticos (só sem sublista escolhida): põe cada item na sublista do grupo. */
+  groupOps?: (ops: ListOp[]) => { ops: ListOp[]; placed: Placement[] };
+  onGrouped?: (placed: Placement[]) => void;
 }): VoiceState {
   const store = useListsStore();
   const [supported] = useState(speechSupported);
@@ -217,18 +225,26 @@ export function useVoice({
       cancel();
       return;
     }
-    const result = store.mutate(plan.ops);
+    const grouped = sectionId === null && groupOps ? groupOps(plan.ops) : { ops: plan.ops, placed: [] };
+    let result = store.mutate(grouped.ops);
+    let placed = grouped.placed;
+    if (!result.ok && placed.length) {
+      result = store.mutate(plan.ops); // ex.: limite de sublistas — adiciona sem agrupar
+      placed = [];
+    }
     if (!result.ok) {
       setMessage(result.message);
       return;
     }
+    onGrouped?.(placed);
+    const createdSections = [...new Set(placed.filter((p) => p.created).map((p) => p.sectionId))];
     const n = plan.created + plan.summed;
     const text = `${n} ${n === 1 ? 'item adicionado' : 'itens adicionados'}${plan.summed ? ` (${plan.summed === 1 ? '1 somado a um item que já estava na lista' : `${plan.summed} somados a itens que já estavam na lista`})` : ''}.`;
     setRows([]);
     setPhase('idle');
     setMessage('');
     clearTimeout(undoTimer.current);
-    setUndo({ text, plan: { createdIds: plan.createdIds, added: plan.added } });
+    setUndo({ text, plan: { createdIds: plan.createdIds, added: plan.added }, createdSections });
     undoTimer.current = setTimeout(() => {
       // QA-57: só devolve o foco se ele estava no próprio "Desfazer"
       const onUndo = document.activeElement instanceof Element && document.activeElement.closest('.voice-undo') !== null;
@@ -236,13 +252,20 @@ export function useVoice({
       if (onUndo) focusBack();
     }, UNDO_MS);
     focusBack();
-  }, [rows, items, listId, sectionId, store, cancel, focusBack]);
+  }, [rows, items, listId, sectionId, store, cancel, focusBack, groupOps, onGrouped]);
 
   const undoNow = useCallback(() => {
     if (!undo) return;
     clearTimeout(undoTimer.current);
     // QA-49: subtrai da quantidade ATUAL o que a voz somou; D6: pela fila, funciona sem internet
-    const { ops, changed } = resolveVoiceUndo(undo.plan, items);
+    const resolved = resolveVoiceUndo(undo.plan, items);
+    const { changed } = resolved;
+    const ops = [...resolved.ops];
+    // sublista que o grupo automático criou para estes itens e ficou vazia sai junto
+    for (const sid of undo.createdSections ?? []) {
+      const others = items.some((i) => i.sectionId === sid && !i.deletedAt && !undo.plan.createdIds.includes(i.id));
+      if (!others) ops.push({ op: 'section.delete', id: sid });
+    }
     const result = ops.length ? store.mutate(ops) : { ok: true as const };
     setUndo(null);
     focusBack();

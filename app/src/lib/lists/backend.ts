@@ -16,6 +16,7 @@ import type {
   Unit,
 } from '../api-types';
 import { isUnit } from './money';
+import type { CategoryRow } from '../categories/group';
 import { getSupabase } from '../supabase';
 
 /*
@@ -71,6 +72,8 @@ export interface ListsBackend {
   priceSummary?(keys: string[]): Promise<ReadResult<PriceSummaryRow[]>>;
   /** Parte 3: até 8 nomes já comprados que começam com o texto. */
   itemSuggestions?(prefix: string): Promise<ReadResult<ItemSuggestion[]>>;
+  /** Grupos automáticos (0019): a memória item → grupo da conta, mais usados primeiro. */
+  itemCategories?(): Promise<ReadResult<CategoryRow[]>>;
   /**
    * Parte 4: share.create / share.cancel, SOZINHAS e fora da fila (só com internet). O código do
    * link vem só na resposta do share.create e não é guardado em lugar nenhum.
@@ -204,6 +207,12 @@ export function mapSuggestion(r: unknown): ItemSuggestion | null {
   if (!isObject(r) || typeof r.name !== 'string' || !r.name) return null;
   const unit = unitOf(r.unit);
   return unit ? { name: r.name, unit, times: num(r.times) || 0, lastBoughtAt: str(r.last_bought_at) } : null;
+}
+
+/** Linha de item_categories() (camelCase); linha estranha é ignorada. */
+export function mapCategoryRow(r: unknown): CategoryRow | null {
+  if (!isObject(r) || typeof r.itemKey !== 'string' || !r.itemKey || typeof r.group !== 'string' || !r.group) return null;
+  return { itemKey: r.itemKey, group: r.group, subgroup: strOrNull(r.subgroup), hits: num(r.hits) || 0, updatedAt: str(r.updatedAt) };
 }
 
 /** Leitura por RPC: rede → network; qualquer erro (400/22023, 5xx, formato) → unavailable. */
@@ -351,6 +360,14 @@ export const supabaseListsBackend: ListsBackend = {
       return { kind: 'network' };
     }
   },
+  async itemCategories() {
+    try {
+      const { data, error, status } = await getSupabase().rpc('item_categories');
+      return readRows(data, error, status, mapCategoryRow);
+    } catch {
+      return { kind: 'network' };
+    }
+  },
   async shareOp(op) {
     try {
       const { data, error, status } = await getSupabase().rpc('apply_list_ops', { ops: [op] });
@@ -406,6 +423,12 @@ export const mockListsBackend: ListsBackend = {
     if (navigator.onLine === false) return { kind: 'network' };
     const { mockItemSuggestions } = await import('../api-mock');
     const result = mockItemSuggestions(prefix);
+    return result.ok ? { kind: 'ok', data: result.data } : { kind: 'unavailable' };
+  },
+  async itemCategories() {
+    if (navigator.onLine === false) return { kind: 'network' };
+    const { mockItemCategories } = await import('../api-mock');
+    const result = mockItemCategories();
     return result.ok ? { kind: 'ok', data: result.data } : { kind: 'unavailable' };
   },
   async shareOp(op) {

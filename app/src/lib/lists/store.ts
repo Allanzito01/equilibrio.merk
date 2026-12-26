@@ -3,6 +3,7 @@ import { friendlyError } from '../errors';
 import type { ListsBackend } from './backend';
 import { applyOps, applyOpsLenient, emptySnapshot, isLiveItem, OpError, withCleanNames, withDefaults } from './ops';
 import { PRICE_SUMMARY_MAX_KEYS, SUGGESTION_PREFIX_MAX } from './prices';
+import { learnFromOps, type CategoryMemory } from '../categories/group';
 
 /*
  * Listas no aparelho + fila de alterações (modo sem internet).
@@ -44,13 +45,16 @@ export interface StoreKeys {
   cache: string;
   queue: string;
   prices: string;
+  /** Grupos automáticos: memória item → grupo da conta (só o dono; o link não tem). */
+  categories?: string;
 }
 
 export const CACHE_KEY = 'equilibrio-merk-lists-cache';
 export const QUEUE_KEY = 'equilibrio-merk-lists-queue';
 /** Parte 3: resumo de preços por lista (sai junto com o cache das listas). */
 export const PRICES_KEY = 'equilibrio-merk-lists-prices';
-export const OWNER_KEYS: StoreKeys = { cache: CACHE_KEY, queue: QUEUE_KEY, prices: PRICES_KEY };
+export const CATEGORIES_KEY = 'equilibrio-merk-lists-categories';
+export const OWNER_KEYS: StoreKeys = { cache: CACHE_KEY, queue: QUEUE_KEY, prices: PRICES_KEY, categories: CATEGORIES_KEY };
 /** Listas com resumo de preços guardado no aparelho (as mais recentes ficam). */
 export const PRICE_CACHE_LISTS = 50;
 /** Lote máximo enviado ao servidor (o banco aceita 200; 50 reduz o peso de cada chamada — QA-18). */
@@ -96,6 +100,8 @@ export interface ListsState {
   prices: Record<string, PriceCache>;
   /** Parte 4: situação do link de cada lista (só em memória; null = sem link). */
   shares: Record<string, ShareStatus | null>;
+  /** Grupos automáticos: memória da conta (chave do item → grupo), do servidor ou do cache. */
+  categories: CategoryMemory;
 }
 
 /** Resultado de gerar o link: o código só existe aqui (a tela mostra e esquece). */
@@ -144,7 +150,8 @@ const expired = (p: Persisted<unknown>, now: number) => typeof p.keptAt === 'num
  * antigo (dono = username) é migrado se for do mesmo usuário; fila guardada vencida sai.
  */
 function adoptStorage(userId: string, username: string | undefined, now: number, keys: StoreKeys): void {
-  for (const key of [keys.cache, keys.queue, keys.prices]) {
+  for (const key of [keys.cache, keys.queue, keys.prices, keys.categories]) {
+    if (!key) continue;
     const stored = parse(key);
     if (!stored) {
       localStorage.removeItem(key);
@@ -175,6 +182,7 @@ export function expireKeptQueue(now: number = Date.now()): void {
 export function clearListsStorage(options: { keepPending?: boolean; now?: number } = {}): void {
   localStorage.removeItem(CACHE_KEY);
   localStorage.removeItem(PRICES_KEY);
+  localStorage.removeItem(CATEGORIES_KEY);
   const stored = options.keepPending && pendingInStorage() > 0 ? parse(QUEUE_KEY) : null;
   if (!stored) {
     localStorage.removeItem(QUEUE_KEY);
@@ -262,7 +270,18 @@ export class ListsStore {
     for (const [listId, entry] of Object.entries(read<Record<string, Omit<PriceCache, 'fresh'>>>(this.keys.prices, userId) ?? {})) {
       if (entry && typeof entry.at === 'string' && Array.isArray(entry.rows)) prices[listId] = { at: entry.at, rows: entry.rows, fresh: false };
     }
-    this.state = { view: null, pending: 0, online: !isOffline(), loadError: null, notices: [], stuck: false, prices, shares: {} };
+    const categories = this.keys.categories ? read<Record<string, string>>(this.keys.categories, userId) : null;
+    this.state = {
+      view: null,
+      pending: 0,
+      online: !isOffline(),
+      loadError: null,
+      notices: [],
+      stuck: false,
+      prices,
+      shares: {},
+      categories: categories && typeof categories === 'object' ? categories : {},
+    };
     this.recompute();
   }
 
@@ -600,6 +619,8 @@ export class ListsStore {
     this.queue = [...this.queue, ...ops];
     this.persist();
     this.recompute();
+    // Grupos automáticos: o servidor aprende nas ops; aqui o cache acompanha na hora (otimista).
+    if (this.keys.categories && this.state.view) this.learn(learnFromOps(view, this.state.view, ops));
     // Junta os toques (QA-27). Em espera de nova tentativa, o temporizador dela é que envia.
     if (!this.retryTimer) this.scheduleSend();
     return { ok: true };
@@ -622,6 +643,36 @@ export class ListsStore {
     if (this.stopped) return;
     if (result.kind === 'ok') this.storePrices(listId, result.data);
     else if (result.kind === 'network') this.set({ online: false });
+  }
+
+  /* ---------- grupos automáticos (memória da conta; leitura fora da fila) ---------- */
+
+  /** Recarrega a memória item → grupo (item_categories). Sem internet ou com falha, fica o cache. */
+  async loadCategories(): Promise<void> {
+    if (!this.keys.categories || isOffline() || !this.backend.itemCategories) return;
+    const result = await this.backend.itemCategories();
+    if (this.stopped) return;
+    if (result.kind === 'network') {
+      this.set({ online: false });
+      return;
+    }
+    if (result.kind !== 'ok') return;
+    const memory: Record<string, string> = {};
+    for (const row of result.data) if (!(row.itemKey in memory)) memory[row.itemKey] = row.group;
+    this.storeCategories(memory);
+  }
+
+  private learn(pairs: [string, string][]): void {
+    if (!pairs.length) return;
+    const memory = { ...this.state.categories };
+    for (const [key, group] of pairs) memory[key] = group;
+    this.storeCategories(memory);
+  }
+
+  private storeCategories(memory: Record<string, string>): void {
+    this.set({ categories: memory });
+    if (this.stopped || !this.keys.categories) return;
+    write(this.keys.categories, this.owner, memory);
   }
 
   private storePrices(listId: string, rows: PriceSummaryRow[]): void {

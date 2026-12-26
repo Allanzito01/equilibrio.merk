@@ -10,6 +10,7 @@ import { ListsBackendContext } from '../lib/lists/context';
 import type { ItemSuggestion, ListOp, ListsSnapshot, PriceSummaryRow, ShareOwnerOp, ShareStatus } from '../lib/api-types';
 import { applyOps, emptySnapshot, MAX_ROWS_PER_BATCH, type OpError } from '../lib/lists/ops';
 import { priceSummaryFrom, ReadInputError, suggestionsFrom } from '../lib/lists/prices';
+import { learnFromOps, type CategoryRow } from '../lib/categories/group';
 import { RouterProvider } from '../lib/router';
 
 export const ANA: ProfileSummary = { username: 'ana', role: 'user', status: 'active', mustChangePassword: false };
@@ -93,11 +94,24 @@ export class FakeListsBackend implements ListsBackend {
     this.suggestCalls.push(prefix);
     return this.read(() => suggestionsFrom(this.snapshot.pricePoints ?? [], prefix));
   }
+  /** Grupos automáticos: memória item → grupo do servidor falso (aprende nas ops, como a 0019). */
+  categories: CategoryRow[] = [];
+  categoryCalls = 0;
+  async itemCategories(): Promise<ReadResult<CategoryRow[]>> {
+    this.categoryCalls += 1;
+    return this.read(() => [...this.categories].sort((a, b) => b.hits - a.hits));
+  }
   async send(ops: ListOp[]): Promise<SendResult> {
     if (this.offline) return { kind: 'network' as const };
     this.sent.push(ops);
     try {
+      const before = this.snapshot;
       this.snapshot = applyOps(this.snapshot, ops, { now: new Date().toISOString(), rowBudget: MAX_ROWS_PER_BATCH });
+      for (const [itemKey, group] of learnFromOps(before, this.snapshot, ops)) {
+        const prev = this.categories.find((c) => c.itemKey === itemKey);
+        const row = { itemKey, group, subgroup: null, hits: (prev?.hits ?? 0) + 1, updatedAt: new Date().toISOString() };
+        this.categories = [...this.categories.filter((c) => c.itemKey !== itemKey), row];
+      }
       return { kind: 'ok' as const };
     } catch (e) {
       const err = e as OpError;

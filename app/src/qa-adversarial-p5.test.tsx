@@ -362,9 +362,11 @@ describe('VOZ-5 · duplicados e Desfazer', () => {
     await act(async () => {
       window.dispatchEvent(new Event('online'));
     });
-    await waitFor(() => expect(lists.sent.flat().length).toBe(4), { timeout: 4000 });
+    // Grupos automáticos: sabonete cria a sublista "Higiene e Beleza"; o Desfazer a leva junto.
+    await waitFor(() => expect(lists.sent.flat().length).toBe(6), { timeout: 4000 });
     expect(lists.snapshot.items.find((i) => i.id === id(2))?.quantity).toBe(1);
     expect(live(lists).map((i) => i.name).sort()).toEqual(['Arroz', 'Café']);
+    expect(lists.snapshot.sections.filter((x) => !x.deletedAt).map((x) => x.name)).toEqual(['Padaria']);
   });
 
   it('[QA-49] Desfazer depois de outra alteração no item somado: desfaz só a soma da voz (não apaga a alteração feita depois)', async () => {
