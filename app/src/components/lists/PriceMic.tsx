@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useListsStore } from '../../lib/lists/context';
 import { priceInputValue } from '../../lib/lists/money';
 import { hasVoiceConsent, saveVoiceConsent } from '../../lib/voice/consent';
-import { parsePriceBRL } from '../../lib/voice/price';
+import { parsePriceBRL, spokenPrice } from '../../lib/voice/price';
 import { listen, speechErrorText, speechSupported, type Listening } from '../../lib/voice/speech';
 import { IconMic } from '../Icon';
 import { MicNotice } from './Voice';
@@ -12,6 +12,9 @@ import { MicNotice } from './Voice';
  * gravado nem enviado: o texto entendido só vira o valor do campo, que a pessoa confere e salva.
  * Sem suporte de voz, não aparece. Usa o mesmo aviso de primeiro uso da lista por voz.
  */
+/** Pausa depois da última fala para encerrar a escuta do preço (centavos chegam um pouco depois). */
+export const PRICE_SETTLE_MS = 1_500;
+
 export function PriceMic({ itemName, onValue }: { itemName: string; onValue: (text: string) => void }) {
   const store = useListsStore();
   const [supported] = useState(speechSupported);
@@ -23,17 +26,22 @@ export function PriceMic({ itemName, onValue }: { itemName: string; onValue: (te
   if (!supported) return null;
 
   const start = () => {
+    let lastInterim = '';
     const s = listen({
-      stopOnFinal: true,
-      onInterim: () => undefined,
+      settleMs: PRICE_SETTLE_MS,
+      onInterim: (text) => {
+        if (text) lastInterim = text; // listen() limpa com '' no fim: guarda o último de verdade
+      },
       onEnd: (finals, error) => {
         session.current = null;
         setPhase('idle');
-        if (!finals.length) {
+        // com erro do navegador vale só o que já tinha virado final
+        const spoken = spokenPrice(finals, error ? '' : lastInterim);
+        if (!spoken) {
           setMessage(error ? priceError(error) : 'Não ouvi nada. Toque no microfone e fale o preço, ou digite.');
           return;
         }
-        const cents = parsePriceBRL(finals.join(' '));
+        const cents = parsePriceBRL(spoken);
         if (cents === null) {
           setMessage('Não entendi o valor. Fale de novo, por exemplo "doze e noventa", ou digite.');
           return;

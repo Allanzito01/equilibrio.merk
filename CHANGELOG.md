@@ -4,6 +4,12 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 1.3.1 — 25/12/2026 — Centavos no preço por voz
+
+- **Preço falado:** "15,50", "15.50", "quinze e cinquenta", "15 reais e 50
+  centavos", "12 e 5", "80 centavos"… agora entram com os centavos certos
+  (antes ficava só 15).
+
 ## V 1.3.0 — 25/12/2026 — Grupos automáticos e aviso de atualização
 
 - **Grupos automáticos:** ao adicionar um item, o app já põe na sublista certa

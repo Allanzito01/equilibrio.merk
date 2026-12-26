@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PRICE_SETTLE_MS } from '../../components/lists/PriceMic';
 import { listPath } from '../../lib/access';
 import type { ListsSnapshot } from '../../lib/api-types';
 import { emptySnapshot } from '../../lib/lists/ops';
@@ -54,7 +55,17 @@ beforeEach(() => {
   forgetShareCode();
   resetMockDb();
 });
-afterEach(() => uninstallFakeSpeech());
+afterEach(() => {
+  uninstallFakeSpeech();
+  vi.useRealTimers();
+});
+
+/** A escuta do preço termina sozinha depois de uma pausa (PRICE_SETTLE_MS) após a última fala. */
+async function settle() {
+  await act(async () => {
+    vi.advanceTimersByTime(PRICE_SETTLE_MS + 50);
+  });
+}
 
 describe('ordem: não pegos em cima, pegos embaixo', () => {
   it('em cada sublista e na parte sem sublista, mantendo a ordem dentro de cada bloco', async () => {
@@ -189,6 +200,7 @@ describe('🎤 no campo de preço', () => {
   });
 
   it('fala "doze e noventa" → 12,90 no campo; nada é salvo até tocar em Salvar', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     installFakeSpeech();
     const lists = await open();
     const dialog = await openEditor('Arroz');
@@ -199,6 +211,7 @@ describe('🎤 no campo de preço', () => {
     await act(async () => {
       FakeRecognition.last().say('doze e noventa');
     });
+    await settle();
     const price = within(dialog).getByLabelText('Preço por unidade (R$)') as HTMLInputElement;
     expect(price.value).toBe('12,90');
     expect(within(dialog).getByText('Preço preenchido: R$ 12,90. Confira antes de salvar.')).toBeInTheDocument();
@@ -208,6 +221,7 @@ describe('🎤 no campo de preço', () => {
   });
 
   it('valor não entendido não muda o campo', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     installFakeSpeech();
     await open();
     const dialog = await openEditor('Arroz');
@@ -216,8 +230,71 @@ describe('🎤 no campo de preço', () => {
     await act(async () => {
       FakeRecognition.last().say('arroz integral');
     });
+    await settle();
     expect((within(dialog).getByLabelText('Preço por unidade (R$)') as HTMLInputElement).value).toBe('');
     expect(within(dialog).getByText(/Não entendi o valor/)).toBeInTheDocument();
+  });
+
+  // Bug v1.2.0: "15.50" falado virava 15. O texto bruto do Chrome Android / Safari iOS vem em
+  // algarismos e às vezes em pedaços; o campo tem que mostrar 15,50 em todos os casos.
+  const spoken: [string, (rec: FakeRecognition) => void][] = [
+    ['"15.50" numa final só', (r) => r.say('15.50')],
+    ['Chrome Android fecha "15" antes do "50"', (r) => {
+      r.say('15');
+      r.say('50');
+    }],
+    ['Chrome Android repete a frase a cada final ("15", depois "15,50")', (r) => {
+      r.say('15');
+      r.say('15,50');
+    }],
+    ['"15:50" (escrito como hora)', (r) => r.say('15:50')],
+    ['"R$ 15,50"', (r) => r.say('R$ 15,50')],
+    ['Safari: só provisório, sem final', (r) => r.say('15,50', false)],
+  ];
+  for (const [label, speak] of spoken) {
+    it(`campo mostra 15,50 — ${label}`, async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      installFakeSpeech();
+      await open();
+      const dialog = await openEditor('Arroz');
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Falar o preço de Arroz' }));
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Usar a voz' }));
+      const rec = FakeRecognition.last();
+      await act(async () => {
+        speak(rec);
+      });
+      if (label.startsWith('Safari')) {
+        // sem final, a escuta só para pelo toque (ou pelo silêncio longo)
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Parar de ouvir o preço' }));
+      } else {
+        await settle();
+      }
+      expect((within(dialog).getByLabelText('Preço por unidade (R$)') as HTMLInputElement).value).toBe('15,50');
+      expect(within(dialog).getByText('Preço preenchido: R$ 15,50. Confira antes de salvar.')).toBeInTheDocument();
+    });
+  }
+
+  it('não para na primeira final: espera a pausa para os centavos chegarem', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    installFakeSpeech();
+    await open();
+    const dialog = await openEditor('Arroz');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Falar o preço de Arroz' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Usar a voz' }));
+    const rec = FakeRecognition.last();
+    await act(async () => {
+      rec.say('15');
+    });
+    expect(rec.stopped).toBe(0);
+    expect(within(dialog).getByRole('button', { name: 'Parar de ouvir o preço' })).toBeInTheDocument();
+    await act(async () => {
+      vi.advanceTimersByTime(PRICE_SETTLE_MS - 300);
+      rec.say('50');
+    });
+    expect(rec.stopped).toBe(0);
+    await settle();
+    expect(rec.stopped).toBe(1);
+    expect((within(dialog).getByLabelText('Preço por unidade (R$)') as HTMLInputElement).value).toBe('15,50');
   });
 
   it('permissão negada mostra mensagem amigável', async () => {

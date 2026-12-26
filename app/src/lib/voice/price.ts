@@ -25,26 +25,46 @@ const REAL = new Set(['real', 'reais']);
 const CENT = new Set(['centavo', 'centavos']);
 const AND = new Set(['e', 'com']);
 
-type Token = { word: string } | { amount: number; cents: number | null };
+/** `digits`: o número veio só em algarismos, sem separador (ex.: "50"), e com quantos dígitos. */
+type Token = { word: string } | { amount: number; cents: number | null; digits?: number };
+
+/**
+ * Número em algarismos como o reconhecedor devolve: "15", "15.50", "15,5", "1.250", "1.250,90",
+ * "1,250.90", "15:50" (o Chrome às vezes escreve "quinze e cinquenta" como hora).
+ * Regra: separador (. ou ,) com 1 ou 2 dígitos depois é decimal; com 3 é milhar; os anteriores
+ * ao decimal precisam ser grupos de 3. "15:50" = 15 reais e 50 centavos. null = não é preço.
+ */
+export function readDigits(w: string): { amount: number; cents: number | null; digits?: number } | null {
+  const time = /^(\d{1,4}):(\d{2})$/.exec(w);
+  if (time) return { amount: Number(time[1]), cents: Number(time[2]) };
+  if (!/^\d+(?:[.,]\d+)*$/.test(w)) return null;
+  const parts = w.split(/[.,]/);
+  if (parts.length === 1) return { amount: Number(w), cents: null, digits: w.length };
+  const last = parts[parts.length - 1] as string;
+  const decimal = last.length <= 2;
+  const intParts = decimal ? parts.slice(0, -1) : parts;
+  // milhar: o 1º grupo tem 1–3 dígitos e os outros exatamente 3
+  const groupsOk = intParts.every((g, k) => (k === 0 ? g.length >= 1 && (intParts.length === 1 || g.length <= 3) : g.length === 3));
+  if (!groupsOk || (!decimal && last.length !== 3)) return null;
+  return { amount: Number(intParts.join('')), cents: decimal ? Number(last.padEnd(2, '0')) : null };
+}
 
 function tokenize(text: string): Token[] {
   const clean = text
     .toLowerCase()
     .replace(/r\$\s*/g, ' ')
-    .replace(/[!?;:]/g, ' ');
+    .replace(/[!?;]/g, ' ')
+    .replace(/:(?!\d)|(?<!\d):/g, ' '); // ":" só fica entre algarismos ("15:50")
   const out: Token[] = [];
   for (const raw of clean.split(/\s+/)) {
     const w = raw.replace(/^[,.]+|[,.]+$/g, '');
     if (!w) continue;
-    // 7,99 · 7.99 · 1.200 · 1.200,50 · 12
-    const m = /^(\d{1,3}(?:\.\d{3})+|\d+)(?:[,.](\d{1,2}))?$/.exec(w);
-    if (m) {
-      const intPart = Number((m[1] as string).replace(/\./g, ''));
-      // "1.200" é milhar; "7.99"/"7.9" é decimal (até 2 casas)
-      const dec = m[2];
-      out.push({ amount: intPart, cents: dec === undefined ? null : Number(dec.padEnd(2, '0')) });
+    const n = readDigits(w);
+    if (n) {
+      out.push(n);
       continue;
     }
+    if (/^\d/.test(w)) continue; // algarismos que não formam preço ("1,2,3"): ignora
     out.push({ word: fold(w) });
   }
   return out;
@@ -113,6 +133,11 @@ export function parsePriceBRL(text: string): number | null {
     // "doze reais noventa"
     const second = readNumber(t, i);
     if (second && second.cents === null && second.value < 100) cents = second.value;
+  } else {
+    // "15 50": o reconhecedor separa os centavos com espaço (dois algarismos depois do valor)
+    const tok = t[i];
+    const prev = t[i - 1];
+    if (tok && 'amount' in tok && tok.digits === 2 && prev && 'amount' in prev && prev.cents === null) cents = tok.amount;
   }
   if (!Number.isFinite(reais)) reais = 0;
   return fit(reais * 100 + cents);
@@ -121,4 +146,16 @@ export function parsePriceBRL(text: string): number | null {
 function fit(cents: number): number | null {
   if (!Number.isFinite(cents) || cents < 0 || cents > PRICE_MAX_CENTS) return null;
   return Math.round(cents);
+}
+
+/**
+ * O que o reconhecedor entregou numa escuta → um texto só. O Chrome Android costuma repetir a
+ * frase inteira a cada nova final ("15", depois "15,50"): a que está contida no começo de uma
+ * posterior sai. Sem nenhuma final (o Safari às vezes para assim), vale o último provisório.
+ */
+export function spokenPrice(finals: readonly string[], interim = ''): string {
+  const norm = (x: string) => x.trim().toLowerCase();
+  const kept = finals.filter((f, k) => norm(f) && !finals.slice(k + 1).some((later) => norm(later).startsWith(norm(f))));
+  const text = kept.join(' ').trim();
+  return text || interim.trim();
 }

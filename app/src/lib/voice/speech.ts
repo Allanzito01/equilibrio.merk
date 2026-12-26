@@ -48,8 +48,12 @@ export interface ListenHandlers {
   onInterim: (text: string) => void;
   /** Fim da escuta: as frases finais (cada pausa é um pedaço) ou o erro do navegador. */
   onEnd: (finals: string[], error: string | null) => void;
-  /** Para na primeira frase final (ex.: um preço só). */
-  stopOnFinal?: boolean;
+  /**
+   * Para sozinho esta quantidade de ms depois do último resultado, desde que já haja uma frase
+   * final (ex.: um preço só). Não para na 1ª final: o Chrome Android às vezes fecha "15" antes
+   * do "50" (os centavos se perdiam).
+   */
+  settleMs?: number;
 }
 
 /** Uma escuta. `stop()` encerra e entrega o que foi entendido; `abort()` descarta. */
@@ -73,7 +77,8 @@ export function listen(handlers: ListenHandlers): Listening | null {
   const total = setTimeout(() => rec.stop(), MAX_LISTEN_MS);
   const quiet = () => {
     clearTimeout(silence);
-    silence = setTimeout(() => rec.stop(), SILENCE_MS);
+    const settle = handlers.settleMs !== undefined && finals.length > 0;
+    silence = setTimeout(() => rec.stop(), settle ? handlers.settleMs : SILENCE_MS);
   };
   const finish = (deliver: boolean) => {
     if (ended) return;
@@ -93,7 +98,6 @@ export function listen(handlers: ListenHandlers): Listening | null {
       const text = result?.[0]?.transcript ?? '';
       if (result?.isFinal) {
         if (text.trim()) finals.push(text);
-        if (text.trim() && handlers.stopOnFinal) rec.stop();
       } else {
         interim += text;
       }
