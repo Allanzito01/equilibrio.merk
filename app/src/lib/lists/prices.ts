@@ -221,6 +221,7 @@ export function estimateWithHistory(
   let cents = 0;
   let fromHistory = 0;
   for (const item of items) {
+    if (item.unavailable) continue; // "Não tem no mercado": fora do total
     if (item.priceCents !== null) {
       cents += lineCents(item.quantity, item.priceCents);
       continue;

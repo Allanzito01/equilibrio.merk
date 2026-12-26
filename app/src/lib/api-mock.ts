@@ -312,7 +312,7 @@ export function mockListsFetch(): ApiResult<ListsSnapshot> {
     // O select nas tabelas não traz os preços pagos (o app usa price_summary/item_suggestions).
     const { pricePoints: _p, ...snapshot } = db.lists[me.id] ?? emptySnapshot();
     // Parte 4: o app lê só a marca e o apelido (não a sessão de quem alterou).
-    const items = snapshot.items.map(({ shopperSessionId: _s, ...item }) => item);
+    const items = snapshot.items.map(({ shopperSessionId: _s, ...item }) => ({ ...item, unavailable: item.unavailable === true }));
     return { ok: true, data: structuredClone({ ...snapshot, items }) };
   } catch (err) {
     const code = err instanceof MockError ? err.code : 'internal';
@@ -639,14 +639,14 @@ function shareRead(db: MockDb, link: MockShareLink): ShareReadOutput {
     items: s.items
       .filter((i) => i.listId === list.id && isLiveItem(s, i))
       .sort((a, b) => a.position - b.position)
-      .map(({ id, sectionId, name, quantity, unit, priceCents, checked, position, updatedAt }) => ({
-        id, sectionId, name, quantity, unit, priceCents, checked, position, updatedAt,
+      .map(({ id, sectionId, name, quantity, unit, priceCents, checked, unavailable, position, updatedAt }) => ({
+        id, sectionId, name, quantity, unit, priceCents, checked, unavailable: unavailable === true, position, updatedAt,
       })),
     expiresAt: link.expiresAt,
   };
 }
 
-/** D4: só item.create/update/delete na lista do link; o resto → forbidden (op conhecida) ou invalid_input. */
+/** D4: só item.create/update/set_unavailable/delete na lista do link; o resto → forbidden (op conhecida) ou invalid_input. */
 const NICKNAME_STRIP = /[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u061c]/g;
 
 function checkShopperOps(s: ListsSnapshot, listId: string, ops: unknown): void {
@@ -669,11 +669,11 @@ function checkShopperOps(s: ListsSnapshot, listId: string, ops: unknown): void {
       if (existing && existing.listId !== listId) throw new ShareFail('forbidden', 'Esse identificador não é seu.', i);
       if (typeof op.id === 'string') created.add(op.id);
     }
-    if (kind === 'item.update' || kind === 'item.delete') {
+    if (kind === 'item.update' || kind === 'item.set_unavailable' || kind === 'item.delete') {
       const item = s.items.find((x) => x.id === op.id);
       const inList = item && item.listId === listId;
       // item.delete de um item já na lixeira (desta lista) = nada; o resto fora da lista → not_found.
-      if (!created.has(String(op.id)) && (!inList || (kind === 'item.update' && !isLiveItem(s, item)))) {
+      if (!created.has(String(op.id)) && (!inList || (kind !== 'item.delete' && !isLiveItem(s, item)))) {
         throw new ShareFail('not_found', 'Item não encontrado.', i);
       }
     }

@@ -6,6 +6,7 @@ import {
   itemCountLabel,
   itemDetail,
   itemValue,
+  MISSING_TITLE,
   NOT_FISCAL,
   THANKS,
   type Receipt as ReceiptData,
@@ -121,6 +122,29 @@ export function Receipt({ receipt }: { receipt: ReceiptData }) {
         <Row label="Itens" value={itemCountLabel(receipt.itemCount)} />
         {receipt.limitCents !== null && <Row label="Limite" value={formatBRL(receipt.limitCents)} />}
         {receipt.overLimit && <p className="receipt__over">passou do limite</p>}
+        {receipt.missing.length > 0 && (
+          <>
+            <Rule />
+            <section className="receipt__missing" aria-labelledby={`${uid}-missing`}>
+              <h3 className="receipt__row receipt__missing-title" id={`${uid}-missing`}>
+                <span>
+                  {MISSING_TITLE} <span className="sr-only">no mercado</span>
+                </span>{' '}
+                <span className="receipt__value">{receipt.missing.length}</span>
+              </h3>
+              <ul className="receipt__items">
+                {receipt.missing.map((item, index) => (
+                  <li key={index} className="receipt__item">
+                    <span className="receipt__item-name">
+                      <bdi>{item.name}</bdi>
+                    </span>{' '}
+                    <span className="receipt__detail">{item.quantityLabel}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          </>
+        )}
         <Rule />
         <p className="receipt__thanks">{THANKS}</p>
         <p className="receipt__fine">{NOT_FISCAL}</p>

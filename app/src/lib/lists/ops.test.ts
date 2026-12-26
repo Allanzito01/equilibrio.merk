@@ -207,8 +207,8 @@ describe('apply_list_ops · finalizar compra', () => {
     expect(s.purchases[0]).toMatchObject({ listName: 'Mercado', totalCents: 2433, limitCents: 10000, finishedAt: NOW });
     // itens sem sublista primeiro (mesma ordem do banco)
     expect(s.purchases[0]?.items).toEqual([
-      { name: 'Queijo', section: null, quantity: 0.333, unit: 'kg', price_cents: 1299, line_cents: 433 },
-      { name: 'Sabão', section: 'Limpeza', quantity: 2, unit: 'un', price_cents: 1000, line_cents: 2000 },
+      { name: 'Queijo', section: null, quantity: 0.333, unit: 'kg', price_cents: 1299, line_cents: 433, unavailable: false },
+      { name: 'Sabão', section: 'Limpeza', quantity: 2, unit: 'un', price_cents: 1000, line_cents: 2000, unavailable: false },
     ]);
     expect(s.items.every((i) => !i.checked && i.priceCents === null)).toBe(true);
     expect(s.lists).toHaveLength(1);

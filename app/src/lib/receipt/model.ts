@@ -23,6 +23,12 @@ export interface ReceiptItem {
   lineCents: number;
 }
 
+/** 0020: item "Não tem no mercado" — vai sem valor, na seção NÃO ENCONTRADOS. */
+export interface ReceiptMissing {
+  name: string;
+  quantityLabel: string;
+}
+
 export interface ReceiptGroup {
   /** Nome da sublista; null = itens sem sublista. */
   name: string | null;
@@ -42,12 +48,16 @@ export interface Receipt {
   /** Subtotal por sublista só quando há mais de 1 grupo (com 1 só, ele repetiria o total). */
   showSubtotals: boolean;
   totalCents: number;
+  /** Itens comprados (sem os não encontrados). */
   itemCount: number;
   limitCents: number | null;
   overLimit: boolean;
+  /** Não encontrados no mercado, na ordem do retrato (vazio em compras de antes da 0020). */
+  missing: ReceiptMissing[];
 }
 
 export const NO_SECTION = 'Sem sublista';
+export const MISSING_TITLE = 'NÃO ENCONTRADOS';
 
 /** Tira caracteres de controle e de direção do texto e junta espaços repetidos. */
 export function cleanText(text: string): string {
@@ -59,7 +69,13 @@ export function cleanText(text: string): string {
 
 export function buildReceipt(purchase: Purchase): Receipt {
   const groups: ReceiptGroup[] = [];
+  const missing: ReceiptMissing[] = [];
+  const quantityLabel = (item: Purchase['items'][number]) => `${formatQuantity(item.quantity)} ${UNIT_LABEL[item.unit]}`;
   for (const item of purchase.items) {
+    if (item.unavailable === true) {
+      missing.push({ name: cleanText(item.name), quantityLabel: quantityLabel(item) });
+      continue;
+    }
     const section = item.section ? cleanText(item.section) || null : null;
     let group = groups.find((g) => g.name === section);
     if (!group) {
@@ -68,7 +84,7 @@ export function buildReceipt(purchase: Purchase): Receipt {
     }
     group.items.push({
       name: cleanText(item.name),
-      quantityLabel: `${formatQuantity(item.quantity)} ${UNIT_LABEL[item.unit]}`,
+      quantityLabel: quantityLabel(item),
       unitPriceCents: item.price_cents,
       lineCents: item.price_cents === null ? 0 : item.line_cents,
     });
@@ -84,9 +100,10 @@ export function buildReceipt(purchase: Purchase): Receipt {
     grouped: groups.some((g) => g.name !== null),
     showSubtotals: groups.length > 1,
     totalCents: purchase.totalCents,
-    itemCount: purchase.items.length,
+    itemCount: purchase.items.length - missing.length,
     limitCents,
     overLimit: limitCents !== null && purchase.totalCents > limitCents,
+    missing,
   };
 }
 

@@ -112,6 +112,22 @@ for (const scheme of ['light', 'dark'] as const) {
       await audit(page, 'compartilhada/saiu');
     });
 
+    test('em falta: ações abertas pelo "Mais ações", item em falta e aviso "Item excluído · Desfazer"', async ({ page }) => {
+      await skipCookieNotice(page);
+      await loginOk(page, 'ana', PASS);
+      await page.getByRole('list', { name: 'Minhas listas' }).getByRole('link', { name: /Compra do mês/ }).click();
+      await page.getByRole('button', { name: 'Mais ações para Detergente 500 ml' }).click();
+      await expect(page.getByRole('button', { name: 'Não tem no mercado' })).toBeFocused();
+      await audit(page, 'em falta/ações abertas');
+      await page.keyboard.press('Enter');
+      await page.getByText('Em falta', { exact: true }).waitFor();
+      await audit(page, 'em falta/item em falta');
+      await page.getByRole('button', { name: 'Mais ações para Esponja' }).click();
+      await page.getByRole('button', { name: /Excluir/ }).click();
+      await page.getByTestId('undo-toast').waitFor();
+      await audit(page, 'em falta/desfazer');
+    });
+
     test('listas: início, tela da lista (editar item, finalizar), lixeira, histórico e compra', async ({ page }) => {
       await skipCookieNotice(page); // o aviso já é auditado nas telas públicas
       await loginOk(page, 'ana', PASS);

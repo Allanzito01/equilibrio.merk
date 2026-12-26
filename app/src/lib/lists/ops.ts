@@ -254,6 +254,7 @@ const FIELDS: Record<ListOp['op'], readonly string[]> = {
   'section.restore': ['id'],
   'item.create': ['id', 'listId', 'sectionId', 'name', 'quantity', 'unit', 'priceCents', 'position'],
   'item.update': ['id', 'sectionId', 'name', 'quantity', 'unit', 'priceCents', 'checked', 'position'],
+  'item.set_unavailable': ['id', 'value'],
   'item.delete': ['id'],
   'item.restore': ['id'],
   'list.finalize': ['id', 'purchaseId', 'reuse', 'marketId'],
@@ -410,8 +411,19 @@ function applyOne(s: ListsSnapshot, raw: ListOp, ctx: ApplyContext): ListsSnapsh
       if (op.checked !== undefined) {
         if (typeof op.checked !== 'boolean') bad('Valor de "marcado" inválido.');
         next.checked = op.checked;
+        if (op.checked) next.unavailable = false; // 0020: marcar pego limpa o "em falta"
       }
       if (op.position !== undefined) next.position = optionalPosition(op.position) ?? item.position;
+      return { ...s, items: s.items.map((x) => (x === item ? next : x)) };
+    }
+    case 'item.set_unavailable': {
+      // 0020: "Não tem no mercado". Em falta e pego se excluem; repetir o valor não grava nada.
+      const item = findItem(s, uuid(op.id));
+      if (item.deletedAt) return notFound('O item');
+      if (typeof op.value !== 'boolean') bad('Valor de "em falta" inválido.');
+      if (Boolean(item.unavailable) === op.value) return s;
+      const next: ListItem = { ...item, unavailable: op.value, updatedAt: now };
+      if (op.value) next.checked = false;
       return { ...s, items: s.items.map((x) => (x === item ? next : x)) };
     }
     case 'item.delete': {
@@ -441,19 +453,26 @@ function applyOne(s: ListsSnapshot, raw: ListOp, ctx: ApplyContext): ListsSnapsh
       const live = s.items.filter((i) => i.listId === listId && isLiveItem(s, i));
       // Retrato: itens sem sublista primeiro; depois na ordem das sublistas e dos itens.
       const sectionPos = (sid: string | null) => (sid ? (s.sections.find((x) => x.id === sid)?.position ?? 0) : -Infinity);
-      const checked = live
-        .filter((i) => i.checked)
+      // 0020: o retrato traz os pegos e os em falta (sem preço); total e preços pagos, só os pegos.
+      const pictured = live
+        .filter((i) => i.checked || i.unavailable)
         .sort((a, b) => sectionPos(a.sectionId) - sectionPos(b.sectionId) || a.position - b.position);
+      const checked = pictured.filter((i) => i.checked);
       if (checked.length === 0) throw new OpError('nothing_checked', 'Marque pelo menos 1 item antes de finalizar a compra.');
       const sectionName = (id: string | null) => (id ? (s.sections.find((x) => x.id === id)?.name ?? null) : null);
-      const items: PurchaseItem[] = checked.map((i) => ({
-        name: i.name,
-        section: sectionName(i.sectionId),
-        quantity: i.quantity,
-        unit: i.unit,
-        price_cents: i.priceCents,
-        line_cents: i.priceCents === null ? 0 : lineCents(i.quantity, i.priceCents),
-      }));
+      const items: PurchaseItem[] = pictured.map((i) =>
+        i.checked
+          ? {
+              name: i.name,
+              section: sectionName(i.sectionId),
+              quantity: i.quantity,
+              unit: i.unit,
+              price_cents: i.priceCents,
+              line_cents: i.priceCents === null ? 0 : lineCents(i.quantity, i.priceCents),
+              unavailable: false,
+            }
+          : { name: i.name, section: sectionName(i.sectionId), quantity: i.quantity, unit: i.unit, price_cents: null, line_cents: 0, unavailable: true },
+      );
       const purchase: Purchase = {
         id: purchaseId,
         listName: list.name,
@@ -492,7 +511,7 @@ function applyOne(s: ListsSnapshot, raw: ListOp, ctx: ApplyContext): ListsSnapsh
         purchases,
         pricePoints,
         items: s.items.map((i) =>
-          i.listId === listId && !i.deletedAt ? { ...i, checked: false, priceCents: null, updatedAt: now } : i,
+          i.listId === listId && !i.deletedAt ? { ...i, checked: false, unavailable: false, priceCents: null, updatedAt: now } : i,
         ),
       };
     }

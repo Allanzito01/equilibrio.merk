@@ -4,6 +4,16 @@ Todas as mudanças relevantes do equilibrio.merk ficam registradas aqui.
 A versão oficial do sistema vem do campo `version` do `package.json` da raiz
 e aparece no rodapé de todas as telas (formato "V 0.1.0").
 
+## V 1.5.0 — 26/12/2026 — Arrastar para excluir ou marcar em falta
+
+- **Arrastar o item para a esquerda** mostra dois botões: 🗑️ **Excluir** (com
+  "Desfazer" por 5 segundos; o item vai para a lixeira de 30 dias) e **Não tem no
+  mercado**.
+- **Em falta:** o item fica cinza e riscado, vai para o fim da lista e não soma no
+  total. Arrastar de novo e tocar em "Tem sim" desfaz.
+- **Extrato:** os itens em falta aparecem em "NÃO ENCONTRADOS", sem valor.
+- Quem não usa o gesto encontra as mesmas ações no botão ⋯ do item.
+
 ## V 1.4.0 — 26/12/2026 — Tema claro ou escuro
 
 - **Aparência:** em Minha conta (e na tela de entrada) você escolhe o tema:

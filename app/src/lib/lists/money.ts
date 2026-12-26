@@ -42,16 +42,16 @@ export function lineCents(quantity: number, priceCents: number): number {
   return Math.floor((product + 500) / 1000);
 }
 
-type PricedItem = Pick<ListItem, 'quantity' | 'priceCents' | 'checked'>;
+type PricedItem = Pick<ListItem, 'quantity' | 'priceCents' | 'checked' | 'unavailable'>;
 
-/** Total do carrinho: itens MARCADOS que têm preço. */
+/** Total do carrinho: itens MARCADOS que têm preço (um item em falta nunca está marcado). */
 export function cartTotal(items: readonly PricedItem[]): number {
   return items.reduce((sum, i) => (i.checked && i.priceCents !== null ? sum + lineCents(i.quantity, i.priceCents) : sum), 0);
 }
 
-/** Estimativa: todos os itens que têm preço (marcados ou não). */
+/** Estimativa: todos os itens que têm preço (marcados ou não), menos os "Não tem no mercado". */
 export function estimateTotal(items: readonly PricedItem[]): number {
-  return items.reduce((sum, i) => (i.priceCents !== null ? sum + lineCents(i.quantity, i.priceCents) : sum), 0);
+  return items.reduce((sum, i) => (i.priceCents !== null && !i.unavailable ? sum + lineCents(i.quantity, i.priceCents) : sum), 0);
 }
 
 /** Confere a regra da quantidade para a unidade; devolve a mensagem de erro ou null. */

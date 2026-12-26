@@ -726,3 +726,154 @@
   grid-template-columns: 1fr 1fr;
   gap: var(--space-2);
 }
+
+/* ---------- Em falta: arrastar o item para a esquerda (Excluir · Não tem no mercado) ---------- */
+.swipe-row {
+  --swipe-actions: 13rem;
+  position: relative;
+  overflow: hidden;
+  border-top: 1px solid var(--border);
+  touch-action: pan-y;
+}
+
+.swipe-row:first-child {
+  border-top: 0;
+}
+
+.swipe-row > .item {
+  border-top: 0;
+}
+
+.swipe-row__content {
+  position: relative;
+  z-index: 1;
+  background: var(--surface);
+  /* a rolagem vertical fica com o navegador; o arraste horizontal, com a linha */
+  touch-action: pan-y;
+  transition: transform 180ms ease-out;
+}
+
+.swipe-row--open .swipe-row__content {
+  transform: translateX(calc(-1 * var(--swipe-actions)));
+}
+
+.swipe-row__actions {
+  position: absolute;
+  inset: 0 0 0 auto;
+  display: flex;
+  width: var(--swipe-actions);
+}
+
+.swipe-row__action {
+  flex: 1 1 50%;
+  min-height: var(--touch-target);
+  padding: 0 var(--space-2);
+  border: 0;
+  font: inherit;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.swipe-row__action--missing {
+  background: var(--warning-bg);
+  color: var(--warning-text);
+}
+
+/* vermelho fixo nos dois temas: branco sobre #b42318 = 6,5:1 */
+.swipe-row__action--delete {
+  background: #b42318;
+  color: #ffffff;
+}
+
+.swipe-row__action:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: -5px;
+}
+
+.swipe-row__action--delete:focus-visible {
+  outline-color: #ffffff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .swipe-row__content {
+    transition: none;
+  }
+}
+
+.item__buttons {
+  display: flex;
+  align-items: center;
+}
+
+.item__more {
+  min-width: var(--touch-target);
+  padding-inline: var(--space-2);
+  font-size: 1.375rem;
+  line-height: 1;
+}
+
+/* "Não tem no mercado": apagado, riscado, com a etiqueta "Em falta" e fora do total. */
+.item--missing .item__name > bdi {
+  text-decoration: line-through;
+  text-decoration-thickness: 2px;
+}
+
+.item--missing .item__name,
+.item--missing .checkbox__desc,
+.item--missing .item__price {
+  color: var(--text-muted);
+}
+
+.item__tag {
+  display: inline-block;
+  margin-left: var(--space-2);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--warning-border);
+  border-radius: 999px;
+  background: var(--warning-bg);
+  color: var(--warning-text);
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+  line-height: 1.5;
+  vertical-align: 1px;
+}
+
+/* "Item excluído · Desfazer" (5 s), acima do total */
+.undo-toast {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: calc(100% - 2 * var(--space-4));
+  max-width: calc(var(--content-max) - 2 * var(--space-4));
+  margin: 0 auto var(--space-2);
+  padding: 0 var(--space-1) 0 var(--space-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+.undo-toast__text {
+  margin: 0;
+  font-weight: 600;
+}
+
+.undo-toast__undo {
+  min-height: var(--touch-target);
+  margin-left: auto;
+  padding: 0 var(--space-3);
+  border: 0;
+  background: none;
+  color: var(--link);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.undo-toast__undo:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: -3px;
+}

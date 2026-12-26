@@ -445,6 +445,39 @@ guardado em `purchases`, sem RPC nova nem mudança no banco.
   - `a11y` na tela "compra";
   - captura claro e escuro em `docs/design/extrato-termico.png` (`screenshots-extrato`).
 
+## Itens em falta: arrastar para a esquerda (Excluir · Não tem no mercado)
+
+Contrato do banco: `item.set_unavailable` e o campo `unavailable` (migração 0020, `docs/api.md`).
+O aplicador local (`lib/lists/ops.ts`), o modo simulado (`api-mock`) e o link compartilhado seguem as
+mesmas regras: `true` tira o "pego"; marcar pego (`item.update checked:true`) limpa o "em falta";
+repetir o valor não grava nada; `list.finalize` leva pegos **e** em falta no retrato (em falta sem
+preço, `unavailable: true`), total e preços pagos só dos pegos; reaproveitar zera tudo.
+
+- **Gesto** (`components/lists/SwipeRow.tsx`, pointer events, sem biblioteca): arrastar a linha para
+  a esquerda revela **"Não tem no mercado"** e **🗑️ Excluir**. Abre ao soltar depois de 30% da
+  largura; antes disso volta. Arrastar até o fim só revela (nunca executa). Só vira arraste se o
+  movimento é mais horizontal que vertical (`touch-action: pan-y` deixa a rolagem com o navegador).
+  Tocar fora, tocar na própria linha, Esc ou o foco saindo da linha fecham. Uma linha aberta por vez.
+  Sem transição com `prefers-reduced-motion`.
+- **Teclado e leitor de tela:** o botão **⋯ "Mais ações para <item>"** abre as mesmas ações, com o
+  foco na primeira; Esc fecha e devolve o foco ao ⋯. Fechadas, as ações ficam `inert` e
+  `aria-hidden`. Cada mudança é anunciada na linha de status da lista (`role="status"`).
+- **Não tem no mercado:** o item fica apagado, com o nome riscado e a etiqueta **"Em falta"**; vai
+  para o fim da sublista, depois dos pegos (`shoppingOrder`: a pegar → pegos → em falta); sai do
+  carrinho, da estimativa (com e sem histórico) e do resumo da sublista ("· 1 em falta"). Arrastando
+  de novo aparece **"Tem sim"**, que desfaz. Marcar o item como pego também limpa.
+- **Excluir:** sem confirmação. Aviso **"Item excluído · Desfazer"** por 5 s, acima do total
+  (`UndoToast` + `lib/lists/use-delete-undo.ts`). Dono: `item.delete` na hora (lixeira de 30 dias)
+  e "Desfazer" manda `item.restore`. Quem recebeu o link não tem `item.restore`: o item some da
+  tela e o `item.delete` só é enviado quando o aviso some (ou a tela fecha); "Desfazer" não envia nada.
+  Se a exclusão veio do teclado, o foco vai para o "Desfazer".
+- **Link compartilhado:** a tela é a mesma (`ListScreen`), então o gesto também vale lá;
+  `item.set_unavailable` é permitido pelo link (fica a marca "alterado por …").
+- **Extrato:** seção **NÃO ENCONTRADOS** depois do total, com nome e quantidade, sem valor — na
+  tela, no texto compartilhado e no PNG. Compras de antes da 0020 não têm o campo (= nada em falta).
+- **Ordem de publicação:** o select de `list_items` passa a pedir a coluna `unavailable`; a migração
+  0020 precisa estar no banco antes deste front.
+
 ## Lista por voz (Parte 5)
 
 Contrato: `docs/plano-parte-5.md` (D1–D9); textos legais: Termos §8, Política §2.6, Avisos §4

@@ -12,6 +12,9 @@ import { PageLayout } from '../../components/PageLayout';
 import { Sheet } from '../../components/Sheet';
 import { PickDialog } from '../../components/lists/PickDialog';
 import { GroupToast } from '../../components/lists/GroupToast';
+import { SwipeRow } from '../../components/lists/SwipeRow';
+import { UndoToast } from '../../components/lists/UndoToast';
+import { useDeleteWithUndo, type DeleteWithUndo } from '../../lib/lists/use-delete-undo';
 import type { Placement } from '../../lib/categories/group';
 import { setAutoGroup, useAutoGroup } from '../../lib/categories/setting';
 import { useGroupOps, type GroupOps } from '../../lib/categories/use-auto-group';
@@ -37,7 +40,7 @@ import {
 import { cleanName, isolate, ITEM_NAME_MAX, LIST_NAME_MAX } from '../../lib/lists/ops';
 import { formatDayMonth, formatUnitPrice } from '../../lib/lists/price-format';
 import { estimateWithHistory, lastPriceFor, lastPriceUse, type LastPrice, type LastPriceUse, type PriceIndex } from '../../lib/lists/prices';
-import { listContent, marketById, sortedMarkets, summarize, type ListContent } from '../../lib/lists/selectors';
+import { listContent, marketById, shoppingOrder, sortedMarkets, summarize, type ListContent } from '../../lib/lists/selectors';
 import { useListPrices } from '../../lib/lists/use-prices';
 import { useVoice } from '../../lib/voice/useVoice';
 import { MicButton, VoiceHint, VoicePanel } from '../../components/lists/Voice';
@@ -68,6 +71,16 @@ const PriceContext = createContext<PriceInfo>({ index: new Map(), marketId: null
  */
 type ListMode = 'owner' | 'shopper';
 const ModeContext = createContext<ListMode>('owner');
+
+/**
+ * Arrastar para a esquerda (ou "Mais ações"): Excluir e "Não tem no mercado". Uma linha aberta por vez.
+ */
+interface RowActions {
+  openId: string | null;
+  setOpenId: (id: string | null) => void;
+  remove: DeleteWithUndo['remove'];
+}
+const RowContext = createContext<RowActions>({ openId: null, setOpenId: () => {}, remove: () => {} });
 
 const historyNote = (n: number) => (n === 0 ? undefined : n === 1 ? 'inclui 1 preço do histórico' : `inclui ${n} preços do histórico`);
 
@@ -115,10 +128,19 @@ export function ListScreen({
   top?: ReactNode;
   bottom?: ReactNode;
 }) {
-  const { list, sections, loose, items } = content;
   const owner = mode === 'owner';
   const store = useListsStore();
   const [status, setStatus] = useState('');
+  const mutate = (ops: ListOp[], ok?: string) => {
+    const result = store.mutate(ops);
+    setStatus(result.ok ? (ok ?? '') : result.message);
+    return result.ok;
+  };
+  // Excluir com "Desfazer" (5 s). No link (sem item.restore), a exclusão só é enviada quando o aviso some.
+  const deletion = useDeleteWithUndo(owner ? 'restore' : 'defer', mutate, setStatus);
+  const { list, sections, loose, items } = deletion.hidden.size ? withoutItems(content, deletion.hidden) : content;
+  const [openId, setOpenId] = useState<string | null>(null);
+  const rowActions = useMemo<RowActions>(() => ({ openId, setOpenId, remove: deletion.remove }), [openId, deletion.remove]);
   const [editingList, setEditingList] = useState(false);
   const [finalizing, setFinalizing] = useState(false);
   const { view } = useListsState();
@@ -138,27 +160,27 @@ export function ListScreen({
   const closeToast = useCallback(() => setPlaced(null), [setPlaced]);
   const liveIn = (sectionId: string) => items.filter((i) => i.sectionId === sectionId).length;
 
-  const mutate = (ops: ListOp[], ok?: string) => {
-    const result = store.mutate(ops);
-    setStatus(result.ok ? (ok ?? '') : result.message);
-    return result.ok;
-  };
-
   return (
     <PageLayout
       header={<Header title={list.name} backTo={owner ? PATHS.home : undefined} />}
       dock={
-        <TotalFooter
-          totalLabel="No carrinho"
-          totalCents={cartTotal(items)}
-          limitCents={list.limitCents}
-          estimateCents={estimate.cents}
-          estimateNote={historyNote(estimate.fromHistory)}
-        />
+        <>
+          {deletion.toast && (
+            <UndoToast key={deletion.toast.key} name={deletion.toast.name} focus={deletion.toast.focus} onUndo={deletion.undo} onClose={deletion.dismiss} />
+          )}
+          <TotalFooter
+            totalLabel="No carrinho"
+            totalCents={cartTotal(items)}
+            limitCents={list.limitCents}
+            estimateCents={estimate.cents}
+            estimateNote={historyNote(estimate.fromHistory)}
+          />
+        </>
       }
     >
       <ModeContext.Provider value={mode}>
       <PriceContext.Provider value={priceInfo}>
+      <RowContext.Provider value={rowActions}>
       <div className="stack">
         <SyncStatus />
         {top}
@@ -253,10 +275,22 @@ export function ListScreen({
           ))}
         {bottom}
       </div>
+      </RowContext.Provider>
       </PriceContext.Provider>
       </ModeContext.Provider>
     </PageLayout>
   );
+}
+
+/** Esconde os itens cuja exclusão ainda espera o "Desfazer" (modo do link). */
+function withoutItems(content: ListContent, hidden: ReadonlySet<string>): ListContent {
+  const keep = (i: ListItem) => !hidden.has(i.id);
+  return {
+    ...content,
+    loose: content.loose.filter(keep),
+    items: content.items.filter(keep),
+    sections: content.sections.map((x) => ({ ...x, items: x.items.filter(keep) })),
+  };
 }
 
 function SectionMeta({ items }: { items: ListItem[] }) {
@@ -265,6 +299,7 @@ function SectionMeta({ items }: { items: ListItem[] }) {
     <p className="sublist__meta">
       <span>
         {sum.checkedCount} de {sum.itemCount} no carrinho
+        {sum.unavailableCount > 0 && ` · ${sum.unavailableCount} em falta`}
       </span>
       <strong>{formatBRL(sum.estimateCents)}</strong>
     </p>
@@ -529,16 +564,11 @@ function NewSection({ listId, mutate }: { listId: string; mutate: Mutate }) {
 
 /* ---------- itens ---------- */
 
-/** Não pegos em cima, pegos embaixo; a ordem original fica dentro de cada bloco. */
-function pickedLast(items: readonly ListItem[]): ListItem[] {
-  return [...items.filter((i) => !i.checked), ...items.filter((i) => i.checked)];
-}
-
 function ItemList({ items, sections, mutate }: { items: ListItem[]; sections: ListSection[]; mutate: Mutate }) {
   if (!items.length) return null;
   return (
     <ul className="sublist__items">
-      {pickedLast(items).map((item) => (
+      {shoppingOrder(items).map((item) => (
         <ItemRow key={item.id} item={item} sections={sections} mutate={mutate} />
       ))}
     </ul>
@@ -557,25 +587,58 @@ function ItemRow({ item, sections, mutate }: { item: ListItem; sections: ListSec
   const [askPick, setAskPick] = useState(false);
   const prices = useContext(PriceContext);
   const owner = useContext(ModeContext) === 'owner';
-  const last = item.priceCents === null ? lastPriceFor(prices.index, item, prices.marketId) : null;
+  const rows = useContext(RowContext);
+  const missing = item.unavailable === true;
+  const last = item.priceCents === null && !missing ? lastPriceFor(prices.index, item, prices.marketId) : null;
   const mark = owner ? shopperMark(item) : null;
   const checkId = useId();
+  const actionsId = useId();
   const editButton = useRef<HTMLButtonElement>(null);
-  // Ao marcar/desmarcar, o item muda de lugar (pegos no fim): o foco continua na caixa dele.
-  const keepFocus = useRef(false);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const open = rows.openId === item.id;
+  const setOpen = useCallback((next: boolean) => rows.setOpenId(next ? item.id : null), [rows, item.id]);
+  // Ao marcar/desmarcar (ou "em falta"), o item muda de lugar: o foco continua na caixa (ou no "Mais ações").
+  const keepFocus = useRef<'check' | 'more' | null>(null);
   useEffect(() => {
-    if (!keepFocus.current) return;
-    keepFocus.current = false;
-    document.getElementById(checkId)?.focus();
-  }, [item.checked, checkId]);
+    const target = keepFocus.current;
+    if (!target) return;
+    keepFocus.current = null;
+    (target === 'check' ? document.getElementById(checkId) : moreButton.current)?.focus();
+  }, [item.checked, item.unavailable, checkId]);
+  // "Mais ações" abriu as ações: o foco vai para a primeira.
+  const focusActions = useRef(false);
+  useEffect(() => {
+    if (!open || !focusActions.current) return;
+    focusActions.current = false;
+    document.getElementById(actionsId)?.querySelector<HTMLButtonElement>('button')?.focus();
+  }, [open, actionsId]);
 
   const setChecked = (checked: boolean) => {
-    keepFocus.current = true;
+    keepFocus.current = 'check';
     const name = isolate(item.name);
     mutate(
       [{ op: 'item.update', id: item.id, checked }],
       checked ? `"${name}" marcado como pego; foi para o fim da lista.` : `"${name}" desmarcado; voltou para os itens a pegar.`,
     );
+  };
+
+  const fromKeyboard = () => actionsRef.current?.contains(document.activeElement) ?? false;
+
+  const setUnavailable = (value: boolean) => {
+    if (fromKeyboard()) keepFocus.current = 'more';
+    setOpen(false);
+    const name = isolate(item.name);
+    mutate(
+      [{ op: 'item.set_unavailable', id: item.id, value }],
+      value ? `"${name}" marcado como não tem no mercado; foi para o fim da lista.` : `"${name}" voltou para os itens a pegar.`,
+    );
+  };
+
+  const onDelete = () => {
+    const keyboard = fromKeyboard();
+    setOpen(false);
+    rows.remove(item, keyboard);
   };
 
   const closeEditor = (priceSaved: boolean) => {
@@ -585,7 +648,42 @@ function ItemRow({ item, sections, mutate }: { item: ListItem; sections: ListSec
   };
 
   return (
-    <li className={item.checked ? 'item item--picked' : 'item'}>
+    <SwipeRow
+      open={open}
+      onOpenChange={setOpen}
+      label={`Ações de ${item.name}`}
+      actionsId={actionsId}
+      actionsRef={actionsRef}
+      extra={
+        <>
+        {editing && <ItemEditor item={item} sections={sections} mutate={mutate} onClose={closeEditor} />}
+        {askPick && (
+          <PickDialog
+            name={item.name}
+            onYes={() => {
+              setAskPick(false);
+              setChecked(true);
+            }}
+            onNo={() => {
+              setAskPick(false);
+              document.getElementById(checkId)?.focus();
+            }}
+          />
+        )}
+        </>
+      }
+      contentClassName={['item', item.checked ? 'item--picked' : null, missing ? 'item--missing' : null].filter(Boolean).join(' ')}
+      actions={
+        <>
+          <button type="button" className="swipe-row__action swipe-row__action--missing" onClick={() => setUnavailable(!missing)}>
+            {missing ? 'Tem sim' : 'Não tem no mercado'}
+          </button>
+          <button type="button" className="swipe-row__action swipe-row__action--delete" onClick={onDelete}>
+            <span aria-hidden="true">🗑️ </span>Excluir
+          </button>
+        </>
+      }
+    >
       <Checkbox
         id={checkId}
         className="item__check"
@@ -594,11 +692,13 @@ function ItemRow({ item, sections, mutate }: { item: ListItem; sections: ListSec
         label={
           <span className="item__name">
             <bdi>{item.name}</bdi>
+            {missing && <span className="item__tag">Em falta</span>}
           </span>
         }
         description={
           <>
             {describe(item, last)}
+            {missing && <span className="sr-only"> · não tem no mercado, fora do total</span>}
             {mark && (
               <span className="item__mark" data-testid="shopper-mark">
                 {mark.by ? (
@@ -614,34 +714,43 @@ function ItemRow({ item, sections, mutate }: { item: ListItem; sections: ListSec
         }
       />
       <div className="item__side">
-        <span className="item__price">{item.priceCents === null ? '—' : formatBRL(lineCents(item.quantity, item.priceCents))}</span>
-        <button
-          ref={editButton}
-          type="button"
-          className="btn btn--ghost item__edit"
-          aria-haspopup="dialog"
-          aria-expanded={editing}
-          aria-label={`Editar ${item.name}`}
-          onClick={() => setEditing(true)}
-        >
-          Editar
-        </button>
+        <span className="item__price">{item.priceCents === null || missing ? '—' : formatBRL(lineCents(item.quantity, item.priceCents))}</span>
+        <span className="item__buttons">
+          <button
+            ref={editButton}
+            type="button"
+            className="btn btn--ghost item__edit"
+            aria-haspopup="dialog"
+            aria-expanded={editing}
+            aria-label={`Editar ${item.name}`}
+            onClick={() => setEditing(true)}
+          >
+            Editar
+          </button>
+          <button
+            ref={moreButton}
+            data-swipe-return
+            type="button"
+            className="btn btn--ghost item__more"
+            aria-expanded={open}
+            aria-controls={actionsId}
+            aria-label={`Mais ações para ${item.name}`}
+            onClick={(event) => {
+              // Toque com a linha aberta já fecha no SwipeRow; aqui chega o teclado (abre/fecha).
+              event.stopPropagation();
+              if (open) {
+                setOpen(false);
+                return;
+              }
+              focusActions.current = true;
+              setOpen(true);
+            }}
+          >
+            <span aria-hidden="true">⋯</span>
+          </button>
+        </span>
       </div>
-      {editing && <ItemEditor item={item} sections={sections} mutate={mutate} onClose={closeEditor} />}
-      {askPick && (
-        <PickDialog
-          name={item.name}
-          onYes={() => {
-            setAskPick(false);
-            setChecked(true);
-          }}
-          onNo={() => {
-            setAskPick(false);
-            document.getElementById(checkId)?.focus();
-          }}
-        />
-      )}
-    </li>
+    </SwipeRow>
   );
 }
 

@@ -140,6 +140,7 @@ export function mapItem(r: Row): ListItem {
     unit: isUnit(r.unit) ? r.unit : 'un',
     priceCents: intOrNull(r.price_cents),
     checked: r.checked === true,
+    unavailable: r.unavailable === true,
     position: num(r.position) || 0,
     deletedAt: strOrNull(r.deleted_at),
     createdAt: str(r.created_at),
@@ -157,6 +158,7 @@ function mapPurchaseItem(r: Row): PurchaseItem {
     unit: isUnit(r.unit) ? r.unit : 'un',
     price_cents: intOrNull(r.price_cents),
     line_cents: num(r.line_cents) || 0,
+    unavailable: r.unavailable === true,
   };
 }
 
@@ -279,7 +281,7 @@ export function interpretRpc(data: unknown, error: { message?: string; code?: st
 const COLUMNS = {
   shopping_lists: 'id, name, limit_cents, market_id, position, deleted_at, created_at, updated_at',
   list_sections: 'id, list_id, name, position, deleted_at, created_at, updated_at',
-  list_items: 'id, list_id, section_id, name, quantity, unit, price_cents, checked, position, deleted_at, created_at, updated_at, shopper_marked, shopper_nickname',
+  list_items: 'id, list_id, section_id, name, quantity, unit, price_cents, checked, unavailable, position, deleted_at, created_at, updated_at, shopper_marked, shopper_nickname',
   purchases: 'id, list_name, finished_at, total_cents, limit_cents, market_id, market_name, items',
   markets: 'id, name, note, position, created_at, updated_at',
 } as const;

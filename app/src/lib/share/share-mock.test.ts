@@ -129,7 +129,7 @@ describe('comprador: open / read / ops / leave (D3–D6, D10)', () => {
     expect(data.items.map((i) => i.name)).not.toContain('Esponja');
     expect(data.items.map((i) => i.name)).not.toContain('Tomate'); // de outra lista
     expect(data.items).toHaveLength(6);
-    expect(Object.keys(data.items[0] ?? {}).sort()).toEqual(['checked', 'id', 'name', 'position', 'priceCents', 'quantity', 'sectionId', 'unit', 'updatedAt']);
+    expect(Object.keys(data.items[0] ?? {}).sort()).toEqual(['checked', 'id', 'name', 'position', 'priceCents', 'quantity', 'sectionId', 'unavailable', 'unit', 'updatedAt']);
     const raw = JSON.stringify(data);
     for (const leak of ['purchases', 'pricePoints', 'markets', 'Atacadão', 'shopper', 'Feira de sábado']) expect(raw).not.toContain(leak);
   });

@@ -187,6 +187,11 @@ export interface ListItem {
   /** Preço POR UNIDADE em centavos (null = sem preço). */
   priceCents: number | null;
   checked: boolean;
+  /**
+   * 0020: "Não tem no mercado". Continua na lista, não é pego e não entra no total; nunca é
+   * true junto com `checked`. Ausente = false (dados de antes da 0020).
+   */
+  unavailable?: boolean;
   position: number;
   deletedAt: string | null;
   createdAt: string;
@@ -207,6 +212,8 @@ export interface PurchaseItem {
   unit: Unit;
   price_cents: number | null;
   line_cents: number;
+  /** 0020: item "Não tem no mercado" (sem preço; o extrato mostra em "NÃO ENCONTRADOS"). Ausente = false. */
+  unavailable?: boolean;
 }
 
 export interface Purchase {
@@ -325,6 +332,8 @@ export type ListOp =
       checked?: boolean;
       position?: number;
     }
+  /** 0020: true = "Não tem no mercado" (desmarca o pego); false = volta a pendente. Idempotente. */
+  | { op: 'item.set_unavailable'; id: string; value: boolean }
   | { op: 'item.delete'; id: string }
   | { op: 'item.restore'; id: string }
   /** marketId ausente = o da lista; null = compra sem mercado; um id = esse, só na compra. */
@@ -397,6 +406,8 @@ export interface ShareReadOutput {
     unit: Unit;
     priceCents: number | null;
     checked: boolean;
+    /** 0020 (ausente em servidores antigos = false). */
+    unavailable?: boolean;
     position: number;
     updatedAt: string;
   }[];

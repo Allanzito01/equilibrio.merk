@@ -52,6 +52,7 @@ export function snapshotFromRead(data: unknown): { snapshot: ListsSnapshot; meta
         unit: isUnit(x.unit) ? x.unit : 'un',
         priceCents: intOrNull(x.priceCents),
         checked: x.checked === true,
+        unavailable: x.unavailable === true,
         position: typeof x.position === 'number' ? x.position : 0,
         deletedAt: null,
         createdAt: str(x.updatedAt),

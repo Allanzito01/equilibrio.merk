@@ -20,9 +20,20 @@ export function marketById(s: ListsSnapshot, id: string | null | undefined): Mar
   return id ? ((s.markets ?? []).find((m) => m.id === id) ?? null) : null;
 }
 
+/**
+ * Ordem na tela, dentro de cada sublista: a pegar, depois pegos, depois "Não tem no mercado".
+ * A ordem original fica dentro de cada bloco.
+ */
+export function shoppingOrder<T extends Pick<ListItem, 'checked' | 'unavailable'>>(items: readonly T[]): T[] {
+  const rank = (i: T) => (i.unavailable ? 2 : i.checked ? 1 : 0);
+  return [0, 1, 2].flatMap((r) => items.filter((i) => rank(i) === r));
+}
+
 export interface ListSummary {
   itemCount: number;
   checkedCount: number;
+  /** 0020: "Não tem no mercado" (contam em itemCount, mas não na estimativa). */
+  unavailableCount: number;
   cartCents: number;
   estimateCents: number;
 }
@@ -31,6 +42,7 @@ export function summarize(items: ListItem[]): ListSummary {
   return {
     itemCount: items.length,
     checkedCount: items.filter((i) => i.checked).length,
+    unavailableCount: items.filter((i) => i.unavailable).length,
     cartCents: cartTotal(items),
     estimateCents: estimateTotal(items),
   };

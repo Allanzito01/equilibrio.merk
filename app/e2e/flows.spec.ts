@@ -675,3 +675,100 @@ test('grupos automáticos: "sabão em pó" e "pão" numa lista vazia criam Limpe
   await expect(page.getByRole('checkbox', { name: /banana/ })).toBeVisible();
   expect(problems).toEqual([]);
 });
+
+/** Arrasta o dedo de verdade (toque do Chromium): da direita para a esquerda, na altura da linha. */
+async function swipeLeft(page: Page, row: ReturnType<Page['locator']>, fraction = 0.6) {
+  // em 360×640 a barra do total ocupa a metade de baixo: a linha vai para logo abaixo do cabeçalho
+  await row.evaluate((el) => {
+    el.scrollIntoView({ block: 'start' });
+    window.scrollBy(0, -100);
+  });
+  // espera a linha terminar de deslizar (abrir/fechar tem uma transição curta)
+  await expect.poll(() => row.locator('.swipe-row__content').evaluate((el) => el.getAnimations().length)).toBe(0);
+  const box = await row.boundingBox();
+  if (!box) throw new Error('linha fora da tela');
+  const cdp = await page.context().newCDPSession(page);
+  const y = box.y + box.height / 2;
+  const from = box.x + box.width - 20;
+  const to = from - box.width * fraction;
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: from, y }] });
+  for (let i = 1; i <= 8; i++) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from + ((to - from) * i) / 8, y }] });
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
+  // um dedo de verdade não arrasta duas vezes no mesmo instante: deixa o gesto anterior terminar
+  await page.waitForTimeout(250);
+}
+
+test.describe('em falta (360×640)', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await loginOk(page, 'ana', PASS);
+    await page.getByRole('list', { name: 'Minhas listas' }).getByRole('link', { name: /Compra do mês/ }).click();
+  });
+
+  test('arrastar para a esquerda → "Não tem no mercado": vai para o fim, "Em falta", fora do total; "Tem sim" desfaz', async ({ page }) => {
+    const problems = collectProblems(page);
+    const limpeza = page.getByRole('region', { name: 'Sublista Limpeza' });
+    const names = () => limpeza.locator('.item__name bdi').allTextContents();
+    const meta = limpeza.locator('.sublist__meta');
+    await expect(meta).toContainText('1 de 3 no carrinho');
+    const before = await meta.locator('strong').textContent();
+    const row = page.locator('li.swipe-row', { has: page.getByRole('checkbox', { name: /Detergente/ }) });
+
+    // pouco arraste: volta
+    await swipeLeft(page, row, 0.15);
+    await expect(row).not.toHaveClass(/swipe-row--open/);
+    await swipeLeft(page, row);
+    await expect(row).toHaveClass(/swipe-row--open/);
+    const missingButton = row.getByRole('button', { name: 'Não tem no mercado' });
+    await expect(missingButton).toBeInViewport({ ratio: 1 });
+    await expect(row.getByRole('button', { name: /Excluir/ })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('checkbox', { name: /Detergente/ })).not.toBeChecked(); // arrastar não marca
+    await missingButton.click();
+
+    await expect.poll(names).toEqual(['Esponja', 'Sabão líquido 3 L', 'Detergente 500 ml']);
+    await expect(row.getByText('Em falta', { exact: true })).toBeVisible();
+    await expect(row.locator('.item__name bdi')).toHaveCSS('text-decoration-line', 'line-through');
+    await expect(meta).toContainText('1 de 3 no carrinho · 1 em falta');
+    // Detergente: 5 × R$ 2,49 = R$ 12,45 sai da estimativa da sublista
+    const cents = (s: string | null) => Number((s ?? '').replace(/\D/g, ''));
+    await expect.poll(async () => cents(before) - cents(await meta.locator('strong').textContent())).toBe(1245);
+    await expect(page.getByText(/Detergente.*marcado como não tem no mercado/)).toBeAttached();
+
+    await swipeLeft(page, row);
+    await row.getByRole('button', { name: 'Tem sim' }).click();
+    await expect(row.getByText('Em falta', { exact: true })).toHaveCount(0);
+    await expect.poll(names).toEqual(['Detergente 500 ml', 'Esponja', 'Sabão líquido 3 L']);
+    expect(problems).toEqual([]);
+  });
+
+  test('arrastar → Excluir sem confirmar → "Item excluído · Desfazer" traz de volta; tocar fora fecha', async ({ page }) => {
+    const problems = collectProblems(page);
+    const row = page.locator('li.swipe-row', { has: page.getByRole('checkbox', { name: /Esponja/ }) });
+    await swipeLeft(page, row);
+    await expect(row).toHaveClass(/swipe-row--open/);
+    // tocar fora fecha
+    await page.getByRole('heading', { name: 'Compra do mês', level: 1 }).click();
+    await expect(row).not.toHaveClass(/swipe-row--open/);
+
+    await swipeLeft(page, row);
+    await row.getByRole('button', { name: /Excluir/ }).click();
+    await expect(page.getByRole('checkbox', { name: /Esponja/ })).toHaveCount(0);
+    const toast = page.getByTestId('undo-toast');
+    await expect(toast).toBeInViewport({ ratio: 1 });
+    await expect(toast).toContainText('Item excluído');
+    await toast.getByRole('button', { name: 'Desfazer a exclusão de Esponja' }).click();
+    await expect(page.getByRole('checkbox', { name: /Esponja/ })).toBeVisible();
+    await expect(toast).toHaveCount(0);
+
+    // de novo, e deixa o aviso sumir: vai para a lixeira
+    await swipeLeft(page, page.locator('li.swipe-row', { has: page.getByRole('checkbox', { name: /Esponja/ }) }));
+    await page.getByRole('button', { name: /Excluir/ }).click();
+    await expect(toast).toHaveCount(0, { timeout: 8000 });
+    await page.goto('/lixeira');
+    await expect(page.getByText('Esponja')).toBeVisible();
+    expect(problems).toEqual([]);
+  });
+});

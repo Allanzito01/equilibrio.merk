@@ -5,6 +5,7 @@ import {
   itemCountLabel,
   itemDetail,
   itemValue,
+  MISSING_TITLE,
   NOT_FISCAL,
   RECEIPT_COLUMNS,
   THANKS,
@@ -114,6 +115,15 @@ export function receiptLines(receipt: Receipt, width = RECEIPT_COLUMNS): Receipt
   if (receipt.limitCents !== null) {
     push(columns('Limite', formatBRL(receipt.limitCents), width));
     if (receipt.overLimit) push(columns('', 'passou do limite', width));
+  }
+  if (receipt.missing.length) {
+    // 0020: o que não tinha no mercado, sem valor (não entra no total).
+    push([rule]);
+    push(columns(MISSING_TITLE, String(receipt.missing.length), width));
+    for (const item of receipt.missing) {
+      push(wrap(item.name, width));
+      push([`  ${item.quantityLabel}`]);
+    }
   }
   push([rule]);
   push(center(THANKS, width));

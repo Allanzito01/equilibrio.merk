@@ -159,6 +159,17 @@
   text-align: right;
 }
 
+.receipt__missing-title {
+  font: inherit;
+  font-weight: 700;
+  margin: 0;
+}
+
+.receipt__missing .receipt__item-name {
+  font-weight: 400;
+  text-decoration: line-through;
+}
+
 .receipt__thanks {
   font-weight: 700;
   text-align: center;
