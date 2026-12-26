@@ -206,7 +206,7 @@ describe('sessão do comprador (share.open / share.read / share.leave)', () => {
     assert.deepEqual(r.list, { id: s.list, name: 'Compras', limitCents: 20000, marketName: 'Atacadão' });
     assert.deepEqual(r.sections.map((/** @type {any} */ x) => x.name), ['Grãos']);
     assert.deepEqual(r.items.map((/** @type {any} */ x) => x.name).sort(), ['Arroz', 'Feijão']);
-    assert.deepEqual(Object.keys(r.items[0]).sort(), ['checked', 'id', 'name', 'position', 'priceCents', 'quantity', 'sectionId', 'unit', 'updatedAt']);
+    assert.deepEqual(Object.keys(r.items[0]).sort(), ['checked', 'id', 'name', 'position', 'priceCents', 'quantity', 'sectionId', 'unavailable', 'unit', 'updatedAt']); // unavailable: 0020
     const text = JSON.stringify(r);
     for (const leak of ['owner', 'Outra lista', 'Na lixeira', 'shopper', u.a]) assert.ok(!text.includes(leak), leak);
   });

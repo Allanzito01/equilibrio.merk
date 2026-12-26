@@ -1,4 +1,4 @@
-# API — Edge Functions (Parte 1), listas (Parte 2), mercados (Parte 3), link compartilhado (Parte 4) e grupos automáticos
+# API — Edge Functions (Parte 1), listas (Parte 2), mercados (Parte 3), link compartilhado (Parte 4), grupos automáticos e itens em falta
 
 > Fonte: nota "Contrato técnico — Partes 0 e 1". Este arquivo descreve o que
 > **está implementado** em `supabase/functions/`. Mudanças de contrato só via líder.
@@ -106,10 +106,10 @@
     "lists": [{ "id", "name", "limitCents", "marketId", "position", "deletedAt", "createdAt", "updatedAt",
                 "sections": [{ "id", "name", "position", "deletedAt", "createdAt", "updatedAt" }],
                 "items": [{ "id", "sectionId", "name", "quantity", "unit", "priceCents", "checked",
-                            "position", "deletedAt", "createdAt", "updatedAt",
+                            "unavailable", "position", "deletedAt", "createdAt", "updatedAt",
                             "shopperMarked", "shopperNickname" }] }],
     "purchases": [{ "id", "listName", "finishedAt", "totalCents", "limitCents", "marketId", "marketName",
-                    "items": [{ "name", "section", "quantity", "unit", "price_cents", "line_cents" }] }],
+                    "items": [{ "name", "section", "quantity", "unit", "price_cents", "line_cents", "unavailable" }] }],
     "markets": [{ "id", "name", "note", "position", "createdAt", "updatedAt" }],
     "pricePoints": [{ "id", "purchaseId", "marketId", "marketName", "name", "unit", "baseUnit",
                       "quantity", "unitPriceCents", "boughtAt" }],
@@ -198,7 +198,8 @@ provisória. Conta inativa recebe 0 linhas (não é erro). Colunas em snake_case
   (`"1.500"`), conforme o cliente; converta com `Number(...)`.
 - `total_cents` é `bigint` (pode passar de 2³¹; cabe no inteiro seguro do JS).
 - `purchases.items` é um array:
-  `[{ "name", "section" (nome da sublista ou null), "quantity", "unit", "price_cents" (ou null), "line_cents" (ou null) }]`,
+  `[{ "name", "section" (nome da sublista ou null), "quantity", "unit", "price_cents" (ou null), "line_cents" (ou null), "unavailable" }]`,
+  (`unavailable` desde a 0020: `true` = "Não tem no mercado", sem preço; compras antigas não têm o campo = `false`),
   na ordem: itens sem sublista, depois por sublista (`position`), depois por item (`position`).
 - Lixeira: `deleted_at` preenchido. Para a tela da lixeira:
   - listas com `deleted_at`;
@@ -298,10 +299,11 @@ lixeira).", "Marque pelo menos um item antes de finalizar a compra."
 | `section.delete` | `id` | sublista **e os itens vivos dela** vão para a lixeira com o **mesmo** `deleted_at`; inexistente/já apagada → nada; lista na lixeira → `not_found` |
 | `section.restore` | `id` | volta a sublista e os itens com o mesmo `deleted_at` (os apagados antes ficam na lixeira); lista na lixeira ou inexistente → `not_found` |
 | `item.create` | `id, listId, sectionId?, name, quantity, unit, priceCents?, position?` | `sectionId` precisa ser sublista viva da mesma lista, senão `not_found` |
-| `item.update` | `id, sectionId?, name?, quantity?, unit?, priceCents?, checked?, position?` | `sectionId: null` tira da sublista; `priceCents: null` limpa o preço; a regra de unidade vale para o resultado (trocar só `unit` de `kg` 0,5 para `un` → `invalid_input`) |
+| `item.update` | `id, sectionId?, name?, quantity?, unit?, priceCents?, checked?, position?` | `sectionId: null` tira da sublista; `priceCents: null` limpa o preço; a regra de unidade vale para o resultado (trocar só `unit` de `kg` 0,5 para `un` → `invalid_input`); `checked: true` limpa o em falta (0020) |
+| `item.set_unavailable` | `id, value` | 0020: `true` = "Não tem no mercado" (desmarca o pego), `false` = pendente; idempotente. Ver "Item em falta" |
 | `item.delete` | `id` | lixeira; inexistente/já apagado → nada; lista na lixeira → `not_found` |
 | `item.restore` | `id` | tira da lixeira; se a sublista estiver na lixeira, volta **sem sublista** (`section_id = null`) |
-| `list.finalize` | `id, purchaseId, reuse` | grava o retrato em `purchases`; `purchaseId` já gravado → nada (idempotente, mesmo se a lista já sumiu). Sem item marcado vivo → `nothing_checked`. `reuse: true`: todos os itens da lista ficam desmarcados e sem preço (sublistas e itens ficam). `reuse: false`: a lista é apagada **de vez**, sem lixeira |
+| `list.finalize` | `id, purchaseId, reuse` | grava o retrato em `purchases`; `purchaseId` já gravado → nada (idempotente, mesmo se a lista já sumiu). Sem item marcado vivo → `nothing_checked`. `reuse: true`: todos os itens da lista ficam desmarcados, sem preço e sem em falta (sublistas e itens ficam). Desde a 0020 o retrato traz também os itens em falta (ver "Item em falta"). `reuse: false`: a lista é apagada **de vez**, sem lixeira |
 | `purchase.delete` | `id` | apaga a compra; inexistente → nada |
 | `trash.empty` | — | apaga de vez tudo o que está na lixeira do usuário |
 
@@ -592,7 +594,7 @@ const { data } = await supabase.rpc('share_status', { list_id: listId });
 | corpo | resposta (`data`) |
 |---|---|
 | `{ "action": "open", "code", "nickname"?, "accept18": true, "acceptTerms": true }` | `{ "sessionToken", "expiresAt" }` |
-| `{ "action": "read", "sessionToken" }` | `{ "list": { "id", "name", "limitCents", "marketName" }, "sections": [{ "id", "name", "position" }], "items": [{ "id", "sectionId", "name", "quantity", "unit", "priceCents", "checked", "position", "updatedAt" }], "expiresAt" }` |
+| `{ "action": "read", "sessionToken" }` | `{ "list": { "id", "name", "limitCents", "marketName" }, "sections": [{ "id", "name", "position" }], "items": [{ "id", "sectionId", "name", "quantity", "unit", "priceCents", "checked", "unavailable", "position", "updatedAt" }], "expiresAt" }` |
 | `{ "action": "ops", "sessionToken", "ops": [...] }` | `{ "applied": n }` |
 | `{ "action": "leave", "sessionToken" }` | `null` |
 
@@ -620,6 +622,7 @@ const { data } = await supabase.rpc('share_status', { list_id: listId });
   |---|---|
   | `item.create` | `id, listId` (a lista do link), `sectionId?` (sublista dessa lista), `name, quantity, unit, priceCents?, position?` |
   | `item.update` | `id`, e `checked, priceCents, quantity, unit, name, sectionId` (sem `position`) |
+  | `item.set_unavailable` | `id, value` (0020: "Não tem no mercado"; ver "Item em falta") |
   | `item.delete` | `id` (vai para a lixeira do dono, que pode restaurar) |
 
   - Qualquer outra op conhecida (`list.*`, `section.*`, `item.restore`,
@@ -777,4 +780,70 @@ const { data, error } = await supabase.rpc('item_categories');
 
 - `account.export` traz `itemCategories` (mesmo formato da RPC).
 - Excluir a conta apaga a memória (cascata `owner_id → profiles`).
+
+## Item em falta ("Não tem no mercado", 0020)
+
+Na lista, arrastar o item para a esquerda mostra a lixeira e **"Não tem no
+mercado"**. Em falta é um **estado do item**: ele continua na lista, não é pego,
+não entra no total e pode ser desmarcado.
+
+### Campo
+
+- `list_items.unavailable` (`boolean`, padrão `false`). O dono lê no `select`
+  direto, como os outros campos; o comprador recebe em `share.read`
+  (`items[].unavailable`).
+- **Em falta e pego se excluem** (CHECK `list_items_unavailable_check` no
+  banco): `unavailable` e `checked` nunca são `true` juntos.
+
+### Op `item.set_unavailable` (dono e comprador do link)
+
+```json
+{ "op": "item.set_unavailable", "id": "<uuid do item>", "value": true }
+```
+
+| campo | regra |
+|---|---|
+| `id` | item de lista fora da lixeira (pelo link: item vivo da lista do link) |
+| `value` | `true` = em falta (e **desmarca o pego**, se estava); `false` = volta a pendente. Precisa ser booleano |
+
+- **Idempotente:** repetir o mesmo valor não grava nada (a fila offline pode
+  reenviar).
+- **Erros:**
+  - `value` ausente ou não booleano, ou campo a mais → `invalid_input`;
+  - item inexistente, de outra conta, de lista na lixeira ou, pelo link, de
+    outra lista → `not_found`.
+- Vale o mesmo de todas as ops: `list_guard`, lote de 1 a 200 ops numa
+  transação, orçamento de 3000 linhas (conta 1 quando muda), 60 lotes/min por
+  conta (pelo link, por sessão).
+- **Pelo link** (`share` → `ops`): grava as marcas do comprador
+  (`shopperMarked`/`shopperNickname`), como `item.update`.
+- **`item.update` com `checked: true` limpa o em falta** (dono e link).
+  `checked: false` e os outros campos não mexem nele. Num mesmo lote,
+  `item.set_unavailable true` seguido de `item.update checked: true` termina
+  pego.
+- O preço digitado fica guardado no item em falta, mas não conta em nada.
+
+### Finalizar e reaproveitar
+
+- `list.finalize`: o retrato da compra (`purchases.items`) traz os itens pegos
+  **e os em falta** (fora da lixeira), na mesma ordem de sempre.
+  - Pego: `"unavailable": false`, com `price_cents`/`line_cents` como antes.
+  - Em falta: `"unavailable": true`, `price_cents` e `line_cents` `null`.
+  - O extrato mostra os em falta numa seção própria.
+- O total (`total_cents`), o `nothing_checked` e os `price_points` contam **só
+  os pegos**. Só itens em falta, nenhum pego → `nothing_checked`.
+- Itens pendentes (nem pegos, nem em falta) seguem fora do retrato.
+- **Reaproveitar** (`reuse: true`): todos os itens voltam pendentes, sem preço e
+  **sem em falta**.
+- **Usar de novo uma compra do histórico** (o front cria uma lista nova com
+  `item.create`): os itens nascem com `unavailable = false`. Os em falta do
+  retrato voltam como pendentes; cabe ao front incluí-los.
+
+### Exportação e exclusão
+
+- `account.export`: `lists[].items[].unavailable` e
+  `purchases[].items[].unavailable` (este só nas compras finalizadas desde a
+  0020).
+- Exclusão da conta: nada muda (é uma coluna de `list_items`, que já sai em
+  cascata).
 

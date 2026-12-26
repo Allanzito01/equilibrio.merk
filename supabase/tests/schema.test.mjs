@@ -33,6 +33,7 @@ describe('migrations', () => {
       '0017_share_links.sql',
       '0018_p4_qa_fixes.sql',
       '0019_item_categories.sql',
+      '0020_item_unavailable.sql',
     ]);
   });
 

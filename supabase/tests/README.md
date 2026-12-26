@@ -188,3 +188,15 @@ expõe; o Deno sim).
 - `edge-lists.test.mjs`: `account.export` traz `itemCategories`, e
   `account.delete`/`admin.delete_user` apagam a memória.
 
+
+## Itens em falta (0020)
+
+- `item-unavailable.test.mjs`:
+  - op `item.set_unavailable` do dono: marca, desmarca, é idempotente, recusa
+    valores inválidos, outra conta e lista na lixeira; lote desfeito; `list_guard`;
+  - invariantes com o pego (`checked: true` limpa; CHECK no banco);
+  - `list.finalize`: retrato com o em falta sem preço; total e `price_points` só
+    dos pegos; `nothing_checked`; lixeira; reaproveitar zera;
+  - comprador do link: marca e desmarca com as marcas do D6, `share_read`, só na
+    lista do link;
+  - RLS e `account.export`.

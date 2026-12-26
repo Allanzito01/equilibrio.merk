@@ -80,7 +80,7 @@ describe('account.export com listas (Parte 2)', () => {
       { id: d.purchases[0].id, listName: d.purchases[0].listName, totalCents: d.purchases[0].totalCents },
       { id: ids.purchase, listName: 'Antiga', totalCents: 300 },
     );
-    assert.deepEqual(d.purchases[0].items, [{ name: 'Sal', section: null, quantity: 1, unit: 'un', price_cents: 300, line_cents: 300 }]);
+    assert.deepEqual(d.purchases[0].items, [{ name: 'Sal', section: null, quantity: 1, unit: 'un', price_cents: 300, line_cents: 300, unavailable: false }]);
     assert.deepEqual([d.purchases[0].marketId, d.purchases[0].marketName], [ids.market, 'Atacadão']);
     // Parte 3: mercados e preços pagos.
     assert.deepEqual(

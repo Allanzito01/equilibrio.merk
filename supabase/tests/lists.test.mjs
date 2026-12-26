@@ -581,7 +581,7 @@ describe('arredondamento da linha (centavos, meio para cima)', () => {
     ]);
     const pr = await row('purchases', p);
     assert.equal(Number(pr.total_cents), 433);
-    assert.deepEqual(pr.items, [{ name: 'Queijo', section: null, quantity: 0.333, unit: 'kg', price_cents: 1299, line_cents: 433 }]);
+    assert.deepEqual(pr.items, [{ name: 'Queijo', section: null, quantity: 0.333, unit: 'kg', price_cents: 1299, line_cents: 433, unavailable: false }]);
   });
 });
 
@@ -625,9 +625,10 @@ describe('list.finalize e histórico', () => {
     // 2×750 = 1500; 1,2×599 = 718,8 → 719; sabão sem preço não soma.
     assert.equal(Number(pr.total_cents), 2219);
     assert.deepEqual(pr.items, [
-      { name: 'Sabão', section: null, quantity: 1, unit: 'caixa', price_cents: null, line_cents: null },
-      { name: 'Banana', section: 'Hortifruti', quantity: 1.2, unit: 'kg', price_cents: 599, line_cents: 719 },
-      { name: 'Suco', section: 'Bebidas', quantity: 2, unit: 'un', price_cents: 750, line_cents: 1500 },
+      // 0020: cada item do retrato diz se estava em falta.
+      { name: 'Sabão', section: null, quantity: 1, unit: 'caixa', price_cents: null, line_cents: null, unavailable: false },
+      { name: 'Banana', section: 'Hortifruti', quantity: 1.2, unit: 'kg', price_cents: 599, line_cents: 719, unavailable: false },
+      { name: 'Suco', section: 'Bebidas', quantity: 2, unit: 'un', price_cents: 750, line_cents: 1500, unavailable: false },
     ]);
     const items = await rows(db, 'select id, checked, price_cents, deleted_at from public.list_items where list_id = $1', [list]);
     assert.equal(items.length, 5);
